@@ -1,6 +1,6 @@
 import { configurePhoneEngine, ContactsProvider } from '@reign/phone-engine';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { PhoneScreen } from './src/ui/PhoneScreen';
+import { HeluxApp } from './src/ui/HeluxApp';
 import phone from './phone.config';
 
 configurePhoneEngine({
@@ -12,5 +12,5 @@ configurePhoneEngine({
 });
 
 export default function App() {
-  return <SafeAreaProvider><ContactsProvider><PhoneScreen /></ContactsProvider></SafeAreaProvider>;
+  return <SafeAreaProvider><ContactsProvider><HeluxApp /></ContactsProvider></SafeAreaProvider>;
 }
