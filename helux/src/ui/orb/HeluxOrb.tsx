@@ -38,11 +38,13 @@ export type HeluxOrbProps = {
   dock?: boolean;
   /** Push the orb down (px) from the centre — the home screen sits him a little lower. */
   offsetY?: number;
+  /** Shrink away to nothing (the galaxy stays) — used on the text screen. */
+  gone?: boolean;
   style?: ViewStyle;
 };
 
 export function HeluxOrb(props: HeluxOrbProps) {
-  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, style } = props;
+  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, gone = false, style } = props;
   const web = useRef<WebView>(null);
   const ready = useRef(false);
 
@@ -60,6 +62,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
   useEffect(() => { run(`window.__orb.setMode(${JSON.stringify(mode)})`); }, [mode]);
   useEffect(() => { run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`); }, [talking]);
   useEffect(() => { run(`window.__orb.setDock&&window.__orb.setDock(${dock ? 'true' : 'false'})`); }, [dock]);
+  useEffect(() => { run(`window.__orb.setGone&&window.__orb.setGone(${gone ? 'true' : 'false'})`); }, [gone]);
   useEffect(() => { if (level !== undefined) run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level)).toFixed(3)})`); }, [level]);
 
   return (
@@ -78,6 +81,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
           run(`window.__orb.setMode(${JSON.stringify(mode)})`);
           run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`);
           run(`window.__orb.setDock&&window.__orb.setDock(${dock ? 'true' : 'false'})`);
+          run(`window.__orb.setGone&&window.__orb.setGone(${gone ? 'true' : 'false'})`);
           run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level ?? 0)).toFixed(3)})`);
         }}
         onLoadStart={() => { ready.current = false; shown.setValue(0); }}

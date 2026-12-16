@@ -702,7 +702,7 @@ function HeluxWorkspace({ preferences, update }: {
       ])} />;
   } else if (tab === 'home') {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
-      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'text' || flow?.kind === 'email' || flow?.kind === 'phone'} intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
+      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'email' || flow?.kind === 'phone'} away={flow?.kind === 'text'} intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
     screen = <AgentsScreen onMenu={openMenu} onRecent={() => navigate('recents')} onInbox={() => setPane('inbox')}
