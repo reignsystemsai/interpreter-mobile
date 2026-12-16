@@ -228,8 +228,6 @@ class IncomingCallPackage : ReactPackage {
 }
 
 private class IncomingCallModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
-    private val mainHandler = Handler(Looper.getMainLooper())
-
     init {
         context.addActivityEventListener(object : BaseActivityEventListener() {
             override fun onNewIntent(intent: Intent) {
@@ -242,14 +240,6 @@ private class IncomingCallModule(private val context: ReactApplicationContext) :
     }
 
     override fun getName() = "InterpreterIncomingCalls"
-
-    @ReactMethod fun startActiveCall(callId: String, promise: Promise) {
-        mainHandler.post { ActiveCallService.start(context.applicationContext, callId, promise) }
-    }
-
-    @ReactMethod fun stopActiveCall(callId: String) {
-        mainHandler.post { ActiveCallService.stop(callId) }
-    }
 
     @ReactMethod fun prepareCallChannel(promise: Promise) {
         createCallChannel(context)
