@@ -13,6 +13,7 @@ module.exports = function withIncomingCalls(config) {
     const manifest = current.modResults.manifest;
     manifest.$['xmlns:tools'] ||= 'http://schemas.android.com/tools';
     AndroidConfig.Permissions.addPermission(current.modResults, 'android.permission.USE_FULL_SCREEN_INTENT');
+    AndroidConfig.Permissions.addPermission(current.modResults, 'android.permission.MANAGE_OWN_CALLS');
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(current.modResults);
     app.service ||= [];
     app.service.push({
@@ -20,6 +21,9 @@ module.exports = function withIncomingCalls(config) {
     }, {
       $: { 'android:name': `${packageName}.PhoneMessagingService`, 'android:exported': 'false' },
       'intent-filter': [{ action: [{ $: { 'android:name': 'com.google.firebase.MESSAGING_EVENT' } }] }],
+    }, {
+      $: { 'android:name': `${packageName}.PhoneConnectionService`, 'android:permission': 'android.permission.BIND_TELECOM_CONNECTION_SERVICE', 'android:exported': 'true' },
+      'intent-filter': [{ action: [{ $: { 'android:name': 'android.telecom.ConnectionService' } }] }],
     });
     app.activity ||= [];
     app.activity.push({
@@ -68,7 +72,7 @@ module.exports = function withIncomingCalls(config) {
   return withDangerousMod(config, ['android', async (current) => {
     const folder = path.join(current.modRequest.platformProjectRoot, 'app/src/main/java', ...packageName.split('.'));
     fs.mkdirSync(folder, { recursive: true });
-    for (const filename of ['PhoneIncoming.kt', 'PhoneIncomingActivity.kt']) {
+    for (const filename of ['PhoneIncoming.kt', 'PhoneIncomingActivity.kt', 'PhoneConnectionService.kt']) {
       const template = fs.readFileSync(path.join(__dirname, 'android', filename), 'utf8');
       fs.writeFileSync(path.join(folder, filename),
         template.replaceAll('PHONE_APP_PACKAGE', packageName).replaceAll('PHONE_APP_ID', phone.appId));
