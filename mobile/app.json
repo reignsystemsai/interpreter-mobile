@@ -12,7 +12,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.speakapp.speaktest",
-      "buildNumber": "22",
+      "buildNumber": "23",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSMicrophoneUsageDescription": "Interpreter.ai uses the microphone for translation and voice or video calls.",
@@ -27,7 +27,7 @@
     "android": {
       "package": "com.speakapp.speaktest",
       "edgeToEdgeEnabled": true,
-      "versionCode": 17,
+      "versionCode": 18,
       "adaptiveIcon": {
         "foregroundImage": "./assets/interpreter-mark-clean.png",
         "backgroundColor": "#F8FBFF"

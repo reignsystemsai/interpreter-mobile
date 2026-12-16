@@ -30,13 +30,15 @@ router.post("/register", async (req, res) => {
     updated_at: now
   };
   if (pushToken) registration.push_token = pushToken;
-  const { data, error } = await getSupabaseAdmin()
+  const { data, error, status } = await getSupabaseAdmin()
     .from("device_installations")
     .upsert(registration, { onConflict: "device_id" })
     .select("id,device_id,phone_number_e164,platform,enabled")
     .single();
   if (error) {
-    console.error("[VoiceCall] device registration persistence failed", { code: error.code || "unknown" });
+    const databaseCode = /^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(error.code) ? error.code : null;
+    const code = databaseCode ?? (status ? `HTTP_${status}` : "SUPABASE_REQUEST_FAILED");
+    console.error("[VoiceCall] device registration persistence failed", { code, status });
     return res.status(500).json({ error: "Unable to register this device.", code: "registration_persistence_failed" });
   }
   if (!data || data.device_id !== deviceId || data.phone_number_e164 !== phoneNumberE164) {

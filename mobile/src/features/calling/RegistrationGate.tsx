@@ -1,8 +1,12 @@
 import { useEffect, useState, type PropsWithChildren } from 'react';
+import { getLocales } from 'expo-localization';
 import * as SecureStore from 'expo-secure-store';
+import { isSupportedCountry, type CountryCode } from 'libphonenumber-js/max';
 import {
   ActivityIndicator,
+  FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -17,9 +21,9 @@ import {
   getDeviceId,
   getRegisteredPhoneNumber,
   lookupDeviceByPhone,
-  normalizeE164,
   registerDeviceInstallation,
 } from '../../services/deviceRegistration';
+import { phoneCountries, validateNationalPhone } from './phoneCountries';
 
 type RegistrationState = 'checking' | 'required' | 'ready' | 'unavailable';
 
@@ -97,16 +101,27 @@ export function RegistrationGate({ children }: PropsWithChildren) {
 function RegistrationForm({ onComplete }: { onComplete: () => void }) {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  const [country, setCountry] = useState<CountryCode>(() => {
+    const region = getLocales()[0]?.regionCode;
+    return region && isSupportedCountry(region) ? region : 'US';
+  });
+  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const selectedCountry = phoneCountries.find(({ code }) => code === country)!;
+  const phoneNumber = validateNationalPhone(phone, country);
+  const phoneError = phoneNumber ? '' : phone
+    ? `Enter a valid phone number for ${selectedCountry.name}.`
+    : 'Enter your national number, including the area code if applicable.';
+  const continueDisabled = busy || !phoneNumber;
 
   async function submit() {
     const first = firstName.trim();
     const last = lastName.trim();
     const normalizedEmail = email.trim().toLowerCase();
-    const phoneNumber = normalizeE164(phone);
+    if (continueDisabled) return;
     if (!first || !last || !phoneNumber || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       setError('Enter your first and last name, a valid phone number, and a valid email.');
       return;
@@ -121,7 +136,7 @@ function RegistrationForm({ onComplete }: { onComplete: () => void }) {
         lastName: last,
         email: normalizedEmail,
       }));
-      await registerDeviceInstallation(phoneNumber);
+      await registerDeviceInstallation(phoneNumber, country);
       onComplete();
     } catch {
       setError('Unable to save registration. Check your connection and try again.');
@@ -137,15 +152,62 @@ function RegistrationForm({ onComplete }: { onComplete: () => void }) {
           <Text accessibilityRole="header" style={styles.title}>Register for SpeakTele</Text>
           <TextInput accessibilityLabel="First name" autoCapitalize="words" maxLength={100} onChangeText={setFirstName} placeholder="First name" style={styles.input} value={firstName} />
           <TextInput accessibilityLabel="Last name" autoCapitalize="words" maxLength={100} onChangeText={setLastName} placeholder="Last name" style={styles.input} value={lastName} />
-          <TextInput accessibilityLabel="Phone" keyboardType="phone-pad" onChangeText={setPhone} placeholder="Phone with country code" style={styles.input} value={phone} />
+          <Pressable accessibilityRole="button" accessibilityLabel={`Country or region: ${selectedCountry.name}, +${selectedCountry.dialCode}`} disabled={busy} onPress={() => setCountryPickerOpen(true)} style={styles.countryButton}>
+            <Text style={styles.countryLabel}>{selectedCountry.flag} {selectedCountry.name}</Text>
+            <Text style={styles.countryLabel}>+{selectedCountry.dialCode} ▾</Text>
+          </Pressable>
+          <TextInput accessibilityLabel="National phone number" keyboardType="number-pad" maxLength={24} onChangeText={(value) => setPhone(value.replace(/[^0-9]/g, ''))} placeholder="National phone number" style={styles.input} value={phone} />
+          {phoneError ? <Text accessibilityLiveRegion="polite" style={phone ? styles.error : styles.hint}>{phoneError}</Text> : null}
           <TextInput accessibilityLabel="Email" autoCapitalize="none" autoCorrect={false} keyboardType="email-address" maxLength={254} onChangeText={setEmail} placeholder="Email" style={styles.input} value={email} />
           {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
-          <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={styles.button}>
+          <Pressable accessibilityRole="button" accessibilityState={{ disabled: continueDisabled }} disabled={continueDisabled} onPress={() => void submit()} style={[styles.button, continueDisabled && styles.disabledButton]}>
             <Text style={styles.buttonText}>{busy ? 'Saving…' : 'Continue'}</Text>
           </Pressable>
         </View>
       </ScrollView>
+      {countryPickerOpen ? (
+        <CountryPicker country={country} onClose={() => setCountryPickerOpen(false)} onSelect={(code) => {
+          setCountry(code);
+          setError('');
+          setCountryPickerOpen(false);
+        }} />
+      ) : null}
     </KeyboardAvoidingView>
+  );
+}
+
+function CountryPicker({ country, onClose, onSelect }: { country: CountryCode; onClose: () => void; onSelect: (code: CountryCode) => void }) {
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
+  const dialQuery = /^\+\d+$/.test(query) ? query.slice(1) : query;
+  const countries = phoneCountries.filter(({ code, name, dialCode }) => (
+    name.toLowerCase().includes(query) || code.toLowerCase() === query || dialCode.startsWith(dialQuery)
+  ));
+
+  return (
+    <Modal animationType="slide" onRequestClose={onClose} visible>
+      <SafeAreaView style={styles.picker}>
+        <View style={styles.pickerHeader}>
+          <Text accessibilityRole="header" style={styles.title}>Country or region</Text>
+          <Pressable accessibilityRole="button" onPress={onClose} style={styles.cancel}>
+            <Text style={styles.cancelText}>Cancel</Text>
+          </Pressable>
+        </View>
+        <TextInput accessibilityLabel="Search countries and dial codes" autoCapitalize="none" autoCorrect={false} onChangeText={setSearch} placeholder="Search countries or dial codes" style={styles.input} value={search} />
+        <FlatList
+          data={countries}
+          keyboardShouldPersistTaps="handled"
+          keyExtractor={({ code }) => code}
+          ListEmptyComponent={<Text style={styles.hint}>No countries match your search.</Text>}
+          renderItem={({ item }) => (
+            <Pressable accessibilityRole="button" accessibilityState={{ selected: item.code === country }} accessibilityLabel={`${item.name}, +${item.dialCode}`} onPress={() => onSelect(item.code)} style={[styles.countryButton, item.code === country && styles.selectedCountry]}>
+              <Text style={styles.countryLabel}>{item.flag} {item.name}</Text>
+              <Text style={styles.countryLabel}>+{item.dialCode}</Text>
+            </Pressable>
+          )}
+        />
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -157,5 +219,14 @@ const styles = StyleSheet.create({
   input: { borderColor: '#D0D5DD', borderRadius: 12, borderWidth: 1, color: '#101828', minHeight: 48, paddingHorizontal: 12 },
   button: { alignItems: 'center', backgroundColor: '#075BFF', borderRadius: 12, justifyContent: 'center', minHeight: 48, paddingHorizontal: 16 },
   buttonText: { color: '#FFFFFF', fontWeight: '600' },
+  disabledButton: { backgroundColor: '#475467' },
+  countryButton: { alignItems: 'center', borderBottomColor: '#D0D5DD', borderBottomWidth: 1, flexDirection: 'row', gap: 12, justifyContent: 'space-between', minHeight: 48, paddingHorizontal: 12 },
+  countryLabel: { color: '#101828', flexShrink: 1 },
+  picker: { backgroundColor: '#FFFFFF', flex: 1, gap: 12, paddingHorizontal: 20 },
+  pickerHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
+  cancel: { justifyContent: 'center', minHeight: 48, paddingHorizontal: 12 },
+  cancelText: { color: '#075BFF', fontWeight: '600' },
+  selectedCountry: { backgroundColor: '#EDF4FF' },
+  hint: { color: '#475467' },
   error: { color: '#B42318' },
 });
