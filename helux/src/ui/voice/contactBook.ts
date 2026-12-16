@@ -14,7 +14,7 @@ export const CATEGORIES: { key: Category; label: string }[] = [
   { key: 'personal', label: 'Personal' }, { key: 'customers', label: 'Customers' },
 ];
 export type OwnContact = { id: string; name: string; phone: string; email?: string; category: Category };
-export type Book = { tags: Record<string, Category>; own: OwnContact[] };
+export type Book = { tags: Record<string, Category>; own: OwnContact[]; labels?: Partial<Record<Category, string>> };
 
 const file = () => new File(Paths.document, 'helux-contact-book.json');
 
@@ -23,7 +23,7 @@ export function loadBook(): Book {
     const f = file();
     if (!f.exists) return { tags: {}, own: [] };
     const data = JSON.parse(f.textSync()) as Partial<Book>;
-    return { tags: data.tags ?? {}, own: Array.isArray(data.own) ? data.own : [] };
+    return { tags: data.tags ?? {}, own: Array.isArray(data.own) ? data.own : [], labels: data.labels ?? {} };
   } catch { return { tags: {}, own: [] }; }
 }
 
@@ -35,6 +35,14 @@ export function saveBook(book: Book) {
 
 export function addOwn(book: Book, entry: Omit<OwnContact, 'id'>): Book {
   const next = { ...book, own: [...book.own, { ...entry, id: `helux-${randomUUID()}` }] };
+  saveBook(next);
+  return next;
+}
+
+/** Give a section your own name (e.g. "Business" → "Clients"). Empty name puts the original back. */
+export function rename(book: Book, category: Category, name: string): Book {
+  const labels = { ...book.labels, [category]: name.trim() || undefined };
+  const next = { ...book, labels };
   saveBook(next);
   return next;
 }

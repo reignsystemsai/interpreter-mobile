@@ -100,8 +100,10 @@ export type ContactRow = { id: string; name: string; phone: string; photo?: stri
  * straight into it) and ⌄ (open it). Opening one blurs the screen and shows only that section, rolling when it's
  * long. No divider lines; the list always ends with one empty "Add contact" bubble.
  */
-export function ContactsReel({ rows, counts, speed, category, onCategory, onAdd, onPick, onClose }: {
-  rows: ContactRow[]; counts: Record<Category, number>; speed: number; category: Category | null;
+export function ContactsReel({ rows, counts, labels, onRename, speed, category, onCategory, onAdd, onPick, onClose }: {
+  rows: ContactRow[]; counts: Record<Category, number>; labels: Partial<Record<Category, string>>;
+  /** Long-press a section to give it your own name. */
+  onRename: (c: Category) => void; speed: number; category: Category | null;
   onCategory: (c: Category | null) => void; onAdd: (c: Category) => void; onPick: (row: ContactRow) => void; onClose: () => void;
 }) {
   const theme = useHeluxTheme();
@@ -132,7 +134,8 @@ export function ContactsReel({ rows, counts, speed, category, onCategory, onAdd,
     return () => cancelAnimationFrame(frame);
   }, [speed, sorted.length, roll, category]);
 
-  const label = CATEGORIES.find(c => c.key === category)?.label ?? 'Contacts';
+  const nameOf = (c: Category) => labels[c] || CATEGORIES.find(x => x.key === c)!.label;
+  const label = category ? nameOf(category) : 'Contacts';
   const header = <View style={{ marginTop: 62, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center' }}>
     {category && <Pressable accessibilityRole="button" accessibilityLabel="Back to categories" onPress={() => onCategory(null)} hitSlop={10} style={{ paddingRight: 6 }}>
       <Ionicons name="chevron-back" size={26} color={ink} />
@@ -148,11 +151,11 @@ export function ContactsReel({ rows, counts, speed, category, onCategory, onAdd,
     <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
     {header}
     <View style={{ flex: 1, paddingHorizontal: 18, paddingTop: 22, paddingBottom: 120, gap: 14 }}>
-      {CATEGORIES.map(c => <Pressable key={c.key} onPress={() => onCategory(c.key)} accessibilityRole="button" accessibilityLabel={`Open ${c.label}`}
+      {CATEGORIES.map(c => <Pressable key={c.key} onPress={() => onCategory(c.key)} onLongPress={() => onRename(c.key)} accessibilityRole="button" accessibilityLabel={`Open ${nameOf(c.key)}. Hold to rename`}
         style={({ pressed }) => ({ flex: 1, maxHeight: 132, borderRadius: 26, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center',
           backgroundColor: pressed ? `rgba(${theme.rgb},0.22)` : 'rgba(255,255,255,0.06)' })}>
         <View style={{ flex: 1 }}>
-          <Text style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: 26, color: ink }}>{c.label}</Text>
+          <Text style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: 26, color: ink }}>{nameOf(c.key)}</Text>
           <Text style={{ fontFamily: 'InterRegular', fontSize: 13, color: soft, marginTop: 2 }}>
             {counts[c.key] ? `${counts[c.key]} ${counts[c.key] === 1 ? 'person' : 'people'}` : 'No one yet'}</Text>
         </View>

@@ -25,7 +25,7 @@ import { loadDetails, loadPreferences, readNickname, saveDetails, saveNickname, 
 import { enableVoiceCommands, useVoiceCommands, type Heard } from './folder2/VoiceCommands';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
-import { addOwn, loadBook, place, spokenCategory, type Book, type Category } from './voice/contactBook';
+import { addOwn, loadBook, place, rename, spokenCategory, type Book, type Category } from './voice/contactBook';
 import { type ContactRow } from './voice/Touchless';
 import { GlassChat, type GlassChatHandle } from './voice/GlassChat';
 import { HeluxPlus } from './voice/HeluxPlus';
@@ -778,6 +778,10 @@ function HeluxWorkspace({ preferences, update }: {
     {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'contacts' && <ContactsReel speed={flow.adding || flow.picked ? 0 : flow.speed} category={flow.category}
+      labels={book.labels ?? {}}
+      onRename={category => Alert.prompt?.('Rename section', 'Give this section your own name. Leave it empty to go back to the original.', name => {
+        try { setBook(current => rename(current, category, name ?? '')); } catch (problem) { report(problem); }
+      }, 'plain-text', book.labels?.[category] ?? '')}
       counts={{ favorites: contactRows('favorites').length, business: contactRows('business').length,
         personal: contactRows('personal').length, customers: contactRows('customers').length }}
       rows={flow.demo && contacts.contacts.length < 6 ? DEMO_CONTACTS.map((d, i) => ({ id: `demo-${i}`, ...d })) : flow.category ? contactRows(flow.category) : []}
