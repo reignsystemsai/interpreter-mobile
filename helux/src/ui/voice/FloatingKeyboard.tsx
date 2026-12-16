@@ -37,11 +37,7 @@ export function FloatingKeyboard({ onKey, onDelete, onSend, onHide, haptics = tr
 
   // Sits just above the plus, which stays on screen.
   return <View style={{ position: 'absolute', left: 0, right: 0, bottom: Math.max(safe.bottom, 8) + PLUS_ZONE - 18, paddingHorizontal: 4, height: KEYBOARD_HEIGHT }}>
-    <View style={{ flexDirection: 'row', justifyContent: 'flex-start' }}>
-      <Pressable onPress={onHide} hitSlop={10} style={{ paddingHorizontal: 14, paddingVertical: 2 }} accessibilityLabel="Hide keyboard">
-        <Ionicons name="chevron-down" size={20} color="rgba(255,255,255,0.55)" />
-      </Pressable>
-    </View>
+    {/* Hiding is done with the arrow above the message bar (it tucks away the bar and the keyboard together). */}
     {rows.map((row, r) => <View key={r} style={{ flexDirection: 'row', paddingHorizontal: r === 1 && mode === 'abc' ? 16 : 0 }}>
       {r === 2 && (mode === 'abc'
         ? <Key icon="arrow-up" size={20} flex={1.4} onPress={() => setShift(s => !s)} />

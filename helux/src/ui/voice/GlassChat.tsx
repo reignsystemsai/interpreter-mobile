@@ -65,8 +65,10 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const destination = useMemo(() => { if (!to?.phone) return ''; try { return normalize(to.phone); } catch { return to.phone; } }, [to?.phone, normalize]);
   const [peer, setPeer] = useState<string | null | undefined>(undefined);
   const [history, setHistory] = useState<Bubble[]>([]);
-  const [shown, setShown] = useState<Bubble[]>([]);
-  const [expanded, setExpanded] = useState(false);
+  // New bubbles reveal one by one (sentence style); everything else stays scrollable.
+  const [hidden, setHidden] = useState<string[]>([]);
+  /** Reading mode: message bar + keyboard tucked away, the whole height is for reading. */
+  const [reading, setReading] = useState(false);
   const [drawer, setDrawer] = useState<null | 'tools' | 'emoji' | 'translate'>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -90,7 +92,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     setTimeout(() => setStatus(''), 2200);
     void refresh();
   };
-  const openKb = (open: boolean) => { setKbOpen(open); onKeyboard(open); if (open) setDrawer(null); };
+  const openKb = (open: boolean) => { setKbOpen(open); onKeyboard(open); if (open) { setDrawer(null); setReading(false); } };
   useEffect(() => () => onKeyboard(false), []);
   const blink = useRef(new Animated.Value(1)).current;
   useEffect(() => {
@@ -149,8 +151,10 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     setHistory(bubbles);
     const fresh = all.filter(m => !seen.current.has(m.id));
     fresh.forEach(m => seen.current.add(m.id));
-    if (first.current) { first.current = false; setShown(bubbles.slice(-5)); return; }
-    for (const m of fresh) queue.current.push(...sentences(m.id, m.body, m.mine, m.at));
+    if (first.current) { first.current = false; return; }
+    const add = fresh.flatMap(m => sentences(m.id, m.body, m.mine, m.at)).filter(b => !b.mine);
+    queue.current.push(...add);
+    if (add.length) setHidden(h => [...h, ...add.map(b => b.id)]);
     const theirs = fresh.filter(m => !m.mine).map(m => mediaIn(m.body) ? `${mediaIn(m.body)!.label} from ${to?.name ?? 'them'}.` : m.body);
     if (theirs.length) onIncoming(theirs);
   }, [destination, peer, profile.deviceId]);
@@ -162,7 +166,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   useEffect(() => {
     const t = setInterval(() => {
       const next = queue.current.shift();
-      if (next) setShown(s => [...s, next].slice(-6));
+      if (next) setHidden(h => h.filter(id => id !== next.id));
     }, 650);
     return () => clearInterval(t);
   }, []);
@@ -268,9 +272,10 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   // Size: compact shows the newest bubbles; expanded shows the whole conversation.
   // Above the keyboard when typing; otherwise just above the plus (which stays in its spot).
   const base = Math.max(safe.bottom, 8) + PLUS_ZONE - 18;
-  const bottom = kbOpen ? base + KEYBOARD_HEIGHT + 4 : base + 30;
-  const top = expanded ? safe.top + 64 : undefined;
-  const bubbles = expanded ? history : shown;
+  const bottom = reading ? base + 16 : kbOpen ? base + KEYBOARD_HEIGHT - 6 : base + 24;
+  const top = reading ? safe.top + 150 : undefined;
+  const bubbles = history.filter(b => !hidden.includes(b.id));
+  const read = (on: boolean) => { setReading(on); if (on) { openKb(false); setDrawer(null); } };
   const message = status || outside || '';
 
   return <>{kbOpen && <FloatingKeyboard onKey={k => onDraft(draft + k)} onDelete={() => onDraft(draft.slice(0, -1))}
@@ -294,15 +299,13 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       <Pressable onPress={onSearch} hitSlop={10} style={{ padding: 4 }} accessibilityLabel="Search messages">
         <Ionicons name="search" size={19} color={soft} />
       </Pressable>
-      <Pressable onPress={() => setExpanded(e => !e)} hitSlop={10} style={{ padding: 4 }} accessibilityLabel={expanded ? 'Show less' : 'Show the whole conversation'}>
-        <Ionicons name={expanded ? 'chevron-down' : 'chevron-up'} size={22} color={soft} />
-      </Pressable>
       <Pressable onPress={onClose} hitSlop={10} style={{ padding: 4 }} accessibilityLabel="Close">
         <Ionicons name="close" size={22} color={soft} />
       </Pressable>
     </View>
-    <ScrollView ref={scroller} style={expanded ? { flex: 1 } : { maxHeight: Math.min(320, height * .36) }}
-      contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 6, gap: 6 }}
+    {/* Scroll up and down through the whole conversation — no visible scroll bar. */}
+    <ScrollView ref={scroller} style={reading ? { flex: 1 } : { maxHeight: Math.min(340, height * .38) }}
+      showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 6, gap: 6 }}
       onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}>
       {!to && <Text style={g.prompt}>{live || hint || 'Who is it to?'}</Text>}
       {bubbles.map(b => <Rise key={b.id} mine={b.mine}><Pressable onLongPress={() => star(b.id)} delayLongPress={350}>
@@ -329,7 +332,11 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       <Text style={{ color: ink, flex: 1 }} numberOfLines={1}>{attach.label}</Text>
       <Pressable onPress={() => setAttach(null)}><Ionicons name="close" size={18} color={soft} /></Pressable>
     </View>}
-    {to && <View style={g.composer}>
+    {to && <Pressable onPress={() => read(!reading)} hitSlop={12} style={{ alignSelf: 'flex-start', marginLeft: 14, marginTop: 2, padding: 2 }}
+      accessibilityLabel={reading ? 'Show the message bar and keyboard' : 'More room to read'}>
+      <Ionicons name={reading ? 'chevron-up' : 'chevron-down'} size={20} color={soft} />
+    </Pressable>}
+    {to && !reading && <View style={g.composer}>
       <Pressable onPress={() => toggle('tools')} style={g.bare} accessibilityLabel="More">
         <Ionicons name={drawer === 'tools' ? 'close' : 'add'} size={28} color={ink} />
       </Pressable>
@@ -354,7 +361,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
           style={[g.bare, recording && { transform: [{ scale: 1.25 }] }]}
           accessibilityLabel="Tap to talk your message, hold to record a voice memo"><Wave active={recording} color={recording ? '#FF5A64' : ink} /></Pressable>}
     </View>}
-    {to && !drawer && <View style={{ flexDirection: 'row', gap: 22, paddingLeft: 58, paddingTop: 8 }}>
+    {to && !drawer && !reading && <View style={{ flexDirection: 'row', gap: 22, paddingLeft: 58, paddingTop: 6 }}>
       <Pressable onPress={() => { void paste(); }} hitSlop={10} accessibilityLabel="Paste from clipboard" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Ionicons name="clipboard-outline" size={17} color={soft} /><Text style={{ color: soft, fontSize: 12.5 }}>Paste</Text>
       </Pressable>
