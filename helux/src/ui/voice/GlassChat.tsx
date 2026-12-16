@@ -56,9 +56,9 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   onListen: () => void;
   /** Voice-to-text mode: Helux reads their bubbles out loud and you answer by voice. */
   voiceMode: boolean; onVoiceMode: () => void; onIncoming: (texts: string[]) => void; onRecording: (on: boolean) => void;
-  onKeyboard: (open: boolean) => void;
+  onKeyboard: (open: boolean) => void; onSearch: () => void;
 }>(function GlassChat({ profile, to, draft, live, hint, status: outside, normalize, onDraft, onSent, onClose, onListen,
-  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard }, ref) {
+  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard, onSearch }, ref) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -72,6 +72,14 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const [busy, setBusy] = useState(false);
   const [attach, setAttach] = useState<{ uri: string; label: string; type: string; image: boolean } | null>(null);
   const [kbOpen, setKbOpen] = useState(false);
+  const [starred, setStarred] = useState<string[]>([]);
+  useEffect(() => { if (destination) setStarred(loadThread(destination).starred); }, [destination]);
+  const star = (id: string) => {
+    if (!destination) return;
+    const t = loadThread(destination);
+    const next = t.starred.includes(id) ? t.starred.filter(s => s !== id) : [...t.starred, id];
+    saveThread(destination, { ...t, starred: next }); setStarred(next);
+  };
   const [disappear, setDisappear] = useState<number | undefined>(undefined);
   useEffect(() => { if (destination) setDisappear(loadThread(destination).disappearHours); }, [destination]);
   const DURATIONS = [24, 24 * 7, 24 * 90];
@@ -134,6 +142,8 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     if (cutoff && prefs.sms.some(m => new Date(m.at).getTime() < cutoff)) {
       saveThread(destination, { ...prefs, sms: prefs.sms.filter(m => new Date(m.at).getTime() >= cutoff) });
     }
+    const newest = [...remote, ...local].map(m => m.at).sort().at(-1);
+    if (newest && newest !== prefs.lastSeen) saveThread(destination, { ...loadThread(destination), lastSeen: newest });
     const all = [...remote, ...local].filter(m => !cutoff || new Date(m.at).getTime() >= cutoff).sort((a, b) => a.at.localeCompare(b.at));
     const bubbles = all.flatMap(m => sentences(m.id, m.body, m.mine, m.at));
     setHistory(bubbles);
@@ -280,6 +290,9 @@ export const GlassChat = forwardRef<GlassChatHandle, {
         <Ionicons name={disappear ? 'timer' : 'timer-outline'} size={19} color={disappear ? theme.light : soft} />
         {!!disappear && <Text style={{ color: theme.light, fontSize: 11.5, fontFamily: 'InterSemibold' }}>{disappear === 24 ? '24h' : disappear === 168 ? '7d' : '90d'}</Text>}
       </Pressable>
+      <Pressable onPress={onSearch} hitSlop={10} style={{ padding: 4 }} accessibilityLabel="Search messages">
+        <Ionicons name="search" size={19} color={soft} />
+      </Pressable>
       <Pressable onPress={() => setExpanded(e => !e)} hitSlop={10} style={{ padding: 4 }} accessibilityLabel={expanded ? 'Show less' : 'Show the whole conversation'}>
         <Ionicons name={expanded ? 'chevron-down' : 'chevron-up'} size={22} color={soft} />
       </Pressable>
@@ -291,7 +304,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 6, gap: 6 }}
       onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}>
       {!to && <Text style={g.prompt}>{live || hint || 'Who is it to?'}</Text>}
-      {bubbles.map(b => <Rise key={b.id} mine={b.mine}>
+      {bubbles.map(b => <Rise key={b.id} mine={b.mine}><Pressable onLongPress={() => star(b.id)} delayLongPress={350}>
         <View style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, borderBottomRightRadius: b.mine ? 6 : 18,
           borderBottomLeftRadius: b.mine ? 18 : 6, backgroundColor: b.mine ? `rgba(${theme.rgb},0.85)` : 'transparent',
           ...(b.mine ? {} : { paddingHorizontal: 2 }) }}>
@@ -305,7 +318,8 @@ export const GlassChat = forwardRef<GlassChatHandle, {
               <Ionicons name="document" size={22} color={ink} /><Text style={{ color: ink, fontSize: 15 }} numberOfLines={1}>{m.label}</Text></Pressable>;
           })()}
         </View>
-      </Rise>)}
+      {starred.includes(b.id) && <Text style={{ color: theme.light, fontSize: 11, alignSelf: b.mine ? 'flex-end' : 'flex-start' }}>★ starred</Text>}
+      </Pressable></Rise>)}
     </ScrollView>
     {!!message && <Text style={g.status}>{message}</Text>}
     {attach && <View style={g.attach}>

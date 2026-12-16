@@ -29,6 +29,7 @@ import { addOwn, loadBook, place, spokenCategory, type Book, type Category } fro
 import { type ContactRow } from './voice/Touchless';
 import { GlassChat, type GlassChatHandle } from './voice/GlassChat';
 import { HeluxPlus } from './voice/HeluxPlus';
+import { SearchGlass } from './voice/SearchGlass';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { addAlarm, loadAlarms, removeAlarm, toggleAlarm, ZONES, type Alarm } from './voice/alarms';
 import { Messages } from './voice/Messages';
@@ -337,6 +338,7 @@ function HeluxWorkspace({ preferences, update }: {
   voiceModeRef.current = voiceMode;
   const [recordingMemo, setRecordingMemo] = useState(false);
   const [typing, setTyping] = useState(false);
+  const [searching, setSearching] = useState(false);
   const autoSend = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const toggleVoiceMode = () => {
     const on = !voiceModeRef.current;
@@ -584,6 +586,7 @@ function HeluxWorkspace({ preferences, update }: {
     switch (command) {
       case 'send': void sendFlow(); return;
       case 'voiceMode': toggleVoiceMode(); return;
+      case 'searchMessages': setSearching(true); return;
       case 'cancel': clearTimeout(autoSend.current); tourRun.current++; if (flowRef.current) { closeFlow(); void say('Okay, cancelled.'); } return;
       case 'phone': void startPhone(); return;
       case 'compose': void startText(); return;
@@ -710,13 +713,16 @@ function HeluxWorkspace({ preferences, update }: {
   return <View style={{ flex: 1 }}>
     {screen}
     {!callOpen && !(flow?.kind === 'contacts' && (flow.adding || flow.picked)) && <HeluxPlus onPress={openMenu} />}
+    {searching && profile && <SearchGlass profile={profile} nameFor={phone => rowForPhone(phone)?.name}
+      onClose={() => setSearching(false)}
+      onOpen={(phone, label) => { setSearching(false); setFlow({ kind: 'text', step: 'chat', to: { name: label, phone }, body: '', live: '' }); }} />}
     {!callOpen && flow?.kind === 'text' && profile && <GlassChat ref={chatRef} profile={profile} to={flow.to} draft={flow.body}
       live={flow.step === 'to' || flow.step === 'body' ? flow.live : ''} status={flow.status} normalize={dialingNumber}
       hint={flow.step === 'to' ? 'Who is it to?' : undefined}
       onDraft={text => setFlow(f => f?.kind === 'text' ? { ...f, body: text, step: f.step === 'to' ? 'to' : 'chat', live: '' } : f)}
       onSent={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'chat', body: '', live: '' } : f)}
       onListen={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '' } : f)}
-      voiceMode={voiceMode} onVoiceMode={toggleVoiceMode} onRecording={setRecordingMemo} onKeyboard={setTyping}
+      voiceMode={voiceMode} onVoiceMode={toggleVoiceMode} onRecording={setRecordingMemo} onKeyboard={setTyping} onSearch={() => setSearching(true)}
       onIncoming={texts => {
         if (!voiceModeRef.current) return;
         const who = flowRef.current?.kind === 'text' ? flowRef.current.to?.name.split(' ')[0] ?? 'They' : 'They';
@@ -780,6 +786,7 @@ function HeluxWorkspace({ preferences, update }: {
       <Action onPress={listen}>Speak a command</Action>
       <Action onPress={() => setPane('sounds')}>Sounds</Action>
       <Action onPress={() => setPane('clock')}>Clock & alarms</Action>
+      <Action onPress={() => { close(); setSearching(true); }}>Search messages</Action>
     </Sheet>}
     {pane === 'clock' && <Sheet title="Clock & alarms" onClose={close}><ClockPanel preferences={preferences}
       update={changes => { try { update(changes); tap(); } catch (problem) { report(problem); } }} report={report} /></Sheet>}
