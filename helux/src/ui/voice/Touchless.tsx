@@ -151,21 +151,21 @@ export function ContactsReel({ rows, counts, labels, onRename, speed, category, 
   if (!category) return <Animated.View style={[StyleSheet.absoluteFill, appear]}>
     <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
     {header}
-    <View style={{ flex: 1, paddingHorizontal: 18, paddingTop: 22, paddingBottom: 120, gap: 14 }}>
+    <View style={{ flex: 1, paddingHorizontal: 22, paddingBottom: 150, gap: 12, justifyContent: 'center' }}>
       {CATEGORIES.map(c => <Pressable key={c.key} onPress={() => onCategory(c.key)} onLongPress={() => onRename(c.key)} accessibilityRole="button" accessibilityLabel={`Open ${nameOf(c.key)}. Hold to rename`}
-        style={({ pressed }) => ({ flex: 1, maxHeight: 132, borderRadius: 26, paddingLeft: 22, paddingRight: 12, flexDirection: 'row', alignItems: 'center',
-          overflow: 'hidden', borderTopWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.28)',
-          backgroundColor: pressed ? `rgba(${theme.rgb},0.22)` : 'rgba(255,255,255,0.045)' })}>
+        style={({ pressed }) => ({ height: 60, borderRadius: 18, paddingLeft: 20, paddingRight: 6, flexDirection: 'row', alignItems: 'center',
+          overflow: 'hidden', borderTopWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.2)',
+          backgroundColor: pressed ? `rgba(${theme.rgb},0.18)` : 'rgba(255,255,255,0.035)' })}>
         {/* Glass: a light frost inside each box, with a soft sheen along the top edge. */}
-        <BlurView intensity={18} tint="light" style={[StyleSheet.absoluteFill, { opacity: 0.35 }]} />
+        <BlurView intensity={14} tint="light" style={[StyleSheet.absoluteFill, { opacity: 0.25 }]} />
         {/* Name, then the arrow right after it — the arrows line up across all four boxes; plus at the end. */}
         <Text onLayout={e => { const w = e.nativeEvent.layout.width; setNameW(m => (w > m ? w : m)); }}
-          style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: 26, color: ink, minWidth: nameW }}>{nameOf(c.key)}</Text>
+          style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: 18, letterSpacing: 0.2, color: 'rgba(255,255,255,0.94)', minWidth: nameW }}>{nameOf(c.key)}</Text>
         <Pressable onPress={() => onCategory(c.key)} hitSlop={10} style={{ paddingHorizontal: 6, paddingVertical: 8 }} accessibilityLabel={`Open ${c.label}`}>
-          <Ionicons name="chevron-down" size={22} color={soft} />
+          <Ionicons name="chevron-down" size={14} color="rgba(255,255,255,0.5)" />
         </Pressable>
         <Pressable onPress={() => onAdd(c.key)} hitSlop={10} style={{ padding: 8, marginLeft: 'auto' }} accessibilityLabel={`Add to ${c.label}`}>
-          <Ionicons name="add" size={28} color={ink} />
+          <Ionicons name="add" size={22} color="rgba(255,255,255,0.8)" />
         </Pressable>
       </Pressable>)}
     </View>
