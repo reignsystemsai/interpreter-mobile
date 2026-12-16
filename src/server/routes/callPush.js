@@ -10,21 +10,30 @@ const queuedClassicPushes = new Map();
 
 router.put("/device", async (req, res) => {
   const { deviceId, phone, email, token } = req.body ?? {};
+  const registrationDevice = typeof deviceId === "string" && UUID.test(deviceId)
+    ? deviceId.slice(0, 8)
+    : "invalid";
+  const reply = (status) => {
+    console.info("[CallPush] registration", {
+      status, device: registrationDevice, hasToken: typeof token === "string" && token.length > 0
+    });
+    return res.status(status);
+  };
   if (!UUID.test(deviceId) || typeof phone !== "string" || typeof email !== "string" ||
       !(token === null || (validExpoPushToken(token) && /^[A-Za-z]+\[[\w-]{1,250}\]$/.test(token)))) {
-    return res.status(400).json({ error: "Invalid call notification registration." });
+    return reply(400).json({ error: "Invalid call notification registration." });
   }
   const admin = getSupabaseAdmin();
-  if (!admin) return res.status(503).end();
+  if (!admin) return reply(503).end();
   const { data, error } = await admin.from("speak_profiles").select("device_id")
     .eq("device_id", deviceId).eq("phone_e164", phone).eq("email", email).maybeSingle();
-  if (error) return res.status(500).end();
-  if (!data) return res.status(404).end();
+  if (error) return reply(500).end();
+  if (!data) return reply(404).end();
   const devices = admin.from("interpreter_call_push_devices");
   const result = token === null
     ? await devices.delete().eq("device_id", deviceId)
     : await devices.upsert({ device_id: deviceId, expo_token: token });
-  return res.status(result.error ? 500 : 204).end();
+  return reply(result.error ? 500 : 204).end();
 });
 
 async function sendCallPush(admin, { callId, recipientId, kind, createdAt, cancel = false }) {
