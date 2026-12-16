@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { normalizePhone, type CallingProfile } from '@reign/phone-engine';
 
 import { SignupScreen, signupFonts } from './SignupScreen';
+import { useHeluxTheme } from '../theme';
 
 type Props = {
   busy: boolean;
@@ -14,6 +15,7 @@ type Props = {
 };
 
 export function Signup({ busy, error, onRegister }: Props) {
+  const theme = useHeluxTheme();
   const [loaded] = useFonts(signupFonts);
   const [country, setCountry] = useState<CountryCode>('US');
   const [phone, setPhone] = useState('');
@@ -50,7 +52,7 @@ export function Signup({ busy, error, onRegister }: Props) {
       stage="phone" phone={phone} countryCode={country} dialCode={dialCode}
       onPhoneChange={value => { setPhone(value); setPhoneError(''); }}
       onSelectCountry={() => { Keyboard.dismiss(); setCountryPicker(true); }}
-      onContinue={proceed} sendsCode={false} error={phoneError}
+      onContinue={proceed} error={phoneError}
     />}
     <Modal visible={countryPicker} animationType="slide" onRequestClose={() => setCountryPicker(false)}>
       <SafeAreaView style={styles.sheet}>
@@ -82,7 +84,7 @@ export function Signup({ busy, error, onRegister }: Props) {
             autoComplete="email" autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail} style={styles.field} />
           {error ? <Text accessibilityRole="alert" style={styles.text}>{error}</Text> : null}
           <Pressable accessibilityRole="button" disabled={busy}
-            onPress={() => onRegister({ firstName, lastName, email, phone: normalized })} style={styles.primary}>
+            onPress={() => onRegister({ firstName, lastName, email, phone: normalized })} style={[styles.primary, { backgroundColor: theme.accent }]}>
             <Text style={styles.text}>{busy ? 'Registering…' : 'Register for Helux'}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" onPress={() => { setDetails(false); setNormalized(''); }} style={styles.secondary}>
@@ -102,6 +104,6 @@ const styles = StyleSheet.create({
   field: { minHeight: 54, backgroundColor: '#151926', borderRadius: 18, paddingHorizontal: 16, color: '#FFF', fontFamily: 'InterMedium' },
   countryRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   text: { color: '#FFF', fontFamily: 'InterSemibold', fontSize: 16 },
-  primary: { minHeight: 54, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2F6BFF' },
+  primary: { minHeight: 54, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   secondary: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });
