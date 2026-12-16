@@ -2,16 +2,19 @@ const { createClient } = require("@supabase/supabase-js");
 
 let adminClient;
 
-function serviceRpcFetch(projectUrl, secretKey) {
+function serviceKeyFetch(projectUrl, secretKey) {
   const origin = new URL(projectUrl).origin;
-  const serviceRpcPaths = new Set([
+  const serviceKeyPaths = new Set([
     "/rest/v1/rpc/issue_translator_livekit_token",
-    "/rest/v1/rpc/phone_reserve_test_installation"
+    "/rest/v1/rpc/phone_reserve_test_installation",
+    "/rest/v1/app_calls",
+    "/rest/v1/call_transcripts",
+    "/rest/v1/call_recordings"
   ]);
 
   return (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    if (url.origin !== origin || !serviceRpcPaths.has(url.pathname)) return fetch(input, init);
+    if (url.origin !== origin || !serviceKeyPaths.has(url.pathname)) return fetch(input, init);
 
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     // The Data API authenticates modern secret keys through apikey, not a JWT.
@@ -34,7 +37,7 @@ function getSupabaseAdmin() {
       secretKey,
       {
         auth: { autoRefreshToken: false, persistSession: false },
-        ...(secretKey.startsWith("sb_secret_") ? { global: { fetch: serviceRpcFetch(projectUrl, secretKey) } } : {})
+        ...(secretKey.startsWith("sb_secret_") ? { global: { fetch: serviceKeyFetch(projectUrl, secretKey) } } : {})
       }
     );
   }

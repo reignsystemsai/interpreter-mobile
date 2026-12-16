@@ -1,3 +1,5 @@
+const { randomUUID } = require("node:crypto");
+const { setTimeout: delay } = require("node:timers/promises");
 const {
   AudioFrame,
   AudioSource,
@@ -10,6 +12,7 @@ const {
   TrackSource
 } = require("@livekit/rtc-node");
 const WebSocket = require("ws");
+const { writeWithRetry } = require("./CallCapture");
 
 const SAMPLE_RATE = 24_000;
 const REALTIME_URL = "wss://api.openai.com/v1/realtime?model=gpt-realtime";
@@ -38,7 +41,9 @@ function frameFromBase64(audio) {
 }
 
 class RealtimeDirection {
-  constructor({ callId, output, sourceLanguage, sourceRole, targetLanguage, voice }) {
+  constructor({ admin, callId, output, sourceDeviceId, sourceLanguage, sourceRole, targetLanguage, voice }) {
+    this.admin = admin;
+    this.sourceDeviceId = sourceDeviceId;
     this.callId = callId;
     this.output = output;
     this.sourceLanguage = sourceLanguage;
@@ -49,6 +54,12 @@ class RealtimeDirection {
     this.abortController = null;
     this.inputTrack = null;
     this.outputChain = Promise.resolve();
+    this.audioSentMs = 0;
+    this.utterances = new Map();
+    this.translationQueue = [];
+    this.translating = null;
+    this.pendingWrites = new Set();
+    this.drained = null;
   }
 
   async open() {
@@ -60,6 +71,9 @@ class RealtimeDirection {
       const fail = () => { clearTimeout(timeout); reject(new Error("OpenAI Realtime connection failed")); };
       socket.once("error", fail);
       socket.once("close", fail);
+      socket.on("error", () => console.warn("[Translator] Realtime socket error", {
+        callId: this.callId, direction: this.sourceRole
+      }));
       socket.once("open", () => socket.send(JSON.stringify({
         type: "session.update",
         session: {
@@ -68,7 +82,13 @@ class RealtimeDirection {
           instructions: instructions(this.sourceLanguage, this.targetLanguage),
           output_modalities: ["audio"],
           audio: {
-            input: { turn_detection: { type: "server_vad", threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 500, create_response: true, interrupt_response: true } },
+            input: {
+              ...(this.admin ? { transcription: { model: "gpt-transcribe", language: this.sourceLanguage } } : {}),
+              turn_detection: {
+                type: "server_vad", threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 500,
+                create_response: !this.admin, interrupt_response: !this.admin
+              }
+            },
             output: { voice: this.voice }
           }
         }
@@ -83,9 +103,102 @@ class RealtimeDirection {
           const frame = frameFromBase64(event.delta);
           if (frame) this.outputChain = this.outputChain.then(() => this.output.captureFrame(frame)).catch(() => undefined);
         }
-        if (event.type === "error") console.error("[Translator] Realtime error", { callId: this.callId, direction: this.sourceRole });
+        if (this.admin) this.handleUtteranceEvent(event);
+        if (event.type === "error") {
+          console.error("[Translator] Realtime error", { callId: this.callId, direction: this.sourceRole, code: event.error?.code });
+        }
       });
     });
+  }
+
+  handleUtteranceEvent(event) {
+    const { item_id: itemId, type } = event;
+    if (type === "input_audio_buffer.speech_started") {
+      const elapsed = Math.max(0, this.audioSentMs - event.audio_start_ms);
+      this.utterances.set(itemId, { id: randomUUID(), startedAt: Date.now() - elapsed });
+      return;
+    }
+
+    if (type === "input_audio_buffer.committed") {
+      const utterance = this.utterances.get(itemId) ?? { id: randomUUID(), startedAt: Date.now() };
+      this.utterances.set(itemId, utterance);
+      if (utterance.committed) return;
+      utterance.committed = true;
+      this.translationQueue.push(itemId);
+      this.translateNext();
+      return;
+    }
+
+    if (type === "conversation.item.input_audio_transcription.completed" ||
+        type === "conversation.item.input_audio_transcription.failed") {
+      const utterance = this.utterances.get(itemId);
+      if (!utterance) return;
+      utterance.original = event.transcript?.trim() || null;
+      this.saveUtterance(itemId);
+      return;
+    }
+
+    const response = event.response;
+    if (type === "response.done" && this.translating && response?.metadata?.source_item_id === this.translating) {
+      const translated = response.status === "completed"
+        ? (response.output ?? []).flatMap((item) => item.content ?? [])
+          .filter((part) => part.type === "output_audio")
+          .map((part) => part.transcript).join(" ").trim()
+        : null;
+      this.finishTranslation(this.translating, translated);
+    } else if (type === "error" && this.translating && event.error?.event_id === "translate_" + this.translating) {
+      this.finishTranslation(this.translating, null);
+    }
+  }
+
+  translateNext() {
+    if (this.translating || !this.translationQueue.length || this.socket?.readyState !== WebSocket.OPEN) return;
+    const itemId = this.translationQueue.shift();
+    this.translating = itemId;
+    this.socket.send(JSON.stringify({
+      type: "response.create",
+      event_id: "translate_" + itemId,
+      response: {
+        conversation: "none",
+        input: [{ type: "item_reference", id: itemId }],
+        metadata: { source_item_id: itemId }
+      }
+    }));
+  }
+
+  finishTranslation(itemId, translated) {
+    this.translating = null;
+    const utterance = this.utterances.get(itemId);
+    if (utterance) {
+      utterance.translated = translated || null;
+      this.saveUtterance(itemId);
+    }
+    this.translateNext();
+  }
+
+  saveUtterance(itemId, closing = false) {
+    const utterance = this.utterances.get(itemId);
+    if (!utterance || (!closing && (utterance.original === undefined || utterance.translated === undefined))) return;
+    this.utterances.delete(itemId);
+    if (!this.utterances.size) this.drained?.();
+    if (!utterance.original && !utterance.translated) return;
+    const row = {
+      id: utterance.id,
+      call_id: this.callId,
+      speaker_device_id: this.sourceDeviceId,
+      speaker_role: this.sourceRole,
+      spoken_language: this.sourceLanguage,
+      original_text: utterance.original ?? null,
+      translated_text: utterance.translated ?? null,
+      translated_language: this.targetLanguage,
+      started_at: new Date(utterance.startedAt).toISOString()
+    };
+    const write = writeWithRetry(() => this.admin.from("call_transcripts").upsert(row, { onConflict: "id" }))
+      .catch(() => console.error("[Translator] transcript write failed", {
+        callId: this.callId, role: this.sourceRole, utteranceId: row.id
+      }))
+      .finally(() => this.pendingWrites.delete(write));
+    this.pendingWrites.add(write);
   }
 
   attach(track) {
@@ -105,6 +218,7 @@ class RealtimeDirection {
           if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 1_000_000) continue;
           const pcm = Buffer.from(value.data.buffer, value.data.byteOffset, value.data.byteLength);
           socket.send(JSON.stringify({ type: "input_audio_buffer.append", audio: pcm.toString("base64") }));
+          this.audioSentMs += 1000 * pcm.length / (2 * SAMPLE_RATE);
         }
       } finally { reader.releaseLock(); }
     })().catch(() => undefined);
@@ -117,24 +231,41 @@ class RealtimeDirection {
     this.inputTrack = null;
   }
 
-  close() {
+  async close() {
     this.detach();
     const socket = this.socket;
+    // Let already committed speech finish transcribing during a normal hangup.
+    if (this.utterances.size && socket?.readyState === WebSocket.OPEN) {
+      const deadline = new AbortController();
+      await Promise.race([
+        new Promise((resolve) => { this.drained = resolve; }),
+        delay(2000, undefined, { signal: deadline.signal })
+      ]);
+      deadline.abort();
+    }
+    for (const itemId of this.utterances.keys()) this.saveUtterance(itemId, true);
     this.socket = null;
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+    await Promise.all(this.pendingWrites);
   }
 }
 
 class TranslatorBridge {
-  constructor(call, serverUrl, token) {
+  constructor(call, serverUrl, token, admin = null) {
     this.call = call;
     this.serverUrl = serverUrl;
     this.token = token;
     this.room = new Room();
     this.outputs = { caller: new AudioSource(SAMPLE_RATE, 1, 1000), recipient: new AudioSource(SAMPLE_RATE, 1, 1000) };
     this.directions = {
-      caller: new RealtimeDirection({ callId: call.id, output: this.outputs.recipient, sourceLanguage: call.callerLanguage, sourceRole: "caller", targetLanguage: call.recipientLanguage, voice: call.callerVoice }),
-      recipient: new RealtimeDirection({ callId: call.id, output: this.outputs.caller, sourceLanguage: call.recipientLanguage, sourceRole: "recipient", targetLanguage: call.callerLanguage, voice: call.recipientVoice })
+      caller: new RealtimeDirection({
+        admin, callId: call.id, output: this.outputs.recipient, sourceDeviceId: call.callerIdentity,
+        sourceLanguage: call.callerLanguage, sourceRole: "caller", targetLanguage: call.recipientLanguage, voice: call.callerVoice
+      }),
+      recipient: new RealtimeDirection({
+        admin, callId: call.id, output: this.outputs.caller, sourceDeviceId: call.recipientIdentity,
+        sourceLanguage: call.recipientLanguage, sourceRole: "recipient", targetLanguage: call.callerLanguage, voice: call.recipientVoice
+      })
     };
   }
 
@@ -175,12 +306,17 @@ class TranslatorBridge {
     console.info("[Translator] ready", { callId: this.call.id });
   }
 
-  async stop() {
-    this.directions.caller.close();
-    this.directions.recipient.close();
+  stop() {
+    this.stopping ??= this.close();
+    return this.stopping;
+  }
+
+  async close() {
+    const flush = Promise.all(Object.values(this.directions).map((direction) => direction.close()));
     await this.room.disconnect().catch(() => undefined);
     await Promise.all(Object.values(this.outputs).map((output) => output.close().catch(() => undefined)));
+    await flush;
   }
 }
 
-module.exports = { LANGUAGE_NAMES, SYSTEM_VOICES, TranslatorBridge, instructions };
+module.exports = { LANGUAGE_NAMES, SYSTEM_VOICES, RealtimeDirection, TranslatorBridge, instructions };

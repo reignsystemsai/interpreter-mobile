@@ -4,6 +4,7 @@ const express = require("express");
 const { getSupabaseAdmin, isSupabaseConfigured } = require("../supabase");
 const { createVoiceToken, isLiveKitConfigured } = require("../livekit");
 const { queueCallPush } = require("../routes/callPush");
+const { finishRecording, startRecording, writeWithRetry } = require("./CallCapture");
 const { LANGUAGE_NAMES, TranslatorBridge } = require("./TranslatorBridge");
 
 const router = express.Router();
@@ -11,6 +12,7 @@ const calls = new Map();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const FINAL = new Set(["declined", "ended", "failed"]);
 const VOICES = new Set(["male", "female"]);
+const MAX_CALL_MS = 30 * 60_000;
 
 async function issueTranslatorToken(roomName, identity) {
   const admin = getSupabaseAdmin();
@@ -48,14 +50,83 @@ function participant(call, deviceId) {
   return call && (call.callerIdentity === deviceId || call.recipientIdentity === deviceId);
 }
 
-function expireCalls() {
-  const cutoff = Date.now() - 30 * 60_000;
-  for (const [id, call] of calls) {
-    if (call.createdAt < cutoff || (FINAL.has(call.status) && call.endedAt < Date.now() - 60_000)) {
-      void call.bridge?.stop();
-      calls.delete(id);
+async function startCapture(call, admin) {
+  try {
+    await writeWithRetry(() => admin.from("app_calls").insert({
+      id: call.id,
+      app_id: "interpreter",
+      caller_device_id: call.callerIdentity,
+      recipient_device_id: call.recipientIdentity,
+      translation_enabled: true,
+      caller_language_code: call.callerLanguage,
+      recipient_language_code: call.recipientLanguage,
+      caller_voice: call.callerVoice,
+      recipient_voice: call.recipientVoice,
+      status: "active",
+      created_at: new Date(call.createdAt).toISOString(),
+      answered_at: new Date().toISOString()
+    }));
+    call.captureAdmin = admin;
+  } catch {
+    console.error("[Translator] unable to persist call for capture", { callId: call.id });
+  }
+}
+
+async function closeCall(call) {
+  clearTimeout(call.expiration);
+  await call.startup?.catch(() => undefined);
+  const admin = call.captureAdmin;
+  if (call.recording) {
+    void finishRecording(admin, call.recording).catch(() => {
+      console.error("[Translator] recording finalization failed", { callId: call.id });
+    });
+  }
+  const bridgeClosed = call.bridge?.stop();
+  if (admin) {
+    try {
+      await writeWithRetry(() => admin.from("app_calls").update({
+        status: call.status === "declined" ? "declined" : "ended",
+        ended_at: new Date(call.endedAt).toISOString()
+      }).eq("id", call.id));
+    } catch {
+      console.error("[Translator] unable to mark captured call ended", { callId: call.id });
     }
   }
+  await bridgeClosed;
+}
+
+function endCall(call, status) {
+  if (call.closing) return;
+  call.status = status;
+  call.endedAt = Date.now();
+  call.closing = closeCall(call).catch(() => {
+    console.error("[Translator] call cleanup failed", { callId: call.id });
+  });
+}
+
+function expireCalls() {
+  for (const [id, call] of calls) {
+    if (FINAL.has(call.status) && call.endedAt < Date.now() - 60_000) calls.delete(id);
+  }
+}
+
+async function connectCall(call) {
+  const roomName = `translator-${call.id}`;
+  const recipientAccess = await issueTranslatorToken(roomName, call.recipientIdentity);
+  const bridgeAccess = await issueTranslatorToken(roomName, `translator:${call.id}`);
+  if (call.status !== "connecting") return;
+  await startCapture(call, getSupabaseAdmin());
+  if (call.status !== "connecting") return;
+  call.bridge = new TranslatorBridge(call, bridgeAccess.serverUrl, bridgeAccess.participantToken, call.captureAdmin);
+  await call.bridge.start();
+  if (call.captureAdmin && call.status === "connecting") {
+    try {
+      call.recording = await startRecording(call.id, roomName, bridgeAccess.serverUrl);
+    } catch {
+      console.error("[Translator] recording could not start", { callId: call.id });
+    }
+  }
+  return recipientAccess;
 }
 
 router.post("/", (req, res) => {
@@ -76,6 +147,11 @@ router.post("/", (req, res) => {
     status: "ringing", createdAt: Date.now(), endedAt: null, bridge: null
   });
   const created = calls.get(id);
+  created.expiration = setTimeout(() => {
+    endCall(created, "ended");
+    calls.delete(id);
+  }, MAX_CALL_MS);
+  created.expiration.unref();
   if (handoff !== true) queueCallPush(getSupabaseAdmin(), { callId: id, recipientId: recipientIdentity, kind: "translator", createdAt: created.createdAt });
   return res.status(201).json({ call: publicCall(created) });
 });
@@ -99,18 +175,14 @@ router.post("/:callId/answer", async (req, res) => {
   if (!call || call.recipientIdentity !== req.body?.deviceId || call.status !== "ringing") return res.status(409).json({ error: "Translator Call is no longer available." });
   if (!isSupabaseConfigured()) return res.status(503).json({ error: "Calling is not configured." });
   call.status = "connecting";
+  call.startup = connectCall(call);
   try {
-    const roomName = `translator-${call.id}`;
-    const bridgeAccess = await issueTranslatorToken(roomName, `translator:${call.id}`);
-    const bridge = new TranslatorBridge(call, bridgeAccess.serverUrl, bridgeAccess.participantToken);
-    await bridge.start();
-    call.bridge = bridge;
+    const recipientAccess = await call.startup;
+    if (call.status !== "connecting") return res.status(409).json({ error: "Translator Call is no longer available." });
     call.status = "active";
-    const recipientAccess = await issueTranslatorToken(roomName, call.recipientIdentity);
-    return res.json({ call: publicCall(call), serverUrl: recipientAccess.serverUrl, participantToken: recipientAccess.participantToken });
+    return res.json({ call: publicCall(call), ...recipientAccess });
   } catch (error) {
-    call.status = "failed"; call.endedAt = Date.now();
-    await call.bridge?.stop().catch(() => undefined);
+    endCall(call, "failed");
     console.error("[Translator] startup failed", { callId: call.id, reason: error instanceof Error ? error.message : "unknown" });
     return res.status(502).json({ error: "Translator could not start. Please try again." });
   }
@@ -135,10 +207,7 @@ router.post("/:callId/end", async (req, res) => {
   if (call.status === "ringing" && call.callerIdentity === req.body?.deviceId) {
     queueCallPush(getSupabaseAdmin(), { callId: call.id, recipientId: call.recipientIdentity, kind: "translator", createdAt: call.createdAt, cancel: true });
   }
-  call.status = req.body?.status === "declined" ? "declined" : "ended";
-  call.endedAt = Date.now();
-  await call.bridge?.stop().catch(() => undefined);
-  call.bridge = null;
+  endCall(call, req.body?.status === "declined" ? "declined" : "ended");
   return res.status(204).end();
 });
 

@@ -9,7 +9,8 @@ const subscriptionRoutes = require("./src/server/routes/subscriptions");
 const deviceRoutes = require("./src/server/routes/devices");
 const callRoutes = require("./src/server/routes/calls");
 const { router: translatorCallsRouter } = require("./src/server/translator/TranslatorCalls");
-const { isSupabaseConfigured } = require("./src/server/supabase");
+const { WEBHOOK_PATH, recordingWebhook } = require("./src/server/translator/CallCapture");
+const { getSupabaseAdmin, isSupabaseConfigured } = require("./src/server/supabase");
 const { isLiveKitConfigured } = require("./src/server/livekit");
 require("dotenv").config();
 
@@ -27,6 +28,10 @@ app.use(
   })
 );
 app.use(cors());
+app.post(WEBHOOK_PATH, express.text({
+  type: ["application/webhook+json", "application/json"],
+  limit: "256kb"
+}), recordingWebhook(getSupabaseAdmin));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
