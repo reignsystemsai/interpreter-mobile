@@ -1,0 +1,57 @@
+name: Build SpeakTele for iOS and Android
+
+on:
+  push:
+    branches:
+      - speaktele/build-01
+    paths:
+      - '.github/workflows/speaktele-device-release.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build SpeakTele (${{ matrix.platform }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            profile: production
+          - platform: android
+            profile: speaktele-apk
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.9.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Verify SpeakTele build target
+        run: |
+          node -e 'const { expo } = require("./app.json"); if (expo.owner !== "reignai" || expo.slug !== "speaktele" || expo.extra.eas.projectId !== "d48f551e-34c4-436d-8cca-17a49930647a" || expo.ios.bundleIdentifier !== "com.speakapp.speaktest" || expo.android.package !== "com.speakapp.speaktest" || expo.ios.buildNumber !== "22" || require("./eas.json").submit.production.ios.ascAppId !== "6799771478") process.exit(1)'
+      - name: Install and typecheck mobile app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+      - name: Set up EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Queue signed build
+        env:
+          BUILD_PLATFORM: ${{ matrix.platform }}
+          BUILD_PROFILE: ${{ matrix.profile }}
+        run: |
+          submit=()
+          if [[ "$BUILD_PLATFORM" == ios ]]; then
+            submit+=(--auto-submit-with-profile production)
+          fi
+          eas build --platform "$BUILD_PLATFORM" --profile "$BUILD_PROFILE" --non-interactive --no-wait "${submit[@]}"
