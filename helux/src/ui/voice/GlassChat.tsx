@@ -9,7 +9,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
-  Animated, AppState, Easing, Image, Keyboard, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  Animated, type LayoutChangeEvent, AppState, Easing, Image, Keyboard, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -34,7 +34,13 @@ const EMOJI = '😀😂😍🥰😎🤔😅😭🙏👍👏🙌🔥💯🎉❤�
 const LANGS = ['Spanish', 'English', 'French', 'Portuguese', 'Haitian Creole'];
 
 type Bubble = { id: string; text: string; mine: boolean; at: string };
-export type GlassChatHandle = { send: () => Promise<boolean>; recent: () => string };
+export type GlassChatHandle = {
+  send: () => Promise<boolean>; recent: () => string;
+  /** Helux reads back: scroll up through the conversation until stopReading(). */
+  readBack: () => void;
+  /** Stop reading; returns everything from the furthest point he reached up to now. */
+  stopReading: () => string;
+};
 
 /** "Hey! Are you coming? I'll be there at 6." → three bubbles, the way people pause when they type. */
 function sentences(id: string, body: string, mine: boolean, at: string): Bubble[] {
@@ -43,10 +49,10 @@ function sentences(id: string, body: string, mine: boolean, at: string): Bubble[
   return parts.map((text, i) => ({ id: `${id}:${i}`, text, mine, at }));
 }
 
-function Rise({ children, mine }: { children: React.ReactNode; mine: boolean }) {
+function Rise({ children, mine, onLayout, dim }: { children: React.ReactNode; mine: boolean; onLayout?: (e: LayoutChangeEvent) => void; dim?: number }) {
   const v = useRef(new Animated.Value(0)).current;
   useEffect(() => { Animated.timing(v, { toValue: 1, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [v]);
-  return <Animated.View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '84%', opacity: v,
+  return <Animated.View onLayout={onLayout} style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '84%', opacity: dim === undefined ? v : Animated.multiply(v, dim),
     transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }] }}>{children}</Animated.View>;
 }
 
@@ -61,8 +67,10 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   drafts: string[]; draftsLoading: boolean; onPickDraft: (i: number) => void; onHelp: () => void;
   /** While Helux is helping, incoming bubbles wait and then resume. */
   paused?: boolean;
+  /** Helux is reading back: hide the controls, give the messages the lower screen, light the one he's on. */
+  helpRead?: boolean;
 }>(function GlassChat({ profile, to, draft, live, hint, status: outside, normalize, onDraft, onSent, onClose, onListen,
-  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard, onSearch, drafts, draftsLoading, onPickDraft, onHelp, paused }, ref) {
+  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard, onSearch, drafts, draftsLoading, onPickDraft, onHelp, paused, helpRead }, ref) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -107,6 +115,19 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const scroller = useRef<ScrollView>(null);
   const queue = useRef<Bubble[]>([]);
   const pausedRef = useRef(false);
+  // Read-back: Helux scrolls up through the conversation, lighting each message as he reads it.
+  const pos = useRef<Record<string, { y: number; h: number }>>({});
+  const offset = useRef(0);
+  const viewH = useRef(300);
+  const readTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const furthest = useRef<number>(Infinity);
+  const [lit, setLit] = useState<string | null>(null);
+  const transcript = (from: number) => {
+    const name = to?.name.split(' ')[0] ?? 'Them';
+    const all = history.filter(b => !hidden.includes(b.id));
+    const start = Math.max(0, all.findIndex(b => (pos.current[b.id]?.y ?? 0) + (pos.current[b.id]?.h ?? 0) >= from));
+    return all.slice(start).map(b => `${b.mine ? 'Me' : name}: ${mediaIn(b.text)?.label ?? b.text}`).join('\n');
+  };
   pausedRef.current = !!paused;
 
   // Gentle float.
@@ -205,7 +226,29 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     catch (problem) { setStatus(problem instanceof Error ? problem.message : 'Not sent. Try again.'); return false; }
     finally { setBusy(false); }
   };
-  useImperativeHandle(ref, () => ({ send, recent: () => history.slice(-14).map(b => `${b.mine ? 'Me' : to?.name.split(' ')[0] ?? 'Them'}: ${mediaIn(b.text)?.label ?? b.text}`).join('\n') }));
+  const stopReading = () => {
+    if (readTimer.current) clearInterval(readTimer.current);
+    readTimer.current = null; setLit(null);
+    return transcript(furthest.current === Infinity ? offset.current : furthest.current);
+  };
+  const readBack = () => {
+    if (readTimer.current) clearInterval(readTimer.current);
+    scroller.current?.scrollToEnd({ animated: false });
+    furthest.current = Infinity;
+    setTimeout(() => {
+      readTimer.current = setInterval(() => {
+        offset.current = Math.max(0, offset.current - 1.1);
+        furthest.current = Math.min(furthest.current, offset.current);
+        scroller.current?.scrollTo({ y: offset.current, animated: false });
+        const line = offset.current + viewH.current * 0.45;
+        const on = Object.entries(pos.current).find(([, r]) => r.y <= line && r.y + r.h >= line - 8);
+        setLit(on?.[0] ?? null);
+        if (offset.current <= 0 && readTimer.current) { clearInterval(readTimer.current); readTimer.current = null; }
+      }, 16);
+    }, 250);
+  };
+  useEffect(() => () => { if (readTimer.current) clearInterval(readTimer.current); }, []);
+  useImperativeHandle(ref, () => ({ send, readBack, stopReading, recent: () => history.slice(-14).map(b => `${b.mine ? 'Me' : to?.name.split(' ')[0] ?? 'Them'}: ${mediaIn(b.text)?.label ?? b.text}`).join('\n') }));
 
   const add = (text: string) => onDraft(draft ? `${draft} ${text}` : text);
 
@@ -280,7 +323,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   // Above the keyboard when typing; otherwise just above the plus (which stays in its spot).
   const base = Math.max(safe.bottom, 8) + PLUS_ZONE - 18;
   const bottom = reading ? base + 16 : kbOpen ? base + KEYBOARD_HEIGHT - 6 : base + 24;
-  const top = reading ? safe.top + 150 : undefined;
+  const top = helpRead ? height * 0.47 : reading ? safe.top + 150 : undefined;
   const bubbles = history.filter(b => !hidden.includes(b.id));
   const read = (on: boolean) => { setReading(on); if (on) { openKb(false); setDrawer(null); } };
   const message = status || outside || '';
@@ -289,7 +332,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     onSend={() => { void send(); }} onHide={() => openKb(false)} />}
   <Animated.View style={[g.wrap, { bottom, top, transform: [{ translateY: drift.interpolate({ inputRange: [0, 1], outputRange: [0, -5] }) }] }]}>
     {/* No panel, no borders — bubbles, X, arrow and the message field all float freely over Helux's space. */}
-    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 4, paddingTop: 8, paddingHorizontal: 8 }}>
+    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 4, paddingTop: 8, paddingHorizontal: 8, display: helpRead ? 'none' : 'flex' }}>
       <Pressable onPress={onVoiceMode} hitSlop={10} accessibilityLabel={voiceMode ? 'Turn off text mode' : 'Text mode: Helux reads, you talk'}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, height: 28, borderRadius: 14, marginRight: 'auto',
           backgroundColor: voiceMode ? `rgba(${theme.rgb},0.55)` : 'rgba(255,255,255,0.08)' }}>
@@ -314,11 +357,14 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       </Pressable>
     </View>
     {/* Scroll up and down through the whole conversation — no visible scroll bar. */}
-    <ScrollView ref={scroller} style={reading ? { flex: 1 } : { maxHeight: Math.min(340, height * .38) }}
+    <ScrollView ref={scroller} style={reading || helpRead ? { flex: 1 } : { maxHeight: Math.min(340, height * .38) }}
+      onLayout={e => { viewH.current = e.nativeEvent.layout.height; }} scrollEventThrottle={32}
+      onScroll={e => { if (!readTimer.current) offset.current = e.nativeEvent.contentOffset.y; }}
       showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 6, gap: 6 }}
-      onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}>
+      onContentSizeChange={() => { if (!readTimer.current && !helpRead) scroller.current?.scrollToEnd({ animated: true }); }}>
       {!to && <Text style={g.prompt}>{live || hint || 'Who is it to?'}</Text>}
-      {bubbles.map(b => <Rise key={b.id} mine={b.mine}><Pressable onLongPress={() => star(b.id)} delayLongPress={350}>
+      {bubbles.map(b => <Rise key={b.id} mine={b.mine} dim={helpRead ? (lit === b.id ? 1 : 0.38) : undefined}
+        onLayout={e => { pos.current[b.id] = { y: e.nativeEvent.layout.y, h: e.nativeEvent.layout.height }; }}><Pressable onLongPress={() => star(b.id)} delayLongPress={350}>
         <View style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, borderBottomRightRadius: b.mine ? 6 : 18,
           borderBottomLeftRadius: b.mine ? 18 : 6, backgroundColor: b.mine ? `rgba(${theme.rgb},0.85)` : 'transparent',
           ...(b.mine ? {} : { paddingHorizontal: 2 }) }}>
@@ -335,6 +381,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       {starred.includes(b.id) && <Text style={{ color: theme.light, fontSize: 11, alignSelf: b.mine ? 'flex-end' : 'flex-start' }}>★ starred</Text>}
       </Pressable></Rise>)}
     </ScrollView>
+    <View style={{ display: helpRead ? 'none' : 'flex' }}>
     {!!message && <Text style={g.status}>{message}</Text>}
     {attach && <View style={g.attach}>
       {/\.(jpe?g|png|heic|webp|gif)$/i.test(attach.uri) ? <Image source={{ uri: attach.uri }} style={{ width: 36, height: 36, borderRadius: 8 }} />
@@ -400,6 +447,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     {drawer === 'translate' && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12 }}>
       {LANGS.map(l => <Pressable key={l} onPress={() => { void translate(l); }} style={g.chip}><Text style={{ color: ink }}>{l}</Text></Pressable>)}
     </View>}
+    </View>
   </Animated.View></>;
 });
 

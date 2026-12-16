@@ -324,7 +324,7 @@ function HeluxWorkspace({ preferences, update }: {
   const askingTour = useRef(false);
   const say = (line: string) => voiceOutput.speak(line).catch(report);
   const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-  const dictating = convoListening || helping?.stage === 'ask' || Boolean(flow && !('demo' in flow && flow.demo) && (
+  const dictating = convoListening || (!!helping && helping.stage !== 'drafting') || Boolean(flow && !('demo' in flow && flow.demo) && (
     (flow.kind === 'text' && (flow.step === 'to' || flow.step === 'body'))
     || (flow.kind === 'email' && (flow.step === 'to' || flow.step === 'subject' || flow.step === 'body'))
     || flow.kind === 'phone'));
@@ -355,26 +355,57 @@ function HeluxWorkspace({ preferences, update }: {
   // The help moment: Helux comes to the centre, frosts everything, asks how you want to come across, drafts 3.
   const helpReply = async (fresh: boolean) => {
     if (flowRef.current?.kind !== 'text' || !flowRef.current.to || !chatRef.current) { await say('Open a conversation first, then ask me to help you respond.'); return; }
-    if (!fresh && helpingRef.current?.guide !== undefined) { await draftWith(helpingRef.current.guide ?? ''); return; }
+    if (!fresh && helpingRef.current?.stage === 'drafts') { await draftWith(helpingRef.current.guide ?? ''); return; }
     seenDrafts.current = [];
-    const who = flowRef.current.to.name.split(' ')[0];
-    const lastTheirs = chatRef.current.recent().split('\n').reverse().find(l => !l.startsWith('Me:'))?.replace(/^[^:]+:\s*/, '');
-    const question = lastTheirs ? `Sure. ${who} said: “${lastTheirs.slice(0, 140)}” How do you want to come across?` : `Sure. What do you want to say to ${who}?`;
     const { openingSound, haptics } = soundPrefs.current;
     if (openingSound || haptics) void playOpening(openingSound, haptics);
-    setHelping({ stage: 'ask', question, drafts: [] });
+    const question = "Let me take a look. Tell me when I've read enough.";
+    setHelping({ stage: 'reading', question, drafts: [] });
     await say(question);
+    if (helpingRef.current?.stage !== 'reading') return;
+    chatRef.current?.readBack();
+    const run = helpRun.current = helpRun.current + 1;
+    setTimeout(() => { if (helpRun.current === run && helpingRef.current?.stage === 'reading') void finishReading(); }, 45000);
+  };
+  const helpRun = useRef(0);
+  const closeHelp = () => { chatRef.current?.stopReading(); helpRun.current++; setHelping(null); };
+  // "Enough" — he stops, thinks, and comes back with a couple of replies.
+  const finishReading = async () => {
+    if (helpingRef.current?.stage !== 'reading' || !chatRef.current) return;
+    const read = chatRef.current.stopReading() || chatRef.current.recent();
+    setHelping({ stage: 'drafting', question: 'Okay. I read back through it.', read, drafts: [] });
+    await say('Okay. Give me a second.');
+    await draftWith('');
   };
   const draftWith = async (guide: string) => {
     if (!chatRef.current) return;
-    setHelping(h => h ? { ...h, stage: 'drafting', guide, live: undefined } : h);
+    const convo = helpingRef.current?.read || chatRef.current.recent();
+    setHelping(h => h ? { ...h, stage: 'drafting', guide: guide || h.guide, live: undefined } : h);
     setDraftsLoading(true);
-    const next = await suggestReplies(chatRef.current.recent(), seenDrafts.current, guide);
+    const next = (await suggestReplies(convo, seenDrafts.current, guide)).slice(0, 2);
     setDraftsLoading(false);
-    if (!next.length) { setHelping(h => h ? { ...h, stage: 'ask' } : h); await say("I couldn't come up with replies just now. Try telling me again."); return; }
+    if (!helpingRef.current) return;
+    if (!next.length) { setHelping(h => h ? { ...h, stage: 'drafts', drafts: [] } : h); await say("I couldn't come up with replies just now. Tell me how you feel and I'll try again."); return; }
     seenDrafts.current = [...seenDrafts.current, ...next];
     setHelping(h => h ? { ...h, stage: 'drafts', drafts: next } : h);
-    await say('Here are three. Tap one, or tell me which.');
+    await say(guide ? 'Got it. Try these.' : "Here are a couple I came up with. If these don't work, tell me how you feel.");
+  };
+  // While he's helping, what you say goes to him: "enough", "use the first one", "something different", or how you feel.
+  const helpHeard = (text: string, final: boolean) => {
+    const h = helpingRef.current; if (!h) return;
+    const t = text.toLowerCase().trim();
+    if (/^(cancel|never ?mind|close|stop helping|home|helux|helix)\b/.test(t) && final) { closeHelp(); return; }
+    if (h.stage === 'reading') {
+      if (/\b(enough|stop|okay|ok|that's it|thats it|done)\b/.test(t)) { setHelping(c => c ? { ...c, live: 'Enough' } : c); void finishReading(); }
+      return;
+    }
+    if (h.stage === 'ask') { if (final) void draftWith(text); else setHelping(c => c ? { ...c, live: text } : c); return; }
+    if (h.stage !== 'drafts') return;
+    if (!final) { setHelping(c => c ? { ...c, live: text } : c); return; }
+    const which = /\b(first|one|1)\b/.test(t) ? 0 : /\b(second|two|2)\b/.test(t) ? 1 : -1;
+    if (which >= 0 && /\b(use|pick|go with|take|send|number|that|the)\b/.test(t)) { pickDraft(which); return; }
+    if (/\b(something different|another|more|different ones?)\b/.test(t)) { void draftWith(h.guide ?? ''); return; }
+    void draftWith(text); // how they feel
   };
   const pickDraft = (i: number) => {
     const d = helpingRef.current?.drafts[i];
@@ -609,9 +640,8 @@ function HeluxWorkspace({ preferences, update }: {
       if ('pick' in command) { pickDraft(command.pick); return; }
       if ('contacts' in command) { openContacts(spokenCategory(command.contacts)); return; }
       if ('loose' in command) { if (Date.now() < followUntil.current) void askHelux(command.loose); return; }
-      if (helpingRef.current?.stage === 'ask' && ('partial' in command || 'dictated' in command)) {
-        if ('partial' in command) setHelping(h => h ? { ...h, live: command.partial } : h);
-        else void draftWith(command.dictated);
+      if (helpingRef.current && ('partial' in command || 'dictated' in command)) {
+        helpHeard('partial' in command ? command.partial : command.dictated, 'dictated' in command);
         return;
       }
       if (convoInto.current && ('partial' in command || 'dictated' in command)) {
@@ -652,7 +682,7 @@ function HeluxWorkspace({ preferences, update }: {
       case 'moreDrafts': void helpReply(false); return;
       case 'textMode': if (!voiceModeRef.current) toggleVoiceMode(); return;
       case 'redo': clearTimeout(autoSend.current); setFlow(f => f?.kind === 'text' && f.to ? { ...f, body: '', live: '', step: 'body', status: undefined } : f); return;
-      case 'cancel': if (helpingRef.current) { setHelping(null); return; } clearTimeout(autoSend.current); tourRun.current++; if (flowRef.current) { closeFlow(); void say('Okay, cancelled.'); } return;
+      case 'cancel': if (helpingRef.current) { closeHelp(); return; } clearTimeout(autoSend.current); tourRun.current++; if (flowRef.current) { closeFlow(); void say('Okay, cancelled.'); } return;
       case 'phone': void startPhone(); return;
       case 'compose': void startText(); return;
       case 'email': void startEmail(); return;
@@ -781,7 +811,7 @@ function HeluxWorkspace({ preferences, update }: {
     {screen}
     {!callOpen && !(flow?.kind === 'contacts' && (flow.adding || flow.picked)) && <HeluxPlus onPress={openMenu} />}
     {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
-      onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={() => setHelping(null)} />}
+      onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={closeHelp} />}
     {searching && profile && <SearchGlass profile={profile} nameFor={phone => rowForPhone(phone)?.name}
       onClose={() => setSearching(false)}
       onOpen={(phone, label) => { setSearching(false); setFlow({ kind: 'text', step: 'chat', to: { name: label, phone }, body: '', live: '' }); }} />}
@@ -792,7 +822,7 @@ function HeluxWorkspace({ preferences, update }: {
       onSent={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'chat', body: '', live: '' } : f)}
       onListen={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '' } : f)}
       voiceMode={voiceMode} onVoiceMode={toggleVoiceMode} onRecording={setRecordingMemo} onKeyboard={setTyping} onSearch={() => setSearching(true)}
-      drafts={[]} draftsLoading={false} onPickDraft={pickDraft} paused={!!helping} onHelp={() => { void helpReply(true); }}
+      drafts={[]} draftsLoading={false} onPickDraft={pickDraft} paused={!!helping} helpRead={helping?.stage === 'reading'} onHelp={() => { void helpReply(true); }}
       onIncoming={texts => {
         if (!voiceModeRef.current) return;
         const who = flowRef.current?.kind === 'text' ? flowRef.current.to?.name.split(' ')[0] ?? 'They' : 'They';
@@ -801,7 +831,7 @@ function HeluxWorkspace({ preferences, update }: {
           setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '', status: undefined } : f);
         })();
       }}
-      onClose={() => { tourRun.current++; clearTimeout(autoSend.current); setVoiceMode(false); setHelping(null); closeFlow(); }} />}
+      onClose={() => { tourRun.current++; clearTimeout(autoSend.current); setVoiceMode(false); closeHelp(); closeFlow(); }} />}
     {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'contacts' && <ContactsReel speed={flow.adding || flow.picked ? 0 : flow.speed} category={flow.category}
