@@ -30,6 +30,19 @@ class SpeakCallService {
   private microphoneProcessor = new SpeakMicrophoneAudioProcessor();
 
   getState() { return this.state; }
+  getTranslationHandoffRoom(callId: string | null) {
+    return this.state.callId === callId && this.state.status === 'connected' ? this.room : null;
+  }
+
+  async finishForTranslationHandoff(callId: string) {
+    if (this.state.callId === callId && this.state.status !== 'ended') {
+      await this.endCall();
+      return;
+    }
+    if (this.state.callId && this.state.callId !== callId) throw new Error('The regular call has changed.');
+    await this.waitForCleanup();
+  }
+
   subscribe(listener: (state: CallState) => void) { this.listeners.add(listener); listener(this.state); return () => { this.listeners.delete(listener); }; }
   private set(patch: Partial<CallState>) { this.state = { ...this.state, ...patch }; this.listeners.forEach((listener) => listener(this.state)); }
 

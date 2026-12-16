@@ -45,7 +45,7 @@ export function CallLanguageSelection({ contact, onBack, onContactPress, onStart
   </View>;
 }
 
-function LanguageVoiceRow({ label, language, onLanguage, onVoice, voice }: { label: string; language: CallLanguage; onLanguage: () => void; onVoice: (voice: CallVoice) => void; voice: CallVoice }) {
+export function LanguageVoiceRow({ label, language, onLanguage, onVoice, voice }: { label: string; language: CallLanguage; onLanguage: () => void; onVoice: (voice: CallVoice) => void; voice: CallVoice }) {
   return <View style={styles.language}><Pressable accessibilityLabel={`Choose ${label} language`} accessibilityRole="button" onPress={onLanguage} style={styles.languageChoice}><Text style={styles.label}>{label}</Text><Text numberOfLines={1} style={styles.value}>{language}</Text></Pressable><View accessibilityLabel={`${label} voice`} style={styles.voiceChoices}>{(['male', 'female'] as const).map((option) => <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected: voice === option }} onPress={() => onVoice(option)} style={[styles.voiceChoice, voice === option && (option === 'female' ? styles.voiceFemaleSelected : styles.voiceMaleSelected)]}><Text style={[styles.voiceChoiceText, voice === option && styles.voiceChoiceTextSelected]}>{option === 'male' ? 'Male' : 'Female'}</Text></Pressable>)}</View></View>;
 }
 

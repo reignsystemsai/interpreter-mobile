@@ -11,9 +11,10 @@ import type { CallRole, CallState } from './CallService';
 import { ensureCallableIdentity, getLocalCallableIdentity, normalizePhone } from './CallableIdentity';
 import { isLocalMicrophoneTrack, SpeakMicrophoneAudioProcessor } from './SpeakMicrophoneAudioProcessor';
 
-type BackendCall = { callerIdentity: string; callerLabel: string; createdAt: number; id: string; recipientIdentity: string; recipientLabel: string; status: 'ringing' | 'connecting' | 'active' | 'declined' | 'ended' | 'failed' };
+export type BackendCall = { callerIdentity: string; callerLabel: string; createdAt: number; id: string; recipientIdentity: string; recipientLabel: string; status: 'ringing' | 'connecting' | 'active' | 'declined' | 'ended' | 'failed' };
 type CallResponse = { call: BackendCall | null };
-type TokenResponse = { call?: BackendCall; participantToken: string; serverUrl: string };
+export type TranslatorToken = { call?: BackendCall; participantToken: string; serverUrl: string };
+type TokenResponse = TranslatorToken;
 
 const INITIAL: CallState = { cameraEnabled: false, cameraFacingMode: 'user', callId: null, connectedAt: null, error: '', localVideoTrack: null, muted: false, remoteLabel: '', remotePhone: '', remoteVideoTrack: null, role: null, speakerEnabled: false, status: 'idle' };
 const AUDIO = { autoGainControl: false, channelCount: 1, echoCancellation: true, noiseSuppression: true } as const;
@@ -31,14 +32,14 @@ class TranslatorCallController {
   subscribe(listener: (state: CallState) => void) { this.listeners.add(listener); listener(this.state); return () => { this.listeners.delete(listener); }; }
   private set(patch: Partial<CallState>) { this.state = { ...this.state, ...patch }; this.listeners.forEach((listener) => listener(this.state)); }
 
-  startPolling() {
+  startPolling(isHandoffPending: () => boolean = () => false) {
     let active = true;
     const poll = async () => {
-      if (!active || this.state.status !== 'idle') return;
+      if (!active || isHandoffPending() || this.state.status !== 'idle') return;
       const identity = await getLocalCallableIdentity();
       if (!identity) return;
       const result = await authenticatedRequest<CallResponse>(`/api/translator-calls/incoming?deviceId=${encodeURIComponent(identity.deviceId)}`).catch(() => null);
-      if (result?.call && active && this.state.status === 'idle') this.receiveIncoming(result.call);
+      if (result?.call && active && !isHandoffPending() && this.state.status === 'idle') this.receiveIncoming(result.call);
     };
     void poll();
     this.incomingTimer = setInterval(() => void poll(), 750);
@@ -51,20 +52,24 @@ class TranslatorCallController {
     const phoneE164 = normalizePhone(phone);
     const { data: recipientId, error } = await supabase.rpc('resolve_speak_device', { phone: phoneE164 });
     if (error || !recipientId) throw new Error('This person does not have Interpreter yet.');
-    const result = await authenticatedRequest<CallResponse>('/api/translator-calls', {
-      method: 'POST',
-      body: JSON.stringify({
-        callerIdentity: identity.deviceId, callerLabel: identity.displayName,
-        callerLanguage: CALL_LANGUAGE_CODES[callerLanguage], callerVoice,
-        recipientIdentity: recipientId, recipientLabel: remoteLabel,
-        recipientLanguage: CALL_LANGUAGE_CODES[recipientLanguage], recipientVoice,
-      }),
-    });
-    if (!result.call) throw new Error('Translator Call could not be created.');
-    this.set({ callId: result.call.id, remoteLabel, remotePhone: phoneE164, role: 'caller', status: 'ringing' });
-    this.watchStatus(result.call.id);
+    const call = await requestTranslatorCall(identity.deviceId, identity.displayName, recipientId, remoteLabel, callerLanguage, recipientLanguage, callerVoice, recipientVoice);
+    this.set({ callId: call.id, remoteLabel, remotePhone: phoneE164, role: 'caller', status: 'ringing' });
+    this.watchStatus(call.id);
     InCallManager.start({ media: 'audio' });
     InCallManager.startRingback('_DEFAULT_');
+  }
+
+  async connectHandoff(callId: string, role: Exclude<CallRole, null>, token: TranslatorToken, remoteLabel: string, remotePhone: string) {
+    await this.waitForCleanup();
+    if (this.state.status !== 'idle') throw new Error('Another Translator Call is already open.');
+    this.set({ callId, remoteLabel, remotePhone, role, status: 'connecting' });
+    try {
+      await this.connectRoom(callId, role, token);
+      if (this.state.callId === callId) this.watchStatus(callId);
+    } catch (error) {
+      if (this.state.callId === callId) await this.endWithStatus('ended');
+      throw error;
+    }
   }
 
   private receiveIncoming(call: BackendCall) {
@@ -197,6 +202,22 @@ class TranslatorCallController {
     this.cleanupPromise = cleanup;
     return cleanup;
   }
+}
+
+export async function requestTranslatorCall(
+  callerIdentity: string, callerLabel: string, recipientIdentity: string, recipientLabel: string,
+  callerLanguage: CallLanguage, recipientLanguage: CallLanguage, callerVoice: CallVoice, recipientVoice: CallVoice,
+) {
+  const result = await authenticatedRequest<CallResponse>('/api/translator-calls', {
+    method: 'POST',
+    body: JSON.stringify({
+      callerIdentity, callerLabel, recipientIdentity, recipientLabel,
+      callerLanguage: CALL_LANGUAGE_CODES[callerLanguage], callerVoice,
+      recipientLanguage: CALL_LANGUAGE_CODES[recipientLanguage], recipientVoice,
+    }),
+  });
+  if (!result.call) throw new Error('Translator Call could not be created.');
+  return result.call;
 }
 
 export const TranslatorCallService = new TranslatorCallController();
