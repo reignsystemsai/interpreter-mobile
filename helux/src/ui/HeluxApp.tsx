@@ -327,7 +327,7 @@ function HeluxWorkspace({ preferences, update }: {
   // When the text (or email/call) glass closes, Helux takes the middle of the screen back — with his sound.
   const wasDocked = useRef(false);
   useEffect(() => {
-    const docked = flow?.kind === 'text' || flow?.kind === 'email' || flow?.kind === 'phone';
+    const docked = flow?.kind === 'text' || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'contacts';
     if (wasDocked.current && !docked && !callOpen && tab === 'home') {
       const { openingSound, haptics } = soundPrefs.current;
       if (openingSound || haptics) void playOpening(openingSound, haptics);
@@ -702,7 +702,8 @@ function HeluxWorkspace({ preferences, update }: {
       ])} />;
   } else if (tab === 'home') {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
-      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'email' || flow?.kind === 'phone'} away={flow?.kind === 'text'} intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
+      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'email' || flow?.kind === 'phone' || (flow?.kind === 'text' && voiceMode)}
+      away={(flow?.kind === 'text' && !voiceMode) || flow?.kind === 'contacts'} intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
     screen = <AgentsScreen onMenu={openMenu} onRecent={() => navigate('recents')} onInbox={() => setPane('inbox')}
