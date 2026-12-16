@@ -90,6 +90,24 @@ Deno.serve(async (req) => {
     const all = await activeLeads();
     return json({ customers: all.filter(l => l.phone).map(l => ({ id: l.id, name: l.name, phone: l.phone, ready: inGroup(l, "dpa_ready") })) });
   }
+  // Text composer helpers: Magic Compose (polish a draft) and Translate.
+  if (body.action === "rewrite") {
+    const key = Deno.env.get("OPENAI_API_KEY") || Deno.env.get("OPENAI_KEY");
+    const text = String(body.text || "").slice(0, 2000);
+    const mode = String(body.mode || "magic");
+    if (!key || !text) return json({ text });
+    const ask = mode.startsWith("translate:")
+      ? `Translate this text message into ${mode.slice(10)}. Keep the tone. Reply with the translation only.`
+      : "Rewrite this text message so it reads clear, warm and confident, same meaning, about the same length, natural texting style. Reply with the message only.";
+    const r = await fetch("https://api.openai.com/v1/responses", { method: "POST",
+      headers: { authorization: "Bearer " + key, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: MODEL, instructions: ask, input: text }), signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return json({ text });
+    const d = await r.json();
+    const out = (d.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
+      .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join(" ").trim();
+    return json({ text: out || text });
+  }
   const question = String(body.question || "").slice(0, 600);
   const context: string[] = Array.isArray(body.context) ? body.context.slice(0, 50).map(String) : [];
   const history: { role: string; text: string }[] = Array.isArray(body.history) ? body.history.slice(-6) : [];

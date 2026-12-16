@@ -27,6 +27,9 @@ import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, Ph
 import { sendSpokenText } from './voice/sendText';
 import { addOwn, loadBook, place, spokenCategory, type Book, type Category } from './voice/contactBook';
 import { type ContactRow } from './voice/Touchless';
+import { Conversation } from './voice/Conversation';
+import { Messages } from './voice/Messages';
+import { threadKey } from './voice/threadStore';
 import { playAgentsReport, playOpening } from './orb/playOpening';
 import { AgentsScreen, ContactsScreen, HomeScreen } from './workspace/Screens';
 import { Compose, type Address } from './workspace/Compose';
@@ -280,6 +283,10 @@ function HeluxWorkspace({ preferences, update }: {
     const crm = category === 'customers' ? customers.map(c => ({ id: `prephub-${c.id}`, name: c.name, phone: c.phone, tag: c.ready ? 'PREPHUB · 100%' : 'PREPHUB' })) : [];
     return [...device, ...own, ...crm];
   };
+  const [convo, setConvo] = useState<{ phone: string; name: string; photo?: string } | null>(null);
+  const [convoListening, setConvoListening] = useState(false);
+  const convoInto = useRef<((words: string, done: boolean) => void) | null>(null);
+  const rowForPhone = (phone: string) => everyone().find(r => threadKey(r.phone) === threadKey(phone));
   const everyone = (): ContactRow[] => (['favorites', 'business', 'personal', 'customers'] as Category[]).flatMap(contactRows);
 
   // ───────────────────────── TOUCHLESS HELUX ─────────────────────────
@@ -296,7 +303,7 @@ function HeluxWorkspace({ preferences, update }: {
   const askingTour = useRef(false);
   const say = (line: string) => voiceOutput.speak(line).catch(report);
   const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-  const dictating = Boolean(flow && !('demo' in flow && flow.demo) && (
+  const dictating = convoListening || Boolean(flow && !('demo' in flow && flow.demo) && (
     (flow.kind === 'text' && (flow.step === 'to' || flow.step === 'body'))
     || (flow.kind === 'email' && (flow.step === 'to' || flow.step === 'subject' || flow.step === 'body'))
     || flow.kind === 'phone'));
@@ -504,6 +511,12 @@ function HeluxWorkspace({ preferences, update }: {
       if ('ask' in command) { void askHelux(command.ask); return; }
       if ('contacts' in command) { openContacts(spokenCategory(command.contacts)); return; }
       if ('loose' in command) { if (Date.now() < followUntil.current) void askHelux(command.loose); return; }
+      if (convoInto.current && ('partial' in command || 'dictated' in command)) {
+        const done = 'dictated' in command;
+        convoInto.current('partial' in command ? command.partial : command.dictated, done);
+        if (done) { convoInto.current = null; setConvoListening(false); }
+        return;
+      }
       if ('partial' in command) { setFlow(f => f && 'live' in f ? { ...f, live: command.partial } as Flow : f); return; }
       if ('dictated' in command) { void onDictated(command.dictated); return; }
       if ('call' in command) { void callByName(command.call); return; }
@@ -675,7 +688,7 @@ function HeluxWorkspace({ preferences, update }: {
         ? book.own.find(c => c.id === flow.picked!.id)?.category ?? 'personal' : categoryOf(flow.picked.id)}
       onClose={() => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: undefined } : f)}
       onCall={() => { const row = flow.picked!; closeFlow(); dial(row.phone, 'voice', row.name); }}
-      onText={() => { const row = flow.picked!; void startText({ name: row.name, phone: row.phone }); }}
+      onText={() => { const row = flow.picked!; closeFlow(); setConvo({ phone: row.phone, name: row.name, photo: row.photo }); }}
       onPlace={category => {
         const row = flow.picked!;
         if (row.id.startsWith('prephub-') || row.id.startsWith('demo-')) return;
@@ -732,10 +745,16 @@ function HeluxWorkspace({ preferences, update }: {
       </ScrollView>
     </Sheet>}
     {pane === 'compose' && profile && <Compose address={address} profile={profile} normalize={dialingNumber} onClose={close} />}
-    {pane === 'inbox' && profile && <Sheet title="Texts" onClose={close}>
-      <Action onPress={() => compose({ phone: '' })}>New text</Action>
-      <InboxScreen deviceId={profile.deviceId} />
-    </Sheet>}
+    {pane === 'inbox' && profile && <Messages deviceId={profile.deviceId} onClose={close}
+      nameFor={phone => rowForPhone(phone)?.name} photoFor={phone => rowForPhone(phone)?.photo}
+      onOpen={(phone, label) => setConvo({ phone, name: label, photo: rowForPhone(phone)?.photo })}
+      onNew={() => { close(); openContacts('favorites'); }} />}
+    {convo && profile && <Conversation profile={profile} phone={convo.phone} name={convo.name} photo={convo.photo} normalize={dialingNumber}
+      onClose={() => { convoInto.current = null; setConvoListening(false); setConvo(null); }}
+      onCall={() => { const c = convo; setConvo(null); dial(c.phone, 'voice', c.name); }}
+      onVideo={() => { const c = convo; setConvo(null); dial(c.phone, 'video', c.name); }}
+      onAddPeople={() => Alert.alert('Group texts', 'Adding people to a conversation is coming with group messaging.')}
+      listen={into => { convoInto.current = into; setConvoListening(true); }} />}
     {pane === 'dial' && <Sheet title="Call options" onClose={close}>
       <Action disabled={!canCall} onPress={() => dial(keypad.number, 'video')}>Video call</Action>
       <Action disabled={!canCall} onPress={() => dial(keypad.number, 'translator')}>Translator call</Action>

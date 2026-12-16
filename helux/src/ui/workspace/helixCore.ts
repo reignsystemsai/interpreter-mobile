@@ -102,3 +102,16 @@ export async function fetchPrephubCustomers(): Promise<{ id: string; name: strin
     return ((await response.json()) as { customers?: { id: string; name: string; phone: string; ready: boolean }[] }).customers ?? [];
   } catch { return []; }
 }
+
+/** Magic Compose ('magic') or Translate ('translate:Spanish') for a text draft. Returns the draft unchanged on failure. */
+export async function rewriteText(text: string, mode: string): Promise<string> {
+  try {
+    const token = await ownerAuth();
+    const response = await fetch(url + '/functions/v1/helux-crm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: 'rewrite', text, mode }),
+    });
+    if (!response.ok) return text;
+    return ((await response.json()) as { text?: string }).text || text;
+  } catch { return text; }
+}
