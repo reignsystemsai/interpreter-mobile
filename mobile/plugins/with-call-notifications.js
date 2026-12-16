@@ -5,19 +5,28 @@ const { AndroidConfig, withAndroidManifest, withAppBuildGradle, withDangerousMod
 const expoMessagingService = 'expo.modules.notifications.service.ExpoFirebaseMessagingService';
 
 module.exports = function withCallNotifications(config) {
+  const hasFirebaseConfig = Boolean(config.android.googleServicesFile);
   config = withAndroidManifest(config, (mod) => {
     const manifest = mod.modResults.manifest;
     manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
     app.service ??= [];
-    app.service = app.service.filter((service) => ![expoMessagingService, '.IncomingCallMessagingService'].includes(service.$['android:name']));
-    app.service.push(
-      { $: { 'android:name': expoMessagingService, 'tools:node': 'remove' } },
-      {
-        $: { 'android:name': '.IncomingCallMessagingService', 'android:exported': 'false' },
-        'intent-filter': [{ action: [{ $: { 'android:name': 'com.google.firebase.MESSAGING_EVENT' } }] }],
-      },
-    );
+    const installedServices = [expoMessagingService, '.IncomingCallMessagingService', '.ActiveCallService'];
+    app.service = app.service.filter((service) => !installedServices.includes(service.$['android:name']));
+    app.service.push({ $: {
+      'android:name': '.ActiveCallService',
+      'android:exported': 'false',
+      'android:foregroundServiceType': 'microphone|phoneCall',
+    } });
+    if (hasFirebaseConfig) {
+      app.service.push(
+        { $: { 'android:name': expoMessagingService, 'tools:node': 'remove' } },
+        {
+          $: { 'android:name': '.IncomingCallMessagingService', 'android:exported': 'false' },
+          'intent-filter': [{ action: [{ $: { 'android:name': 'com.google.firebase.MESSAGING_EVENT' } }] }],
+        },
+      );
+    }
     app.activity ??= [];
     if (!app.activity.some((activity) => activity.$['android:name'] === '.IncomingCallActivity')) {
       app.activity.push({ $: {
@@ -62,8 +71,10 @@ module.exports = function withCallNotifications(config) {
     const appPackage = mod.android.package;
     const target = path.join(mod.modRequest.platformProjectRoot, 'app', 'src', 'main', 'java', ...appPackage.split('.'));
     await fs.mkdir(target, { recursive: true });
-    const kotlin = await fs.readFile(path.join(__dirname, 'call-notifications', 'IncomingCalls.kt'), 'utf8');
-    await fs.writeFile(path.join(target, 'IncomingCalls.kt'), kotlin.replace('package ai.interpreter.mobile', `package ${appPackage}`));
+    for (const file of ['IncomingCalls.kt', 'ActiveCallService.kt']) {
+      const kotlin = await fs.readFile(path.join(__dirname, 'call-notifications', file), 'utf8');
+      await fs.writeFile(path.join(target, file), kotlin.replace('package ai.interpreter.mobile', `package ${appPackage}`));
+    }
     return mod;
   }]);
 };

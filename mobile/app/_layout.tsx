@@ -6,6 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { initializeAndroidCallNotifications } from '../src/features/calling/AndroidCallNotifications';
 import { CallOverlay } from '../src/features/calling/CallOverlay';
 import { CallingSetup } from '../src/features/calling/CallingSetup';
 import { isCallableIdentityRegistered } from '../src/features/calling/CallableIdentity';
@@ -18,6 +19,10 @@ registerGlobals({ autoConfigureAudioSession: false });
 export default function RootLayout() {
   const [registration, setRegistration] = useState<'checking' | 'required' | 'ready' | 'unavailable'>('checking');
   const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    void initializeAndroidCallNotifications();
+  }, []);
 
   useEffect(() => {
     let active = true;

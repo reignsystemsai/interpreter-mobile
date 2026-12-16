@@ -12,6 +12,47 @@ import { incomingCallNative } from './IncomingCallNative';
 
 const PROMPT_KEY = 'interpreter.calling.notification_permissions_requested';
 
+const FULL_SCREEN_PROMPT_KEY = 'interpreter.calling.full_screen_permission_requested';
+let androidSetup: Promise<void> | undefined;
+
+export function initializeAndroidCallNotifications() {
+  if (Platform.OS !== 'android') return;
+  androidSetup ??= prepareAndroidCallNotifications().catch((error) => {
+    androidSetup = undefined;
+    console.warn('[CallPush] Android notification setup failed', error instanceof Error ? error.message : 'Unknown error');
+  });
+  return androidSetup;
+}
+
+async function prepareAndroidCallNotifications() {
+  if (incomingCallNative) await incomingCallNative.prepareCallChannel();
+  else {
+    await Notifications.setNotificationChannelAsync('calls', {
+      name: 'Incoming calls',
+      importance: Notifications.AndroidImportance.MAX,
+      sound: 'default',
+      enableVibrate: true,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+    });
+  }
+
+  let permissions = await Notifications.getPermissionsAsync();
+  if ((await SecureStore.getItemAsync(PROMPT_KEY)) !== 'true') {
+    if (!permissions.granted && permissions.canAskAgain) permissions = await Notifications.requestPermissionsAsync();
+    await SecureStore.setItemAsync(PROMPT_KEY, 'true');
+  }
+
+  const calls = incomingCallNative;
+  if (permissions.granted && calls && await calls.needsFullScreenPermission()
+    && (await SecureStore.getItemAsync(FULL_SCREEN_PROMPT_KEY)) !== 'true') {
+    await SecureStore.setItemAsync(FULL_SCREEN_PROMPT_KEY, 'true');
+    Alert.alert('Show calls on the lock screen', 'Allow full-screen notifications for incoming Interpreter calls.', [
+      { text: 'Later', style: 'cancel' },
+      { text: 'Open settings', onPress: () => calls.openFullScreenSettings() },
+    ]);
+  }
+}
+
 export function startCallNotifications(isHandoffPending: () => boolean) {
   if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
   const calls = incomingCallNative;
@@ -34,7 +75,7 @@ export function startCallNotifications(isHandoffPending: () => boolean) {
     if (disposed || registering) return;
     registering = true;
     try {
-      await calls?.prepareCallChannel();
+      await initializeAndroidCallNotifications();
       const identity = await getLocalCallableIdentity();
       const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
       if (disposed) return;
@@ -43,8 +84,7 @@ export function startCallNotifications(isHandoffPending: () => boolean) {
         return;
       }
       let permissions = await Notifications.getPermissionsAsync();
-      const firstPrompt = (await SecureStore.getItemAsync(PROMPT_KEY)) !== 'true';
-      if (firstPrompt) {
+      if (Platform.OS === 'ios' && (await SecureStore.getItemAsync(PROMPT_KEY)) !== 'true') {
         if (!permissions.granted && permissions.canAskAgain) permissions = await Notifications.requestPermissionsAsync();
         await SecureStore.setItemAsync(PROMPT_KEY, 'true');
       }
@@ -63,12 +103,6 @@ export function startCallNotifications(isHandoffPending: () => boolean) {
       } else {
         console.warn('[CallPush] registration returned no token: notification permission is unavailable');
         scheduleRetry();
-      }
-      if (calls && firstPrompt && permissions.granted && await calls.needsFullScreenPermission()) {
-        Alert.alert('Show calls on the lock screen', 'Allow full-screen notifications for incoming Interpreter calls.', [
-          { text: 'Later', style: 'cancel' },
-          { text: 'Open settings', onPress: () => calls.openFullScreenSettings() },
-        ]);
       }
     } catch (error) {
       registered = false;
