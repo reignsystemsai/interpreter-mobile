@@ -7,8 +7,8 @@ import { Backdrop, Copy, Label, muted, styles, TileButton, useFrame } from '../f
 import { Action } from '../folder2/Sheets';
 import { HomeGlance } from '../voice/HomeGlance';
 
-export function HomeScreen({ intro, mic, speaking, level, onListen, onAgents, onMenu }: {
-  intro: boolean; mic: boolean; speaking: boolean; level: number;
+export function HomeScreen({ docked, intro, mic, speaking, level, onListen, onAgents, onMenu }: {
+  docked?: boolean; intro: boolean; mic: boolean; speaking: boolean; level: number;
   onListen: () => void; onAgents: () => void; onMenu: () => void;
 }) {
   const theme = useHeluxTheme();
@@ -16,9 +16,9 @@ export function HomeScreen({ intro, mic, speaking, level, onListen, onAgents, on
   const red = theme.accent === '#D22630';
   return <Backdrop orb={{
     big: 1.8, label: red ? 'HELUX' : 'H', fontPx: red ? 205 : 560, square: !red,
-    intro, talking: mic || speaking, level,
+    intro, talking: mic || speaking, level, dock: docked,
   }}>
-    <HomeGlance />
+    {!docked && <HomeGlance />}
     <View style={[styles.center, { bottom: bottom(76) }]}>
       <Pressable accessibilityRole="button" accessibilityLabel="Open Helux menu" onPress={onMenu} hitSlop={16}
         style={({ pressed }) => ({ padding: 6, opacity: pressed ? .6 : 1 })}>

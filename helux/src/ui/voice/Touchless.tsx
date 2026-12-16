@@ -1,7 +1,8 @@
 import { type InterpreterContact } from '@reign/phone-engine';
 import { BlurView } from 'expo-blur';
 import { useEffect, useRef, type PropsWithChildren } from 'react';
-import { Animated, Easing, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { Animated, Easing, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useHeluxTheme } from '../theme';
 
 /*
@@ -20,18 +21,19 @@ function useAppear() {
 }
 
 /** Clear frosted glass, no border. */
-export function Glass({ children, style }: PropsWithChildren<{ style?: object }>) {
+export function Glass({ children, style, onClose }: PropsWithChildren<{ style?: object; onClose?: () => void }>) {
   const appear = useAppear();
   return <Animated.View style={[g.wrap, appear, style]}>
     <BlurView intensity={38} tint="dark" style={StyleSheet.absoluteFill} />
     <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.06)' }]} />
-    <View style={{ padding: 22, gap: 14 }}>{children}</View>
+    <View style={{ padding: 22, paddingRight: 44, gap: 14 }}>{children}</View>
+    {onClose && <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={14}
+      style={{ position: 'absolute', top: 12, right: 12, padding: 4 }}>
+      <Ionicons name="close" size={22} color="rgba(255,255,255,0.7)" />
+    </Pressable>}
   </Animated.View>;
 }
 
-function Kicker({ children }: PropsWithChildren) {
-  return <Text style={g.kicker}>{children}</Text>;
-}
 function Field({ label, value, hint }: { label: string; value?: string; hint?: string }) {
   return <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12 }}>
     <Text style={g.label}>{label}</Text>
@@ -57,18 +59,16 @@ export type PhoneFlow = { kind: 'phone'; live: string; status?: string };
 export type ContactsFlow = { kind: 'contacts'; speed: 0 | 1 | 2 | 3; demo?: boolean };
 export type Flow = TextFlow | EmailFlow | PhoneFlow | ContactsFlow;
 
-export function TextGlass({ flow }: { flow: TextFlow }) {
-  return <Glass>
-    <Kicker>TEXT</Kicker>
-    <Field label="To" value={flow.to?.name} hint={flow.step === 'to' ? (flow.live || 'Say a name…') : ''} />
-    <Words text={flow.body} live={flow.step === 'body' ? flow.live : ''} hint={flow.step === 'to' ? ' ' : 'Say your message…'} />
+export function TextGlass({ flow, onClose }: { flow: TextFlow; onClose: () => void }) {
+  // Just the words on the glass — no labels. You already told Helux who it's to.
+  return <Glass onClose={onClose}>
+    <Words text={flow.step === 'to' ? '' : flow.body} live={flow.live} hint={flow.step === 'to' ? 'Who is it to?' : 'Say your message…'} />
     <Say>{flow.status || (flow.step === 'confirm' ? 'Say “send” — or “cancel”' : flow.step === 'sent' ? 'Sent' : ' ')}</Say>
   </Glass>;
 }
 
-export function EmailGlass({ flow }: { flow: EmailFlow }) {
-  return <Glass>
-    <Kicker>EMAIL</Kicker>
+export function EmailGlass({ flow, onClose }: { flow: EmailFlow; onClose: () => void }) {
+  return <Glass onClose={onClose}>
     <Field label="To" value={flow.to} hint={flow.step === 'to' ? (flow.live || 'Say a name…') : ''} />
     <Field label="Subject" value={flow.subject} hint={flow.step === 'subject' ? (flow.live || 'Say the subject…') : ''} />
     <Words text={flow.body} live={flow.step === 'body' ? flow.live : ''} hint={flow.step === 'body' ? 'Say your message…' : ' '} />
@@ -76,9 +76,8 @@ export function EmailGlass({ flow }: { flow: EmailFlow }) {
   </Glass>;
 }
 
-export function PhoneGlass({ flow }: { flow: PhoneFlow }) {
-  return <Glass>
-    <Kicker>CALL</Kicker>
+export function PhoneGlass({ flow, onClose }: { flow: PhoneFlow; onClose: () => void }) {
+  return <Glass onClose={onClose}>
     <Words text="" live={flow.live} hint="Who do you want to call?" />
     <Say>{flow.status || 'Say a name or a number'}</Say>
   </Glass>;

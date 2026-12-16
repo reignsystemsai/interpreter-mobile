@@ -34,11 +34,13 @@ export type HeluxOrbProps = {
   level?: number;
   /** Grow from small to full size on mount (app open / sign-up). Pair with playOpening(). */
   intro?: boolean;
+  /** Shrink fast and float small at the top-left (above a text/email on the glass); false grows him back. */
+  dock?: boolean;
   style?: ViewStyle;
 };
 
 export function HeluxOrb(props: HeluxOrbProps) {
-  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, style } = props;
+  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, style } = props;
   const web = useRef<WebView>(null);
   const ready = useRef(false);
 
@@ -55,6 +57,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
   const run = (js: string) => { if (ready.current) web.current?.injectJavaScript(`window.__orb&&(${js});true;`); };
   useEffect(() => { run(`window.__orb.setMode(${JSON.stringify(mode)})`); }, [mode]);
   useEffect(() => { run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`); }, [talking]);
+  useEffect(() => { run(`window.__orb.setDock&&window.__orb.setDock(${dock ? 'true' : 'false'})`); }, [dock]);
   useEffect(() => { if (level !== undefined) run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level)).toFixed(3)})`); }, [level]);
 
   return (
@@ -72,6 +75,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
           Animated.timing(shown, { toValue: 1, duration: 260, useNativeDriver: true }).start();
           run(`window.__orb.setMode(${JSON.stringify(mode)})`);
           run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`);
+          run(`window.__orb.setDock&&window.__orb.setDock(${dock ? 'true' : 'false'})`);
           run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level ?? 0)).toFixed(3)})`);
         }}
         onLoadStart={() => { ready.current = false; shown.setValue(0); }}

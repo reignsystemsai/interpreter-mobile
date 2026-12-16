@@ -590,7 +590,7 @@ function HeluxWorkspace({ preferences, update }: {
         { text: 'End and open keypad', onPress: () => { navigate('keypad'); end(); } },
       ])} />;
   } else if (tab === 'home') {
-    screen = <HomeScreen key={homeVisit} intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
+    screen = <HomeScreen key={homeVisit} docked={flow?.kind === 'text' || flow?.kind === 'email' || flow?.kind === 'phone'} intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
     screen = <AgentsScreen onMenu={openMenu} onRecent={() => navigate('recents')} onInbox={() => setPane('inbox')}
@@ -628,9 +628,9 @@ function HeluxWorkspace({ preferences, update }: {
     || (!online ? 'Phone backend setup is pending.' : '');
   return <View style={{ flex: 1 }}>
     {screen}
-    {!callOpen && flow?.kind === 'text' && <TextGlass flow={flow} />}
-    {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} />}
-    {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} />}
+    {!callOpen && flow?.kind === 'text' && <TextGlass flow={flow} onClose={() => { tourRun.current++; closeFlow(); }} />}
+    {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} onClose={closeFlow} />}
+    {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'contacts' && <ContactsReel contacts={contacts.contacts} speed={flow.speed} photos={photos}
       demo={flow.demo && contacts.contacts.length < 6 ? DEMO_CONTACTS : undefined} />}
     {message && <View accessibilityRole="alert" pointerEvents="none" style={{
