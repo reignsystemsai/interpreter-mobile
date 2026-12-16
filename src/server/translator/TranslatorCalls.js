@@ -3,6 +3,7 @@ const express = require("express");
 
 const { getSupabaseAdmin, isSupabaseConfigured } = require("../supabase");
 const { createVoiceToken, isLiveKitConfigured } = require("../livekit");
+const { queueCallPush } = require("../routes/callPush");
 const { LANGUAGE_NAMES, TranslatorBridge } = require("./TranslatorBridge");
 
 const router = express.Router();
@@ -59,7 +60,7 @@ function expireCalls() {
 
 router.post("/", (req, res) => {
   expireCalls();
-  const { callerIdentity, callerLabel, callerLanguage, callerVoice, recipientIdentity, recipientLabel, recipientLanguage, recipientVoice } = req.body ?? {};
+  const { callerIdentity, callerLabel, callerLanguage, callerVoice, recipientIdentity, recipientLabel, recipientLanguage, recipientVoice, handoff } = req.body ?? {};
   if (!UUID.test(callerIdentity) || !UUID.test(recipientIdentity) || callerIdentity === recipientIdentity
     || !LANGUAGE_NAMES[callerLanguage] || !LANGUAGE_NAMES[recipientLanguage] || callerLanguage === recipientLanguage
     || !VOICES.has(callerVoice) || !VOICES.has(recipientVoice)) {
@@ -74,7 +75,9 @@ router.post("/", (req, res) => {
     recipientIdentity, recipientLabel: String(recipientLabel || "Contact").slice(0, 100), recipientLanguage, recipientVoice,
     status: "ringing", createdAt: Date.now(), endedAt: null, bridge: null
   });
-  return res.status(201).json({ call: publicCall(calls.get(id)) });
+  const created = calls.get(id);
+  if (handoff !== true) queueCallPush(getSupabaseAdmin(), { callId: id, recipientId: recipientIdentity, kind: "translator", createdAt: created.createdAt });
+  return res.status(201).json({ call: publicCall(created) });
 });
 
 router.get("/incoming", (req, res) => {
@@ -129,6 +132,9 @@ router.post("/:callId/token", async (req, res) => {
 router.post("/:callId/end", async (req, res) => {
   const call = calls.get(req.params.callId);
   if (!participant(call, req.body?.deviceId)) return res.status(404).json({ error: "Translator Call not found." });
+  if (call.status === "ringing" && call.callerIdentity === req.body?.deviceId) {
+    queueCallPush(getSupabaseAdmin(), { callId: call.id, recipientId: call.recipientIdentity, kind: "translator", createdAt: call.createdAt, cancel: true });
+  }
   call.status = req.body?.status === "declined" ? "declined" : "ended";
   call.endedAt = Date.now();
   await call.bridge?.stop().catch(() => undefined);
