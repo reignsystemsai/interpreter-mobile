@@ -4,7 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import type { CallDetail, Preferences } from './PhoneTabs';
 
 const defaults: Preferences = {
-  color: 'blue', openingSound: true, haptics: true, voiceCommands: true, preferredName: '', language: 'Spanish', toured: false, timeZone: 'auto', hour24: false, glanceHidden: false, contactsLocked: false,
+  color: 'blue', openingSound: true, haptics: true, voiceCommands: true, preferredName: '', language: 'Spanish', toured: false, timeZone: 'auto', hour24: false, glanceHidden: false, contactsLocked: false, aiCalls: false,
 };
 
 function preferenceFile() {
@@ -31,6 +31,7 @@ export function loadPreferences(): Preferences {
       hour24: value.hour24 === true,
       glanceHidden: value.glanceHidden === true,
       contactsLocked: value.contactsLocked === true,
+      aiCalls: value.aiCalls === true,
     };
   } catch {
     return defaults;

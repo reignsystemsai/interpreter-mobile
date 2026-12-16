@@ -184,3 +184,15 @@ export async function approveDaisy(actionId: string): Promise<string> {
   if (!response.ok || data.ok === false) return data.error || data.reason || "Daisy couldn't send that one. Check it in the Manager.";
   return 'Done. Daisy sent it.';
 }
+
+/** For the AI-assisted call listener: the Helux brain's address and a fresh owner sign-in. */
+export const heluxCrmUrl = url + '/functions/v1/helux-crm';
+export async function ownerToken() { return ownerAuth(); }
+/** Emails call notes (and the PDF) to the owner's email. */
+export async function emailCallNotes(subject: string, html: string, pdf: string, filename: string) {
+  const token = await ownerAuth();
+  const response = await fetch(heluxCrmUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ action: 'call_email', subject, html, pdf, filename }) });
+  const data = await response.json().catch(() => ({})) as { ok?: boolean; to?: string };
+  return data.ok ? data.to ?? 'your email' : null;
+}

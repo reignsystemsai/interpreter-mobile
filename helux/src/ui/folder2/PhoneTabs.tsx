@@ -23,6 +23,8 @@ export type Preferences = {
   glanceHidden: boolean;
   /** Contacts open only after Face ID / fingerprint. */
   contactsLocked: boolean;
+  /** AI-assisted business calls: Helux listens, coaches, and writes call notes. */
+  aiCalls: boolean;
 };
 
 type TabProps = { openMenu: () => void; listening: boolean };

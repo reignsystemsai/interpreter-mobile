@@ -1,5 +1,11 @@
 const phone = require('./phone.config');
 
+if (process.env.EAS_BUILD_PLATFORM === 'android'
+  && ['production', 'android-apk', 'android-apk-helux'].includes(process.env.EAS_BUILD_PROFILE)
+  && !phone.androidGoogleServicesFile) {
+  throw new Error('Set the Helux GOOGLE_SERVICES_JSON file in the EAS production environment.');
+}
+
 module.exports = {
   name: phone.name,
   slug: phone.slug,
@@ -7,6 +13,7 @@ module.exports = {
   scheme: phone.appId,
   version: '1.0.0',
   runtimeVersion: process.env.HELUX_IOS_REVIEW_RUNTIME || { policy: 'fingerprint' },
+  // Over-the-air updates on for iPhone and Android: small fixes reach both phones without a paid build.
   updates: { url: `https://u.expo.dev/${phone.expo.projectId}` },
   icon: phone.artwork.icon,
   ios: {
@@ -24,7 +31,7 @@ module.exports = {
     googleServicesFile: phone.androidGoogleServicesFile || undefined,
     permissions: ['android.permission.RECORD_AUDIO', 'android.permission.CAMERA',
       'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.POST_NOTIFICATIONS',
-      'android.permission.ACCESS_COARSE_LOCATION'],
+      'android.permission.ACCESS_COARSE_LOCATION', 'android.permission.VIBRATE'],
     blockedPermissions: ['android.permission.WRITE_CONTACTS'],
   },
   plugins: [
@@ -39,6 +46,7 @@ module.exports = {
       speechRecognitionPermission: 'Allow Helux to recognize voice commands on this device.',
     }],
     ['expo-local-authentication', { faceIDPermission: 'Helux uses Face ID to unlock your contacts.' }],
+    ['expo-calendar', { calendarPermission: 'Helux adds dates from your calls to your calendar when you tap Add.' }],
     ['expo-location', { locationWhenInUsePermission: 'Helux uses your location to show the weather on the home screen.' }],
     ['expo-contacts', { contactsPermission: 'Allow access to contacts so you can call them from this app.' }],
     ['expo-notifications', { color: phone.colors.accent }],

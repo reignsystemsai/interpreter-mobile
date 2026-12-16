@@ -25,6 +25,15 @@
       "env": {
         "HELUX_IOS_REVIEW_RUNTIME": "helux-review-live-orb-v1"
       }
+    },
+    "android-apk-helux": {
+      "distribution": "internal",
+      "environment": "production",
+      "autoIncrement": true,
+      "android": {
+        "buildType": "apk"
+      },
+      "channel": "helux-android"
     }
   },
   "cli": {
