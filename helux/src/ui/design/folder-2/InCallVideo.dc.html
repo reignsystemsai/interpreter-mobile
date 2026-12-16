@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Helux in call video</title>
+<script src="./support.js"></script>
+<script src="/_blob/f6dc4f6e0655056dcff5463ac66935f2"></script>
+<script src="/_blob/780e5527ddf53c30c27b42069778c620"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000}
+@keyframes avF{0%,100%{transform:translate(0,0) rotate(-3deg)}33%{transform:translate(2px,-7px) rotate(2deg)}66%{transform:translate(-2px,-3px) rotate(-1deg)}}
+@keyframes wv{0%,100%{transform:scaleY(.18)}50%{transform:scaleY(1)}}
+@keyframes pF{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes rP{0%{transform:scale(.8);opacity:.7}100%{transform:scale(1.7);opacity:0}}
+@keyframes dt{0%,60%,100%{opacity:.25}30%{opacity:1}}
+@keyframes gxS{to{transform:rotate(360deg)}}
+@keyframes gxB{0%,100%{filter:brightness(.95) saturate(1.1)}50%{filter:brightness(1.5) saturate(1.35)}}
+.avf{animation:avF 5s ease-in-out infinite}
+.wvb{transform-origin:center;animation:wv ease-in-out infinite}
+.pf{animation:pF 4s ease-in-out infinite}
+.rp{position:absolute;inset:0;border-radius:50%;animation:rP 2s ease-out infinite}
+.dt{animation:dt 1.2s infinite}
+.gx{position:absolute;inset:0;border-radius:50%;background:url(/_blob/87a98d1bb5cd6fc9e997a30815ae4949) center/cover no-repeat;animation:gxS 36s linear infinite,gxB 3.4s ease-in-out infinite}
+.gxt>svg{position:relative;z-index:1;filter:drop-shadow(0 0 3px rgba(0,8,40,.95))}
+.lab{font:600 11px 'Space Grotesk',sans-serif;letter-spacing:.24em;color:#8D96AB}
+.glass{background:rgba(255,255,255,0.06);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-radius:18px}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #000; font-family: Inter, sans-serif; color: #E8EAF0">
+<canvas ref="{{cvRef}}" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block" aria-hidden="true"></canvas>
+<div aria-label="[Caller video]" role="img" style="position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 38%, #2A3550 0%, #121826 45%, #05070C 100%)">
+<svg width="390" height="844" viewBox="0 0 390 844" aria-hidden="true" style="position: absolute; inset: 0"><circle cx="195" cy="330" r="78" fill="#3A4766" opacity=".55"></circle><path d="M70 640c10-120 70-190 125-190s115 70 125 190z" fill="#3A4766" opacity=".55"></path></svg>
+<span style="position: absolute; left: 0; right: 0; top: 470px; text-align: center; font-size: 12px; color: #6B7591">[Caller video]</span>
+</div>
+<div class="glass" style="position: absolute; top: 34px; left: 18px; padding: 10px 14px; display: flex; flex-direction: column; gap: 3px">
+<span style="font: 600 17px 'Space Grotesk', sans-serif; color: #fff">Mom</span>
+<span style="font-size: 12px; color: #C9D6FF">12:48 · Encrypted</span>
+</div>
+<div role="img" aria-label="[Your camera]" style="position: absolute; top: 34px; right: 18px; width: 104px; height: 150px; border-radius: 18px; overflow: hidden; background: linear-gradient(160deg, #1C2744, #0B0F1A); box-shadow: 0 0 0 1px rgba(127,166,255,0.25), 0 10px 30px rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; font-size: 11px; color: #6B7591">[You]</div>
+<div class="glass" style="position: absolute; left: 18px; right: 18px; bottom: 34px; height: 104px; border-radius: 28px; display: flex; align-items: center; justify-content: space-around">
+<button type="button" aria-label="Flip camera" class="avf" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; color: inherit; animation-delay: 0s"><span class="gxt" style="position: relative; width: 47px; height: 47px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 14px rgba(60,123,255,0.7); display: flex; align-items: center; justify-content: center"><span class="gx" aria-hidden="true"></span><svg width="22" height="22" viewBox="0 0 30 30" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 13a8 8 0 0 1 14-4l2 2M23 17a8 8 0 0 1-14 4l-2-2"></path><path d="M23 7v4h-4M7 23v-4h4"></path></g></svg></span></button><button type="button" aria-label="Mute" class="avf" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; color: inherit; animation-delay: 0s"><span class="gxt" style="position: relative; width: 47px; height: 47px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 14px rgba(60,123,255,0.7); display: flex; align-items: center; justify-content: center"><span class="gx" aria-hidden="true"></span><svg width="22" height="22" viewBox="0 0 30 30" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="11.5" y="5" width="7" height="12" rx="3.5"></rect><path d="M8.5 14a6.5 6.5 0 0 0 13 0M15 20.5V25M6 5l18 20"></path></g></svg></span></button><button type="button" aria-label="End call" class="avf" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; color: inherit"><span style="width: 62px; height: 62px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #FF6A74, #D22630 55%, #5A0A12); box-shadow: 0 0 22px rgba(210,38,48,0.75); display: flex; align-items: center; justify-content: center"><svg width="28" height="28" viewBox="0 0 30 30" aria-hidden="true" style="transform: rotate(135deg)"><path d="M10 7 c-1.5 0 -3 1.5 -2.3 3.6 c2.2 6.6 6.6 11 13.2 13.2 c2.1 .7 3.6 -.8 3.6 -2.3 v-2.6 l-4.4 -1.5 l-2.2 2.2 c-2.9 -1.5 -5.1 -3.7 -6.6 -6.6 l2.2 -2.2 l-1.5 -4.4 z" fill="#FFFFFF"></path></svg></span></button><button type="button" aria-label="Camera off" class="avf" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; color: inherit; animation-delay: -1s"><span class="gxt" style="position: relative; width: 47px; height: 47px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 14px rgba(60,123,255,0.7); display: flex; align-items: center; justify-content: center"><span class="gx" aria-hidden="true"></span><svg width="22" height="22" viewBox="0 0 30 30" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="5" y="9" width="14" height="12" rx="3"></rect><path d="M19 13l6-3.5v11L19 17zM4 6l22 20"></path></g></svg></span></button><button type="button" aria-label="Translate" class="avf" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; color: inherit; animation-delay: -2s"><span class="gxt" style="position: relative; width: 47px; height: 47px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 14px rgba(60,123,255,0.7); display: flex; align-items: center; justify-content: center"><span class="gx" aria-hidden="true"></span><svg width="22" height="22" viewBox="0 0 30 30" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h10M10 5v2M8 7c0 4 2 7 6 9M12 7c0 3-2 7-6 9M15 25l4.5-11 4.5 11M16.6 21.5h5.8"></path></g></svg></span></button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  componentDidMount() { this.tryMount(0); }
+  tryMount(n) {
+    if (this.orb || !this.cv) return;
+    if (window.HelixOrb && window.THREE) { this.orb = window.HelixOrb.mount(this.cv, { orb: false }); }
+    else if (n < 40) setTimeout(() => this.tryMount(n + 1), 150);
+  }
+  componentWillUnmount() { if (this.orb) this.orb.destroy(); }
+  renderVals() { return { cvRef: (el) => { this.cv = el; if (el) this.tryMount(0); } }; }
+}
+</script>
+</body>
+</html>

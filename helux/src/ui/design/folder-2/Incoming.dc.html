@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Helux incoming call</title>
+<script src="./support.js"></script>
+<script src="/_blob/f6dc4f6e0655056dcff5463ac66935f2"></script>
+<script src="/_blob/780e5527ddf53c30c27b42069778c620"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000}
+@keyframes avF{0%,100%{transform:translate(0,0) rotate(-3deg)}33%{transform:translate(2px,-7px) rotate(2deg)}66%{transform:translate(-2px,-3px) rotate(-1deg)}}
+@keyframes wv{0%,100%{transform:scaleY(.18)}50%{transform:scaleY(1)}}
+@keyframes pF{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes rP{0%{transform:scale(.8);opacity:.7}100%{transform:scale(1.7);opacity:0}}
+@keyframes dt{0%,60%,100%{opacity:.25}30%{opacity:1}}
+@keyframes gxS{to{transform:rotate(360deg)}}
+@keyframes gxB{0%,100%{filter:brightness(.95) saturate(1.1)}50%{filter:brightness(1.5) saturate(1.35)}}
+.avf{animation:avF 5s ease-in-out infinite}
+.wvb{transform-origin:center;animation:wv ease-in-out infinite}
+.pf{animation:pF 4s ease-in-out infinite}
+.rp{position:absolute;inset:0;border-radius:50%;animation:rP 2s ease-out infinite}
+.dt{animation:dt 1.2s infinite}
+.gx{position:absolute;inset:0;border-radius:50%;background:url(/_blob/87a98d1bb5cd6fc9e997a30815ae4949) center/cover no-repeat;animation:gxS 36s linear infinite,gxB 3.4s ease-in-out infinite}
+.gxt>svg{position:relative;z-index:1;filter:drop-shadow(0 0 3px rgba(0,8,40,.95))}
+.lab{font:600 11px 'Space Grotesk',sans-serif;letter-spacing:.24em;color:#8D96AB}
+.glass{background:rgba(255,255,255,0.06);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-radius:18px}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #000; font-family: Inter, sans-serif; color: #E8EAF0">
+<canvas ref="{{cvRef}}" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block" aria-hidden="true"></canvas>
+<div style="position: absolute; left: 0; right: 0; top: 430px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
+<span class="lab">INCOMING CALL</span>
+<h1 style="margin: 0; font: 600 34px 'Space Grotesk', sans-serif; color: #FFFFFF">Mom</h1>
+<span style="font-size: 14px; color: #9AA3B8">Mobile · +1 [number]</span>
+<span style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; background: rgba(47,107,255,0.16); color: #9DBBFF; font-size: 12px; font-weight: 600"><svg width="13" height="13" viewBox="0 0 30 30" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="14" width="14" height="10" rx="2"></rect><path d="M11 14v-3a4 4 0 0 1 8 0v3"></path></g></svg>Encrypted</span>
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 150px; display: flex; justify-content: center; gap: 14px">
+<button type="button" class="glass" style="border: 0; height: 40px; padding: 0 16px; color: #E8EAF0; font: 500 13px Inter, sans-serif; display: flex; align-items: center; gap: 8px; cursor: pointer"><svg width="16" height="16" viewBox="0 0 30 30" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M6 8h18v11H13l-5 4v-4H6z"></path></g></svg>Message</button>
+<button type="button" class="glass" style="border: 0; height: 40px; padding: 0 16px; color: #E8EAF0; font: 500 13px Inter, sans-serif; display: flex; align-items: center; gap: 8px; cursor: pointer"><svg width="16" height="16" viewBox="0 0 30 30" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="15" cy="15" r="9"></circle><path d="M15 10v5l3 2"></path></g></svg>Remind me</button>
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 44px; display: flex; justify-content: space-around; padding: 0 40px">
+<button type="button" aria-label="Decline" class="avf" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; color: inherit"><span style="width: 72px; height: 72px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #FF6A74, #D22630 55%, #5A0A12); box-shadow: 0 0 22px rgba(210,38,48,0.75); display: flex; align-items: center; justify-content: center"><svg width="33" height="33" viewBox="0 0 30 30" aria-hidden="true" style="transform: rotate(135deg)"><path d="M10 7 c-1.5 0 -3 1.5 -2.3 3.6 c2.2 6.6 6.6 11 13.2 13.2 c2.1 .7 3.6 -.8 3.6 -2.3 v-2.6 l-4.4 -1.5 l-2.2 2.2 c-2.9 -1.5 -5.1 -3.7 -6.6 -6.6 l2.2 -2.2 l-1.5 -4.4 z" fill="#FFFFFF"></path></svg></span><span style="font-size: 11.5px; color: #AEB6C8">Decline</span></button>
+<div style="position: relative; display: flex; flex-direction: column; align-items: center"><span class="rp" aria-hidden="true" style="width: 72px; height: 72px; left: 0; right: 0; margin: 0 auto; background: rgba(47,107,255,0.35)"></span><button type="button" aria-label="Answer" class="avf" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; color: inherit; animation-delay: 0s"><span class="gxt" style="position: relative; width: 72px; height: 72px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 14px rgba(60,123,255,0.7); display: flex; align-items: center; justify-content: center"><span class="gx" aria-hidden="true"></span><svg width="34" height="34" viewBox="0 0 30 30" aria-hidden="true"><path d="M10 7 c-1.5 0 -3 1.5 -2.3 3.6 c2.2 6.6 6.6 11 13.2 13.2 c2.1 .7 3.6 -.8 3.6 -2.3 v-2.6 l-4.4 -1.5 l-2.2 2.2 c-2.9 -1.5 -5.1 -3.7 -6.6 -6.6 l2.2 -2.2 l-1.5 -4.4 z" fill="#FFFFFF"></path></svg></span><span style="font-size: 11.5px; color: #AEB6C8">Answer</span></button></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  componentDidMount() { this.tryMount(0); }
+  tryMount(n) {
+    if (this.orb || !this.cv) return;
+    if (window.HelixOrb && window.THREE) { this.orb = window.HelixOrb.mount(this.cv, { orb: true, color: '#2F6BFF', label: 'H', fontPx: 560, square: true, big: 2.6, topPx: 230, talking: true, intro: true }); this.orb.setMode('top'); }
+    else if (n < 40) setTimeout(() => this.tryMount(n + 1), 150);
+  }
+  componentWillUnmount() { if (this.orb) this.orb.destroy(); }
+  renderVals() { return { cvRef: (el) => { this.cv = el; if (el) this.tryMount(0); } }; }
+}
+</script>
+</body>
+</html>
