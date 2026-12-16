@@ -13,11 +13,8 @@ module.exports = {
   scheme: phone.appId,
   version: '1.0.0',
   runtimeVersion: process.env.HELUX_IOS_REVIEW_RUNTIME || { policy: 'fingerprint' },
-  updates: {
-    url: `https://u.expo.dev/${phone.expo.projectId}`,
-    // The Android APK build uses its own embedded app (no over-the-air updates), as before.
-    enabled: process.env.EAS_BUILD_PROFILE !== 'android-apk-helux',
-  },
+  // Over-the-air updates on for iPhone and Android: small fixes reach both phones without a paid build.
+  updates: { url: `https://u.expo.dev/${phone.expo.projectId}` },
   icon: phone.artwork.icon,
   ios: {
     bundleIdentifier: phone.bundleId,

@@ -32,7 +32,8 @@
       "autoIncrement": true,
       "android": {
         "buildType": "apk"
-      }
+      },
+      "channel": "helux-android"
     }
   },
   "cli": {

@@ -1,15 +1,15 @@
-name: Helux phone builds
+name: Helux phone builds and updates
 
-# Starts the Helux iPhone build (EAS profile ios-review, install by link) and Android APK (profile android-apk-helux)
-# when the Helux app changes on helux/app-review — i.e. every time Reign says "final" and the work is merged.
-# Only the helux/ folder; no other apps. Uses the repo's existing EXPO_TOKEN secret. Doesn't wait for the builds.
+# Runs only when the merge into helux/app-review says what to do, so nothing spends a paid build by accident:
+#   "[build]"  in the commit message -> new iPhone build (ios-review) + Android APK (android-apk-helux)  (paid)
+#   "[update]" in the commit message -> free over-the-air update to both phones (channels helux-review, helux-android)
+# Helux folder only. Uses the repo's existing EXPO_TOKEN secret. Doesn't wait for builds to finish.
 on:
   push:
     branches:
       - helux/app-review
     paths:
       - 'helux/**'
-      - '.github/workflows/helux-phone-builds.yml'
   workflow_dispatch:
 
 concurrency:
@@ -17,8 +17,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Start iPhone + Android builds
+  ship:
+    name: Helux build or update
+    if: contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[update]')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -47,8 +48,23 @@ jobs:
         working-directory: helux
         run: npm run typecheck
       - name: Start iPhone build
+        if: contains(github.event.head_commit.message, '[build]')
         working-directory: helux
         run: eas build --platform ios --profile ios-review --non-interactive --no-wait --message "helux/app-review@${GITHUB_SHA::7}"
       - name: Start Android APK build
+        if: contains(github.event.head_commit.message, '[build]')
         working-directory: helux
         run: eas build --platform android --profile android-apk-helux --non-interactive --no-wait --message "helux/app-review@${GITHUB_SHA::7}"
+      - name: Send iPhone update
+        if: contains(github.event.head_commit.message, '[update]') && !contains(github.event.head_commit.message, '[build]')
+        working-directory: helux
+        env:
+          EAS_BUILD_PROFILE: ios-review
+          HELUX_IOS_REVIEW_RUNTIME: helux-review-live-orb-v1
+        run: eas update --channel helux-review --environment preview --platform ios --non-interactive --message "helux/app-review@${GITHUB_SHA::7}"
+      - name: Send Android update
+        if: contains(github.event.head_commit.message, '[update]') && !contains(github.event.head_commit.message, '[build]')
+        working-directory: helux
+        env:
+          EAS_BUILD_PROFILE: android-apk-helux
+        run: eas update --channel helux-android --environment production --platform android --non-interactive --message "helux/app-review@${GITHUB_SHA::7}"
