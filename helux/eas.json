@@ -21,7 +21,10 @@
       "distribution": "internal",
       "channel": "helux-review",
       "environment": "preview",
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "HELUX_IOS_REVIEW_RUNTIME": "helux-review-live-orb-v1"
+      }
     }
   },
   "cli": {
