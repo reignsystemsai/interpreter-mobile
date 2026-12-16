@@ -361,7 +361,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
           style={[g.bare, recording && { transform: [{ scale: 1.25 }] }]}
           accessibilityLabel="Tap to talk your message, hold to record a voice memo"><Wave active={recording} color={recording ? '#FF5A64' : ink} /></Pressable>}
     </View>}
-    {to && !drawer && !reading && <View style={{ flexDirection: 'row', gap: 22, paddingLeft: 58, paddingTop: 6 }}>
+    {to && !drawer && !reading && <View style={{ flexDirection: 'row', gap: 28, justifyContent: 'center', paddingTop: 6 }}>
       <Pressable onPress={() => { void paste(); }} hitSlop={10} accessibilityLabel="Paste from clipboard" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Ionicons name="clipboard-outline" size={17} color={soft} /><Text style={{ color: soft, fontSize: 12.5 }}>Paste</Text>
       </Pressable>
