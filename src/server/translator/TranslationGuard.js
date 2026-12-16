@@ -50,7 +50,8 @@ function validatedTranslation(raw, original, sourceLanguage) {
   const spoken = normalizeSpeech(original);
   const output = normalizeSpeech(translation);
   if (!output || /\b(?:ill translate for you|i will translate for you|voy a traducir todo|please go ahead and speak)\b/.test(output)) return null;
-  if (output === spoken) return translation.trim();
+  if (output === spoken && spoken.split(" ").length >= 3 && /\p{Ll}/u.test(original) &&
+      !original.trim().split(/\s+/).every((word) => /^\p{Lu}/u.test(word))) return null;
   if (sourceLanguage !== "en" && sourceLanguage !== "es") return translation.trim();
   if (/^(?:one moment|un momento|um momento)$/.test(output) &&
       !/^(?:one moment|just a moment|un momento|solo un momento|um momento)$/.test(spoken)) return null;

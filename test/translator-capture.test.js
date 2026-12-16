@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { LocalAudioTrack, RoomEvent, TrackKind, TrackSource } = require("@livekit/rtc-node");
 const { RealtimeDirection, TranslatorBridge } = require("../src/server/translator/TranslatorBridge");
-const { PlaybackHistory, validatedTranslation } = require("../src/server/translator/TranslationGuard");
+const { PlaybackHistory } = require("../src/server/translator/TranslationGuard");
 const { CallRecording, purgeExpiredRecordings } = require("../src/server/translator/CallRecording");
 
 const callId = "40000000-0000-4000-8000-000000000001";
@@ -10,9 +10,8 @@ const caller = "40000000-0000-4000-8000-000000000002";
 const recipient = "40000000-0000-4000-8000-000000000003";
 
 function startDirection(role, rows, playback) {
-  const outgoing = [];
   const played = [];
-  const responses = [];
+  const outgoing = [];
   const direction = new RealtimeDirection({
     admin: { from(table) {
       assert.equal(table, "call_transcripts");
@@ -22,58 +21,50 @@ function startDirection(role, rows, playback) {
     sourceLanguage: role === "caller" ? "en" : "es", sourceRole: role,
     targetLanguage: role === "caller" ? "es" : "en", voice: "female"
   });
-  direction.socket = { readyState: 1, send() {}, close() {} };
+  direction.socket = { readyState: 1, send: (json) => outgoing.push(JSON.parse(json)), close() {} };
   direction.playTranslation = async (text) => { played.push(text); };
-  direction.requestTranslation = (original) => {
-    outgoing.push(original);
-    return new Promise((resolve) => responses.push((text) => resolve(
-      validatedTranslation(JSON.stringify({ translation: text }), original, direction.sourceLanguage)
-    )));
-  };
-  return { direction, outgoing, played, responses };
+  return { direction, outgoing, played };
 }
 
-function startSpeech(direction, id) {
+function begin(direction, id, speechMs = 800) {
   direction.handleUtteranceEvent({ type: "input_audio_buffer.speech_started", item_id: id, audio_start_ms: 0 });
-}
-
-function stopSpeech(direction, id, speechMs = 800) {
   direction.handleUtteranceEvent({ type: "input_audio_buffer.speech_stopped", item_id: id, audio_end_ms: 800 + speechMs });
 }
 
-function begin(direction, id, duration) {
-  startSpeech(direction, id);
-  stopSpeech(direction, id, duration);
-}
-
-async function translate(side, translation) {
-  side.responses.shift()(translation);
-  await new Promise(setImmediate);
+function translate(direction, id, transcript) {
+  direction.handleUtteranceEvent({
+    type: "response.done",
+    response: {
+      status: "completed", metadata: { source_item_id: id },
+      output: [{ content: [{ type: "output_text", text: JSON.stringify({ translation: transcript }) }] }]
+    }
+  });
 }
 
 function transcribe(direction, id, transcript) {
   direction.handleUtteranceEvent({ type: "conversation.item.input_audio_transcription.completed", item_id: id, transcript });
 }
 
-test("preserves both directions and speaking order with early or out-of-order ASR", async () => {
+test("pairs original and translated text by input item across both directions and out-of-order ASR", async () => {
   const rows = [];
-  const a = startDirection("caller", rows);
-  const b = startDirection("recipient", rows);
-  startSpeech(a.direction, "item_a1");
-  transcribe(a.direction, "item_a1", "It is four o'clock.");
-  assert.deepEqual(a.outgoing, []);
-  stopSpeech(a.direction, "item_a1");
-  begin(a.direction, "item_a2");
-  begin(b.direction, "item_b1");
-  transcribe(a.direction, "item_a2", "Meet me at five.");
-  assert.deepEqual(a.outgoing, ["It is four o'clock."]);
-  await translate(a, "Son las cuatro.");
-  assert.deepEqual(a.outgoing, ["It is four o'clock.", "Meet me at five."]);
-  await translate(a, "Encuéntrame a las cinco.");
-  transcribe(b.direction, "item_b1", "Hasta luego.");
-  await translate(b, "See you later.");
-  transcribe(b.direction, "item_b1", "Hasta luego.");
-  await Promise.all([a.direction.close(), b.direction.close()]);
+  const { direction: a, outgoing: aRequests } = startDirection("caller", rows);
+  const { direction: b } = startDirection("recipient", rows);
+  begin(a, "item_a1");
+  begin(a, "item_a2");
+  begin(b, "item_b1");
+  transcribe(a, "item_a2", "Meet me at five.");
+  assert.equal(aRequests.length, 0);
+  transcribe(a, "item_a1", "It is four o'clock.");
+  assert.deepEqual(aRequests.map((event) => JSON.parse(event.response.input[0].content[0].text).transcript),
+    ["It is four o'clock."]);
+  assert.deepEqual(aRequests[0].response.output_modalities, ["text"]);
+  translate(a, "item_a1", "Son las cuatro.");
+  assert.deepEqual(aRequests.map((event) => event.response.metadata.source_item_id), ["item_a1", "item_a2"]);
+  translate(a, "item_a2", "Encuéntrame a las cinco.");
+  transcribe(b, "item_b1", "Hasta luego.");
+  translate(b, "item_b1", "See you later.");
+  transcribe(b, "item_b1", "Hasta luego.");
+  await Promise.all([a.close(), b.close()]);
   assert.deepEqual(rows.map((row) => [
     row.call_id, row.speaker_device_id, row.speaker_role,
     row.spoken_language, row.original_text, row.translated_text, row.translated_language
@@ -82,58 +73,57 @@ test("preserves both directions and speaking order with early or out-of-order AS
     [callId, caller, "caller", "en", "Meet me at five.", "Encuéntrame a las cinco.", "es"],
     [callId, recipient, "recipient", "es", "Hasta luego.", "See you later.", "en"]
   ]);
+  assert.ok(rows.every((row) => Number.isFinite(Date.parse(row.started_at))));
 });
 
-test("drops short sounds, lone fillers, and recent playback before translation", async () => {
+test("drops short sounds, lone fillers, and recent playback before asking for translation", () => {
   const playback = new PlaybackHistory();
-  const side = startDirection("recipient", [], playback);
+  const { direction, outgoing } = startDirection("recipient", [], playback);
   const recent = playback.start("recipient", "Voy a estar en Colombia en enero.", Date.now() - 100);
   recent.end = Date.now() + 500;
   for (const [id, text, duration] of [
-    ["short", "Hello!", 460], ["oh", "Oh.", 900], ["very", "Very.", 900], ["bang", "Bang.", 900],
+    ["short", "Hello!", 460],
+    ["oh", "Oh.", 900],
+    ["very", "Very.", 900],
+    ["bang", "Bang.", 900],
     ["loop", "Voy a estar en Colombia en enero", 1200]
   ]) {
-    begin(side.direction, id, duration);
-    transcribe(side.direction, id, text);
+    begin(direction, id, duration);
+    transcribe(direction, id, text);
   }
-  assert.equal(side.outgoing.length, 0);
-  assert.equal(side.direction.utterances.size, 0);
-  begin(side.direction, "genuine");
-  transcribe(side.direction, "genuine", "Nos vemos mañana.");
-  assert.equal(side.outgoing.length, 1);
-  await translate(side, "See you tomorrow.");
+  assert.equal(outgoing.length, 0);
+  assert.equal(direction.utterances.size, 0);
+  begin(direction, "genuine");
+  transcribe(direction, "genuine", "Nos vemos mañana.");
+  assert.equal(outgoing.length, 1);
+  translate(direction, "genuine", "See you tomorrow.");
   assert.equal(playback.matches("caller", "Voy a estar en Colombia en enero", Date.now()), false);
+  assert.equal(playback.matches("recipient", "Voy a estar en Colombia en enero", Date.now() + 2000), false);
 });
 
-test("preserves a target-language greeting while rejecting unsolicited commentary", async () => {
-  const side = startDirection("recipient", []);
-  const text = "Hello, hello, hello, hello, hello.";
-  for (const [id, output] of [
-    ["chatter", "Sure, please go ahead and speak, and I'll translate for you."],
-    ["wait", "One moment."], ["hello", "OK, hello."], ["ack", "Understood."]
+test("does not synthesize interpreter chatter, and preserves a greeting the speaker actually said", async () => {
+  const { direction, played } = startDirection("caller", []);
+  for (const [id, text] of [
+    ["chatter", "Entendido. Voy a traducir todo al español."],
+    ["wait", "One moment."], ["hello", "OK, hello."], ["ack", "Entendido."]
   ]) {
-    begin(side.direction, id);
-    transcribe(side.direction, id, "Ten eso listo para mí.");
-    await translate(side, output);
+    begin(direction, id);
+    transcribe(direction, id, "Have that thing ready for me.");
+    translate(direction, id, text);
   }
-  begin(side.direction, "greeting");
-  transcribe(side.direction, "greeting", text);
-  await translate(side, text);
-  await side.direction.outputChain;
-  assert.deepEqual(side.played, [text]);
+  begin(direction, "greeting");
+  transcribe(direction, "greeting", "Hello.");
+  translate(direction, "greeting", "Hola.");
+  await direction.outputChain;
+  assert.deepEqual(played, ["Hola."]);
 });
 
-test("requests structured translation and streams the resulting PCM to the other side", async (t) => {
+test("streams only the accepted translation as PCM to the other side", async (t) => {
   const playback = new PlaybackHistory();
   const pcmFrames = [];
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    const body = JSON.parse(options.body);
-    requests.push([url, body]);
-    if (url.endsWith("/responses")) {
-      return Response.json({ status: "completed", output: [{ content: [{ type: "output_text",
-        text: JSON.stringify({ translation: "Por favor, nos vemos mañana." }) }] }] });
-    }
+    requests.push([url, JSON.parse(options.body)]);
     return new Response(new ReadableStream({
       start(controller) {
         const pcm = Buffer.alloc(1440);
@@ -145,22 +135,19 @@ test("requests structured translation and streams the resulting PCM to the other
     }));
   });
   const { direction } = startDirection("caller", [], playback);
-  delete direction.requestTranslation;
   delete direction.playTranslation;
   direction.output = { queuedDuration: 0, async captureFrame(frame) { pcmFrames.push(frame); } };
   begin(direction, "valid");
   transcribe(direction, "valid", "Please meet me tomorrow.");
-  await new Promise(setImmediate);
+  translate(direction, "valid", "Por favor, nos vemos mañana.");
   await direction.outputChain;
-  assert.equal(requests[0][0], "https://api.openai.com/v1/responses");
-  assert.equal(requests[0][1].text.format.strict, true);
-  assert.deepEqual(JSON.parse(requests[0][1].input), { transcript: "Please meet me tomorrow." });
-  assert.deepEqual(requests[1], ["https://api.openai.com/v1/audio/speech", {
+  assert.deepEqual(requests, [["https://api.openai.com/v1/audio/speech", {
     model: "gpt-4o-mini-tts", voice: "marin", input: "Por favor, nos vemos mañana.", response_format: "pcm"
-  }]);
+  }]]);
   assert.deepEqual(pcmFrames.map((frame) => frame.samplesPerChannel), [480, 240]);
   assert.equal(pcmFrames[0].data[0], 500);
   assert.equal(playback.matches("recipient", "Por favor, nos vemos mañana.", Date.now()), true);
+  assert.equal(playback.matches("caller", "Por favor, nos vemos mañana.", Date.now()), false);
 });
 
 test("each isolated room subscribes only to its own human mic and publishes only its intended translation", async (t) => {
