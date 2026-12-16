@@ -32,6 +32,18 @@ export async function getLocalCallableIdentity() {
   return { deviceId, displayName, email, firstName, lastName, phoneE164 };
 }
 
+export async function isCallableIdentityRegistered(signal: AbortSignal) {
+  const identity = await getLocalCallableIdentity();
+  if (!identity) return false;
+
+  const { data, error } = await supabase
+    .rpc('resolve_speak_device', { phone: identity.phoneE164 })
+    .abortSignal(signal);
+  if (error) throw error;
+
+  return data === identity.deviceId;
+}
+
 export async function createCallableIdentity(firstName: string, lastName: string, phone: string, email: string) {
   const normalizedFirstName = firstName.trim();
   const normalizedLastName = lastName.trim();
