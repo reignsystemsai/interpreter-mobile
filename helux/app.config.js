@@ -1,7 +1,7 @@
 const phone = require('./phone.config');
 
 if (process.env.EAS_BUILD_PLATFORM === 'android'
-  && ['production', 'android-apk'].includes(process.env.EAS_BUILD_PROFILE)
+  && ['production', 'android-apk', 'android-apk-helux'].includes(process.env.EAS_BUILD_PROFILE)
   && !phone.androidGoogleServicesFile) {
   throw new Error('Set the Helux GOOGLE_SERVICES_JSON file in the EAS production environment.');
 }
