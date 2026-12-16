@@ -32,6 +32,7 @@ internal const val PHONE_CHANNEL = "helux-incoming-calls"
 internal const val PHONE_NOTICE_ID = 1
 internal const val PHONE_SCOPE = "PHONE_APP_ID"
 internal const val PHONE_ACTIONS = "phone_incoming_actions"
+internal const val PHONE_CANCELLATIONS = "phone_incoming_cancellations"
 
 internal fun validCall(data: Map<String, String>): Boolean {
     val expiry = data["expiresAt"]?.toLongOrNull() ?: return false
@@ -68,7 +69,7 @@ class PhoneMessagingService : ExpoFirebaseMessagingService() {
         if (!validCall(data)) return
         val manager = getSystemService(NotificationManager::class.java)
         val callId = data.getValue("callId")
-        val cancellations = getSharedPreferences("phone_incoming_cancellations", Context.MODE_PRIVATE)
+        val cancellations = getSharedPreferences(PHONE_CANCELLATIONS, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         val cleanup = cancellations.edit()
         for ((id, expiry) in cancellations.all) {
@@ -77,54 +78,67 @@ class PhoneMessagingService : ExpoFirebaseMessagingService() {
         if (data["type"] == "phone.cancel") {
             cleanup.putLong(callId, data.getValue("expiresAt").toLong()).apply()
             manager.cancel(callId, PHONE_NOTICE_ID)
+            PhoneTelecom.cancelRinging(callId)
             return
         }
         cleanup.apply()
         if (cancellations.getLong(callId, 0) > now) return
-        if (!manager.areNotificationsEnabled()) return
-        prepareCallChannel(manager)
-        val ringtone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        val payload = JSONObject(data).toString()
-        fun action(name: String): PendingIntent {
-            val intent = Intent(this, PhoneIncomingActivity::class.java).apply {
-                this.action = name
-                this.data = Uri.Builder().scheme("reign-phone").authority("incoming").appendPath(callId).appendPath(name).build()
-                putExtra("phonePayload", payload)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // A self-managed Telecom call can show CallStyle on Android 13+ without
+        // requesting POST_NOTIFICATIONS. Older devices use the system's usual grant.
+        if (!manager.areNotificationsEnabled()) {
+            if (Build.VERSION.SDK_INT >= 33) PhoneTelecom.offer(this, data)
+            return
         }
-        val open = action("open")
-        val answer = action("answer")
-        val decline = action("decline")
-        val caller = data["callerLabel"]?.take(80)?.ifBlank { null } ?: "Incoming call"
-        @Suppress("DEPRECATION")
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, PHONE_CHANNEL) else Notification.Builder(this)
-        builder.setSmallIcon(android.R.drawable.sym_call_incoming)
-            .setCategory(Notification.CATEGORY_CALL)
-            .setContentTitle("Incoming call")
-            .setContentText(caller)
-            .setContentIntent(open)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setOngoing(true)
-        if (Build.VERSION.SDK_INT >= 26) builder.setTimeoutAfter(data.getValue("expiresAt").toLong() - System.currentTimeMillis())
-        if (Build.VERSION.SDK_INT < 26) {
-            @Suppress("DEPRECATION")
-            builder.setPriority(Notification.PRIORITY_MAX).setSound(ringtone)
-        }
-        if (Build.VERSION.SDK_INT >= 31) {
-            builder.setStyle(Notification.CallStyle.forIncomingCall(Person.Builder().setName(caller).build(), decline, answer))
-        } else {
-            @Suppress("DEPRECATION")
-            builder.addAction(android.R.drawable.sym_action_call, "Answer", answer)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", decline)
-        }
-        if (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()) builder.setFullScreenIntent(open, true)
-        val notification = builder.build()
-        notification.flags = notification.flags or Notification.FLAG_INSISTENT
-        notification.flags = notification.flags or Notification.FLAG_ONLY_ALERT_ONCE
-        manager.notify(callId, PHONE_NOTICE_ID, notification)
+        postIncomingCall(this, data)
     }
+}
+
+internal fun postIncomingCall(context: Context, data: Map<String, String>) {
+    if (!validCall(data)) return
+    val manager = context.getSystemService(NotificationManager::class.java)
+    val callId = data.getValue("callId")
+    prepareCallChannel(manager)
+    val ringtone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+    val payload = JSONObject(data).toString()
+    fun action(name: String): PendingIntent {
+        val intent = Intent(context, PhoneIncomingActivity::class.java).apply {
+            this.action = name
+            this.data = Uri.Builder().scheme("reign-phone").authority("incoming").appendPath(callId).appendPath(name).build()
+            putExtra("phonePayload", payload)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+    val open = action("open")
+    val answer = action("answer")
+    val decline = action("decline")
+    val caller = data["callerLabel"]?.take(80)?.ifBlank { null } ?: "Incoming call"
+    @Suppress("DEPRECATION")
+    val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, PHONE_CHANNEL) else Notification.Builder(context)
+    builder.setSmallIcon(android.R.drawable.sym_call_incoming)
+        .setCategory(Notification.CATEGORY_CALL)
+        .setContentTitle("Incoming call")
+        .setContentText(caller)
+        .setContentIntent(open)
+        .setVisibility(Notification.VISIBILITY_PRIVATE)
+        .setOngoing(true)
+    if (Build.VERSION.SDK_INT >= 26) builder.setTimeoutAfter(data.getValue("expiresAt").toLong() - System.currentTimeMillis())
+    if (Build.VERSION.SDK_INT < 26) {
+        @Suppress("DEPRECATION")
+        builder.setPriority(Notification.PRIORITY_MAX).setSound(ringtone)
+    }
+    if (Build.VERSION.SDK_INT >= 31) {
+        builder.setStyle(Notification.CallStyle.forIncomingCall(Person.Builder().setName(caller).build(), decline, answer))
+    } else {
+        @Suppress("DEPRECATION")
+        builder.addAction(android.R.drawable.sym_action_call, "Answer", answer)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", decline)
+    }
+    if (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()) builder.setFullScreenIntent(open, true)
+    val notification = builder.build()
+    notification.flags = notification.flags or Notification.FLAG_INSISTENT
+    notification.flags = notification.flags or Notification.FLAG_ONLY_ALERT_ONCE
+    manager.notify(callId, PHONE_NOTICE_ID, notification)
 }
 
 internal object PhoneLockScreen {
@@ -188,12 +202,23 @@ class PhoneIncomingModule(private val context: ReactApplicationContext) : ReactC
     @ReactMethod
     fun prepareChannel(promise: Promise) {
         prepareCallChannel(context.getSystemService(NotificationManager::class.java))
+        PhoneTelecom.register(context)
         promise.resolve(null)
     }
 
     @ReactMethod
     fun dismissCall(callId: String) {
         context.getSystemService(NotificationManager::class.java).cancel(callId, PHONE_NOTICE_ID)
+    }
+
+    @ReactMethod
+    fun updateTelecomCall(callId: String, connected: Boolean) {
+        if (connected) PhoneTelecom.activate(callId) else PhoneTelecom.finish(callId)
+    }
+
+    @ReactMethod
+    fun takeTelecomEnd(promise: Promise) {
+        promise.resolve(PhoneTelecom.takeEnd())
     }
 
     @ReactMethod
