@@ -352,7 +352,15 @@ export const GlassChat = forwardRef<GlassChatHandle, {
           <Ionicons name="arrow-up-circle" size={32} color={theme.light} /></Pressable>
         : <Pressable onPress={onListen} onLongPress={() => { void startMemo(); }} onPressOut={() => { void stopMemo(); }} delayLongPress={280}
           style={[g.bare, recording && { transform: [{ scale: 1.25 }] }]}
-          accessibilityLabel="Tap to talk your message, hold to record a voice memo"><Ionicons name={recording ? 'radio-button-on' : 'mic'} size={25} color={recording ? '#FF5A64' : ink} /></Pressable>}
+          accessibilityLabel="Tap to talk your message, hold to record a voice memo"><Wave active={recording} color={recording ? '#FF5A64' : ink} /></Pressable>}
+    </View>}
+    {to && !drawer && <View style={{ flexDirection: 'row', gap: 22, paddingLeft: 58, paddingTop: 8 }}>
+      <Pressable onPress={() => { void paste(); }} hitSlop={10} accessibilityLabel="Paste from clipboard" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Ionicons name="clipboard-outline" size={17} color={soft} /><Text style={{ color: soft, fontSize: 12.5 }}>Paste</Text>
+      </Pressable>
+      <Pressable onPress={() => setDrawer('translate')} hitSlop={10} accessibilityLabel="Translate" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Ionicons name="language-outline" size={17} color={soft} /><Text style={{ color: soft, fontSize: 12.5 }}>Translate</Text>
+      </Pressable>
     </View>}
     {drawer === 'tools' && <View style={g.tools}>
       {TOOLS.map(([icon, label, fn]) => <Pressable key={label} onPress={fn} style={{ width: '25%', alignItems: 'center', paddingVertical: 8, gap: 5 }}>
@@ -384,3 +392,17 @@ const g = StyleSheet.create({
   tool: { width: 46, height: 46, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },
   chip: { paddingHorizontal: 14, height: 36, borderRadius: 18, justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
 });
+
+/** A slim four-bar voice wave — tap to talk, hold to record a voice memo. */
+function Wave({ active, color }: { active: boolean; color: string }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!active) { v.setValue(0); return; }
+    const loop = Animated.loop(Animated.timing(v, { toValue: 1, duration: 700, easing: Easing.linear, useNativeDriver: true }));
+    loop.start(); return () => loop.stop();
+  }, [active, v]);
+  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, height: 22 }}>
+    {[9, 18, 13, 7].map((h, i) => <Animated.View key={i} style={{ width: 2.5, height: h, borderRadius: 2, backgroundColor: color,
+      transform: [{ scaleY: active ? v.interpolate({ inputRange: [0, .5, 1], outputRange: i % 2 ? [1, .45, 1] : [.5, 1, .5] }) : 1 }] }} />)}
+  </View>;
+}

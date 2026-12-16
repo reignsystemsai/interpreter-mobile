@@ -37,8 +37,8 @@ export function FloatingKeyboard({ onKey, onDelete, onSend, onHide, haptics = tr
 
   // Sits just above the plus, which stays on screen.
   return <View style={{ position: 'absolute', left: 0, right: 0, bottom: Math.max(safe.bottom, 8) + PLUS_ZONE - 18, paddingHorizontal: 4, height: KEYBOARD_HEIGHT }}>
-    <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
-      <Pressable onPress={onHide} hitSlop={10} style={{ paddingHorizontal: 18, paddingVertical: 2 }} accessibilityLabel="Hide keyboard">
+    <View style={{ flexDirection: 'row', justifyContent: 'flex-start' }}>
+      <Pressable onPress={onHide} hitSlop={10} style={{ paddingHorizontal: 14, paddingVertical: 2 }} accessibilityLabel="Hide keyboard">
         <Ionicons name="chevron-down" size={20} color="rgba(255,255,255,0.55)" />
       </Pressable>
     </View>
