@@ -1,8 +1,9 @@
 import { type InterpreterContact } from '@reign/phone-engine';
 import { BlurView } from 'expo-blur';
-import { useEffect, useRef, type PropsWithChildren } from 'react';
+import { useEffect, useRef, useState, type PropsWithChildren } from 'react';
+import { CATEGORIES, type Category } from './contactBook';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Animated, Easing, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useHeluxTheme } from '../theme';
 
 /*
@@ -56,7 +57,8 @@ export type TextFlow = { kind: 'text'; step: 'to' | 'body' | 'confirm' | 'sent';
 export type EmailFlow = { kind: 'email'; step: 'to' | 'subject' | 'body' | 'confirm' | 'sent'; to: string; subject: string;
   body: string; live: string; status?: string };
 export type PhoneFlow = { kind: 'phone'; live: string; status?: string };
-export type ContactsFlow = { kind: 'contacts'; speed: 0 | 1 | 2 | 3; demo?: boolean };
+export type ContactsFlow = { kind: 'contacts'; speed: 0 | 1 | 2 | 3; demo?: boolean; category: Category;
+  adding?: boolean; picked?: ContactRow };
 export type Flow = TextFlow | EmailFlow | PhoneFlow | ContactsFlow;
 
 export function TextGlass({ flow, onClose }: { flow: TextFlow; onClose: () => void }) {
@@ -91,31 +93,35 @@ function initials(name: string) {
   return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1]![0] : '')).toUpperCase() || '#';
 }
 
+export type ContactRow = { id: string; name: string; phone: string; photo?: string; tag?: string };
+
 /**
- * A normal contacts list — avatar, name, number — that rolls by on its own over the blurred screen.
- * "stop" stops it, "slow down" / "speed it up" change pace, then "call <name>" places the call.
+ * Contacts, organized: Favorites · Business · Personal · Customers across the top, "+" to add someone
+ * straight into the right place, and the list rolling by underneath like any phone's contacts.
+ * Voice: "business contacts", "stop", "slow down", "speed it up", "call <name>".
  */
-export function ContactsReel({ contacts, speed, photos, demo }: {
-  contacts: readonly InterpreterContact[]; speed: number; photos?: Readonly<Record<string, string>>;
-  demo?: { name: string; phone: string }[];
+export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick, onClose }: {
+  rows: ContactRow[]; speed: number; category: Category;
+  onCategory: (c: Category) => void; onAdd: () => void; onPick: (row: ContactRow) => void; onClose: () => void;
 }) {
   const theme = useHeluxTheme();
-  const rows = (demo ?? contacts.map(c => ({ id: c.id, name: c.displayName, phone: c.phoneNumbers[0]?.value ?? '' })))
-    .filter(r => r.name).sort((a, b) => a.name.localeCompare(b.name));
-  const list = rows.length ? [...rows, ...rows, ...rows] : [];
+  const sorted = [...rows].filter(r => r.name).sort((a, b) => a.name.localeCompare(b.name));
+  const roll = sorted.length > 7;
+  const list = roll ? [...sorted, ...sorted, ...sorted] : sorted;
   const scroller = useRef<ScrollView>(null);
   const offset = useRef(0);
   const appear = useAppear();
 
+  useEffect(() => { offset.current = 0; scroller.current?.scrollTo({ y: 0, animated: false }); }, [category]);
   useEffect(() => {
-    if (!rows.length) return;
+    if (!roll) return;
     let frame = 0; let last = Date.now();
     const loop = () => {
       const now = Date.now(); const dt = Math.min(.05, (now - last) / 1000); last = now;
       const pxs = SPEEDS[speed] ?? 0;
       if (pxs) {
         offset.current += pxs * dt;
-        const cycle = rows.length * ROW;
+        const cycle = sorted.length * ROW;
         if (offset.current >= cycle * 2) offset.current -= cycle;
         scroller.current?.scrollTo({ y: offset.current, animated: false });
       }
@@ -123,32 +129,108 @@ export function ContactsReel({ contacts, speed, photos, demo }: {
     };
     frame = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(frame);
-  }, [speed, rows.length]);
+  }, [speed, sorted.length, roll]);
 
   return <Animated.View style={[StyleSheet.absoluteFill, appear]}>
     <BlurView intensity={42} tint="dark" style={StyleSheet.absoluteFill} />
     <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.25)' }]} />
-    <Text style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: 34, color: ink, marginTop: 70, marginLeft: 22, marginBottom: 8 }}>Contacts</Text>
-    <ScrollView ref={scroller} scrollEnabled={false} showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
-      {list.map((row, i) => {
-        const photo = 'id' in row && photos ? photos[(row as { id: string }).id] : undefined;
-        return <View key={i} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 14 }}>
-          {photo
-            ? <Image source={{ uri: photo }} style={{ width: 44, height: 44, borderRadius: 22 }} />
-            : <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: `rgba(${theme.rgb},0.35)`, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ fontFamily: 'InterSemibold', fontSize: 16, color: ink }}>{initials(row.name)}</Text>
-            </View>}
-          <View style={{ flex: 1, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,0.12)', height: ROW, justifyContent: 'center' }}>
-            <Text style={{ fontFamily: 'InterSemibold', fontSize: 17, color: ink }} numberOfLines={1}>{row.name}</Text>
-            {!!row.phone && <Text style={{ fontFamily: 'InterRegular', fontSize: 13, color: soft }} numberOfLines={1}>{row.phone}</Text>}
-          </View>
-        </View>;
+    <View style={{ marginTop: 62, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center' }}>
+      <Text style={{ flex: 1, fontFamily: 'SpaceGroteskSemibold', fontSize: 34, color: ink }}>Contacts</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Add contact" onPress={onAdd} hitSlop={10} style={{ padding: 6 }}>
+        <Ionicons name="add" size={30} color={ink} />
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close contacts" onPress={onClose} hitSlop={10} style={{ padding: 6, marginLeft: 4 }}>
+        <Ionicons name="close" size={26} color="rgba(255,255,255,0.7)" />
+      </Pressable>
+    </View>
+    <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, marginTop: 14, marginBottom: 8 }}>
+      {CATEGORIES.map(c => {
+        const on = c.key === category;
+        return <Pressable key={c.key} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => onCategory(c.key)}
+          style={{ flex: 1, height: 36, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+            backgroundColor: on ? `rgba(${theme.rgb},0.45)` : 'rgba(255,255,255,0.07)' }}>
+          <Text style={{ fontFamily: on ? 'InterSemibold' : 'InterRegular', fontSize: 12.5, color: on ? ink : soft }}>{c.label}</Text>
+        </Pressable>;
       })}
+    </View>
+    <ScrollView ref={scroller} scrollEnabled={!roll || !speed} showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
+      {!sorted.length && <Text style={[g.say, { marginTop: 40 }]}>No one here yet — tap + to add someone.</Text>}
+      {list.map((row, i) => <Pressable key={i} onPress={() => onPick(row)}
+        style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 14 }}>
+        {row.photo
+          ? <Image source={{ uri: row.photo }} style={{ width: 44, height: 44, borderRadius: 22 }} />
+          : <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: `rgba(${theme.rgb},0.35)`, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontFamily: 'InterSemibold', fontSize: 16, color: ink }}>{initials(row.name)}</Text>
+          </View>}
+        <View style={{ flex: 1, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,0.12)', height: ROW, justifyContent: 'center' }}>
+          <Text style={{ fontFamily: 'InterSemibold', fontSize: 17, color: ink }} numberOfLines={1}>{row.name}</Text>
+          {!!(row.phone || row.tag) && <Text style={{ fontFamily: 'InterRegular', fontSize: 13, color: soft }} numberOfLines={1}>
+            {[row.phone, row.tag].filter(Boolean).join('  ·  ')}</Text>}
+        </View>
+      </Pressable>)}
     </ScrollView>
     <Text style={[g.say, { paddingVertical: 18 }]}>
-      {speed ? '“stop” · “slow down” · “speed it up”' : 'Say “call” and the name'}
+      {roll ? (speed ? '“stop” · “slow down” · “speed it up”' : 'Say “call” and the name') : 'Say “call” and the name'}
     </Text>
   </Animated.View>;
+}
+
+/** Add someone you just met — pick where they go first, then name and number. */
+export function AddContactGlass({ initial, onSave, onClose }: {
+  initial: Category; onSave: (entry: { name: string; phone: string; email: string; category: Category }) => void; onClose: () => void;
+}) {
+  const theme = useHeluxTheme();
+  const [category, setCategory] = useState<Category>(initial);
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const input = { height: 46, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)', color: ink, paddingHorizontal: 14, fontFamily: 'InterRegular', fontSize: 16 } as const;
+  return <Glass onClose={onClose} style={{ top: '18%' }}>
+    <Text style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: 22, color: ink }}>New contact</Text>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {CATEGORIES.map(c => {
+        const on = c.key === category;
+        return <Pressable key={c.key} onPress={() => setCategory(c.key)} style={{ paddingHorizontal: 14, height: 36, borderRadius: 999, justifyContent: 'center',
+          backgroundColor: on ? `rgba(${theme.rgb},0.45)` : 'rgba(255,255,255,0.07)' }}>
+          <Text style={{ fontFamily: on ? 'InterSemibold' : 'InterRegular', fontSize: 13, color: on ? ink : soft }}>{c.label}</Text>
+        </Pressable>;
+      })}
+    </View>
+    <TextInput value={name} onChangeText={setName} placeholder="Name" placeholderTextColor={faint} style={input} autoFocus />
+    <TextInput value={phone} onChangeText={setPhone} placeholder="Phone" placeholderTextColor={faint} keyboardType="phone-pad" style={input} />
+    <TextInput value={email} onChangeText={setEmail} placeholder="Email (optional)" placeholderTextColor={faint} keyboardType="email-address" autoCapitalize="none" style={input} />
+    <Pressable disabled={!name.trim() || !phone.trim()} onPress={() => onSave({ name: name.trim(), phone: phone.trim(), email: email.trim(), category })}
+      style={{ height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.accent, opacity: !name.trim() || !phone.trim() ? .4 : 1 }}>
+      <Text style={{ fontFamily: 'InterSemibold', fontSize: 16, color: ink }}>Save</Text>
+    </Pressable>
+  </Glass>;
+}
+
+/** Tap a contact: call, text, or move them to another category. */
+export function ContactCard({ row, category, onCall, onText, onPlace, onClose }: {
+  row: ContactRow; category: Category; onCall: () => void; onText: () => void; onPlace: (c: Category) => void; onClose: () => void;
+}) {
+  const theme = useHeluxTheme();
+  return <Glass onClose={onClose}>
+    <Text style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: 24, color: ink }}>{row.name}</Text>
+    {!!row.phone && <Text style={{ fontFamily: 'InterRegular', fontSize: 15, color: soft }}>{row.phone}</Text>}
+    <View style={{ flexDirection: 'row', gap: 10 }}>
+      {[['call', 'Call', onCall], ['chatbubble', 'Text', onText]].map(([icon, label, fn]) =>
+        <Pressable key={label as string} onPress={fn as () => void} style={{ flex: 1, height: 48, borderRadius: 16, flexDirection: 'row', gap: 8,
+          alignItems: 'center', justifyContent: 'center', backgroundColor: `rgba(${theme.rgb},0.4)` }}>
+          <Ionicons name={icon as 'call'} size={18} color={ink} /><Text style={{ fontFamily: 'InterSemibold', fontSize: 15, color: ink }}>{label as string}</Text>
+        </Pressable>)}
+    </View>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {CATEGORIES.map(c => {
+        const on = c.key === category;
+        return <Pressable key={c.key} onPress={() => onPlace(c.key)} style={{ paddingHorizontal: 12, height: 32, borderRadius: 999, justifyContent: 'center',
+          backgroundColor: on ? `rgba(${theme.rgb},0.45)` : 'rgba(255,255,255,0.07)' }}>
+          <Text style={{ fontFamily: on ? 'InterSemibold' : 'InterRegular', fontSize: 12.5, color: on ? ink : soft }}>{c.label}</Text>
+        </Pressable>;
+      })}
+    </View>
+  </Glass>;
 }
 
 /** Best contact for a spoken name ("Mom", "call John Smith", "John"). */

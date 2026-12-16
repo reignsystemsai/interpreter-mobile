@@ -1,0 +1,176 @@
+// helux-crm — Helux's business brain for PREPHUB (DPA Help Center CRM).
+// Owner-only. Answers spoken questions like "how many DPA ready leads do we have?",
+// "has Daisy called those clients?", "read me the transcripts", and hands the app a
+// call list when Doug says "start calling them". Read-only: it never changes CRM records.
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const MODEL = Deno.env.get("HELUX_CRM_MODEL") || "gpt-6-luna";
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const json = (v: unknown, s = 200) => new Response(JSON.stringify(v), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+
+type Lead = { id: string; name: string; phone: string | null; score: number | null; track: string | null; route: string | null; state: string | null };
+
+const GROUPS: Record<string, string> = {
+  dpa_ready: "100% ready / DPA track — ready to start an application",
+  prephub: "PREPHUB track — still preparing (below 100%)",
+  application_started: "started the application",
+  all: "every active lead",
+};
+
+async function activeLeads(): Promise<(Lead & { app: boolean; created: string })[]> {
+  const { data: leads, error } = await db.from("prephub_leads")
+    .select("id,first_name,last_name,phone,current_readiness_score,nurture_track,route,assessment,created_at").limit(1000);
+  if (error) throw error;
+  const { data: ops } = await db.from("lead_operations").select("lead_id,deleted_at,archived_at,app_started,application_submitted_at");
+  const opById = new Map((ops ?? []).map((o: any) => [o.lead_id, o]));
+  return (leads ?? []).filter((l: any) => { const o: any = opById.get(l.id); return !o || (!o.deleted_at && !o.archived_at); })
+    .map((l: any) => {
+      const o: any = opById.get(l.id);
+      return {
+        id: l.id, name: [l.first_name, l.last_name].filter(Boolean).join(" ") || "Unnamed lead", phone: l.phone,
+        score: l.current_readiness_score, track: l.nurture_track, route: l.route,
+        state: l.assessment?.state ?? l.assessment?.answers?.state ?? null,
+        app: Boolean(o?.app_started || o?.application_submitted_at), created: l.created_at,
+      };
+    });
+}
+function inGroup(l: Awaited<ReturnType<typeof activeLeads>>[number], group: string) {
+  const ready = l.track === "dpa" || (l.score ?? 0) >= 100 || l.route === "qualified_begin_application";
+  if (group === "dpa_ready") return ready;
+  if (group === "prephub") return !ready;
+  if (group === "application_started") return l.app;
+  return true;
+}
+const brief = (l: any) => ({ id: l.id, name: l.name, phone: l.phone, readiness: l.score, track: l.track, application_started: l.app });
+
+async function callsFor(ids: string[]) {
+  const { data, error } = await db.from("daisy_crm_actions").select("lead_id,status,result,created_at")
+    .eq("kind", "call").in("lead_id", ids).order("created_at", { ascending: false }).limit(200);
+  if (error) throw error;
+  return data ?? [];
+}
+
+const tools = [
+  { type: "function", name: "count_leads", description: "Count PREPHUB leads in a group. Groups: " + JSON.stringify(GROUPS),
+    parameters: { type: "object", additionalProperties: false, properties: { group: { type: "string", enum: Object.keys(GROUPS) } }, required: ["group"] } },
+  { type: "function", name: "list_leads", description: "List PREPHUB leads in a group (name, phone, readiness). Use for 'who are they'.",
+    parameters: { type: "object", additionalProperties: false, properties: { group: { type: "string", enum: Object.keys(GROUPS) }, limit: { type: "integer" } }, required: ["group", "limit"] } },
+  { type: "function", name: "find_lead", description: "Find leads by spoken name.",
+    parameters: { type: "object", additionalProperties: false, properties: { name: { type: "string" } }, required: ["name"] } },
+  { type: "function", name: "daisy_calls", description: "Whether Daisy (the AI caller) has called these leads, when, how it went (status, outcome, summary). Pass lead ids.",
+    parameters: { type: "object", additionalProperties: false, properties: { lead_ids: { type: "array", items: { type: "string" } } }, required: ["lead_ids"] } },
+  { type: "function", name: "read_transcripts", description: "Queue the full transcript of Daisy's most recent call with each lead to be READ ALOUD to Doug. Use when he asks to hear/read transcripts.",
+    parameters: { type: "object", additionalProperties: false, properties: { lead_ids: { type: "array", items: { type: "string" } } }, required: ["lead_ids"] } },
+  { type: "function", name: "start_dialing", description: "Hand Doug's phone a call list so it dials these leads one after another (Doug talks to each). Use when he says to call them.",
+    parameters: { type: "object", additionalProperties: false, properties: { lead_ids: { type: "array", items: { type: "string" } } }, required: ["lead_ids"] } },
+];
+
+const SYSTEM = [
+  "You are Helux, Doug Thompson's voice-first business phone assistant. Doug runs DPA Help Center; PREPHUB is his CRM of first-time homebuyer leads; Daisy is his AI caller.",
+  "Answer in one or two short spoken sentences, warm and confident, no lists, no markdown, no IDs. Say numbers naturally.",
+  "Always use the tools for anything about leads, Daisy, calls or transcripts — never guess. 'Those clients' / 'them' means the leads in the conversation context.",
+  "When Doug says to call them, call start_dialing and reply like: 'Calling Maria Lopez first.' When he asks for transcripts, call read_transcripts and reply like: 'Here's Daisy's call with Maria.'",
+  "If a lead has no phone number, say so. If Daisy hasn't called someone, say so plainly.",
+].join(" ");
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "POST only" }, 405);
+  const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  const { data: u } = await db.auth.getUser(token);
+  if (!u?.user) return json({ error: "Sign in required" }, 401);
+  const { data: member } = await db.from("manager_members").select("role,active").eq("user_id", u.user.id).maybeSingle();
+  if (!member?.active || member.role !== "owner") return json({ error: "Owner only" }, 403);
+
+  const body = await req.json().catch(() => ({}));
+  // Customers list for Helux's Contacts → Customers (PREPHUB leads with a phone number).
+  if (body.action === "customers") {
+    const all = await activeLeads();
+    return json({ customers: all.filter(l => l.phone).map(l => ({ id: l.id, name: l.name, phone: l.phone, ready: inGroup(l, "dpa_ready") })) });
+  }
+  const question = String(body.question || "").slice(0, 600);
+  const context: string[] = Array.isArray(body.context) ? body.context.slice(0, 50).map(String) : [];
+  const history: { role: string; text: string }[] = Array.isArray(body.history) ? body.history.slice(-6) : [];
+  if (!question) return json({ error: "No question" }, 400);
+
+  const apiKey = Deno.env.get("OPENAI_API_KEY") || Deno.env.get("OPENAI_KEY");
+  if (!apiKey) return json({ error: "No AI key" }, 500);
+  const leads = await activeLeads();
+  const byId = new Map(leads.map(l => [l.id, l]));
+  let focus = context.filter(id => byId.has(id));
+  let dial: { id: string; name: string; phone: string }[] = [];
+  let read = "";
+
+  const run = async (name: string, args: any) => {
+    if (name === "count_leads") { const g = leads.filter(l => inGroup(l, args.group)); focus = g.map(l => l.id); return { group: GROUPS[args.group], count: g.length }; }
+    if (name === "list_leads") { const g = leads.filter(l => inGroup(l, args.group)).slice(0, Math.min(25, args.limit || 10)); focus = g.map(l => l.id); return g.map(brief); }
+    if (name === "find_lead") {
+      const want = String(args.name).toLowerCase();
+      const g = leads.filter(l => l.name.toLowerCase().includes(want) || want.includes(l.name.toLowerCase().split(" ")[0])).slice(0, 5);
+      if (g.length) focus = g.map(l => l.id);
+      return g.map(brief);
+    }
+    const ids: string[] = (args.lead_ids?.length ? args.lead_ids : focus).filter((id: string) => byId.has(id));
+    if (name === "daisy_calls") {
+      const calls = await callsFor(ids);
+      return ids.map(id => {
+        const mine = calls.filter((c: any) => c.lead_id === id);
+        const last: any = mine[0];
+        return { name: byId.get(id)!.name, calls_by_daisy: mine.length, last_call_at: last?.created_at ?? null,
+          last_status: last?.result?.call_status ?? last?.status ?? null, last_outcome: last?.result?.outcome ?? null,
+          last_summary: (last?.result?.summary ?? "").slice(0, 400) };
+      });
+    }
+    if (name === "read_transcripts") {
+      const calls = await callsFor(ids);
+      const parts: string[] = [];
+      for (const id of ids) {
+        const last: any = calls.find((c: any) => c.lead_id === id && Array.isArray(c.result?.transcript) && c.result.transcript.length);
+        const who = byId.get(id)!.name;
+        if (!last) { parts.push(`There's no transcript for ${who}.`); continue; }
+        const when = new Date(last.created_at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "America/New_York" });
+        parts.push(`Daisy's call with ${who}, ${when}. ` + last.result.transcript.map((t: any) => `${t.role === "daisy" ? "Daisy" : who.split(" ")[0]}: ${t.text}`).join(" "));
+      }
+      read = parts.join(" ... ");
+      return { queued: ids.length };
+    }
+    if (name === "start_dialing") {
+      dial = ids.map(id => byId.get(id)!).filter(l => l.phone).map(l => ({ id: l.id, name: l.name, phone: l.phone! }));
+      return { dialing: dial.map(d => d.name), missing_phone: ids.filter(id => !byId.get(id)!.phone).map(id => byId.get(id)!.name) };
+    }
+    return { error: "unknown tool" };
+  };
+
+  const input: any[] = [
+    ...history.map(h => ({ role: h.role === "helux" ? "assistant" : "user", content: h.text })),
+    { role: "user", content: `${question}\n\n[context lead ids: ${focus.join(",") || "none"}]` },
+  ];
+  let previous: string | undefined;
+  let pending: any[] = input;
+  let speech = "";
+  for (let turn = 0; turn < 5; turn++) {
+    const r = await fetch("https://api.openai.com/v1/responses", {
+      method: "POST", headers: { authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: MODEL, instructions: SYSTEM, tools, input: pending, ...(previous ? { previous_response_id: previous } : {}) }),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!r.ok) { console.warn("helux_crm_provider", r.status, (await r.text()).slice(0, 300)); return json({ speech: "I couldn't reach PREPHUB just now. Try me again." }, 200); }
+    const data = await r.json();
+    previous = data.id;
+    const calls = (data.output ?? []).filter((o: any) => o.type === "function_call");
+    if (!calls.length) {
+      speech = (data.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
+        .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join(" ").trim();
+      break;
+    }
+    pending = [];
+    for (const c of calls) {
+      let out: unknown;
+      try { out = await run(c.name, JSON.parse(c.arguments || "{}")); } catch (e) { out = { error: String(e) }; }
+      pending.push({ type: "function_call_output", call_id: c.call_id, output: JSON.stringify(out) });
+    }
+  }
+  return json({ speech: speech || "Done.", context: focus, dial, read });
+});

@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import type { ExpoSpeechRecognitionModule as Speech } from 'expo-speech-recognition';
 
 export type Command = 'answer' | 'decline' | 'yes' | 'no' | 'home' | 'phone' | 'compose' | 'email' | 'contacts'
-  | 'stop' | 'slower' | 'faster' | 'send' | 'cancel' | 'recents' | 'keypad' | 'settings' | 'agents';
+  | 'stop' | 'slower' | 'faster' | 'send' | 'cancel' | 'addContact' | 'recents' | 'keypad' | 'settings' | 'agents';
 
 function speechModule(): typeof Speech | undefined {
   if (!requireOptionalNativeModule('ExpoSpeechRecognition')) return;
@@ -18,7 +18,7 @@ export async function enableVoiceCommands() {
 }
 
 export type Heard = Command | { text: string } | { name: string } | { call: string } | { partial: string } | { dictated: string }
-  | { ask: string } | { loose: string };
+  | { ask: string } | { loose: string } | { contacts: string };
 export type ListenMode = 'incoming' | 'menu' | 'always' | 'dictate' | 'name' | null;
 
 /**
@@ -113,9 +113,13 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
             [/^(speed it up|speed up|faster|go faster)$/, 'faster'],
             [/^(send|send it)$/, 'send'],
             [/^(cancel|never ?mind|forget it)$/, 'cancel'],
+            [/^(add|new) (a )?(new )?contact$|^add (a )?contact$/, 'addContact'],
           ];
           const hit = spoken.find(([pattern]) => pattern.test(text));
           if (hit) { handled = true; speech.abort(); command.current(hit[1]); return; }
+          if (/^(my )?(favou?rites|(business|work|personal|family|customer|client)s? contacts|customers|clients)$/.test(text)) {
+            handled = true; speech.abort(); command.current({ contacts: text }); return;
+          }
           const call = original.match(/^call\s+(.+?)[.!?]*$/i);
           if (call) { handled = true; speech.abort(); command.current({ call: call[1] ?? "" }); return; }
         }

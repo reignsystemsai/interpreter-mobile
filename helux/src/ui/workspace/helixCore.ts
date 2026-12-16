@@ -89,3 +89,16 @@ export async function askHeluxCrm(question: string, context: string[], history: 
   const data = await response.json() as Partial<CrmReply>;
   return { speech: data.speech || 'Done.', context: data.context ?? [], dial: data.dial ?? [], read: data.read ?? '' };
 }
+
+/** PREPHUB customers (leads with a phone) for Contacts → Customers. Owner only; empty if not signed in. */
+export async function fetchPrephubCustomers(): Promise<{ id: string; name: string; phone: string; ready: boolean }[]> {
+  try {
+    const token = await ownerAuth();
+    const response = await fetch(url + '/functions/v1/helux-crm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: 'customers' }),
+    });
+    if (!response.ok) return [];
+    return ((await response.json()) as { customers?: { id: string; name: string; phone: string; ready: boolean }[] }).customers ?? [];
+  } catch { return []; }
+}

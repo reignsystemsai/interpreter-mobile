@@ -23,8 +23,10 @@ import { Action, Sheet } from './folder2/Sheets';
 import { Backdrop, Copy, glass, muted } from './folder2/Design';
 import { loadDetails, loadPreferences, readNickname, saveDetails, saveNickname, savePreferences } from './folder2/preferences';
 import { enableVoiceCommands, useVoiceCommands, type Heard } from './folder2/VoiceCommands';
-import { ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, TextGlass, type Flow } from './voice/Touchless';
+import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, TextGlass, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
+import { addOwn, loadBook, place, spokenCategory, type Book, type Category } from './voice/contactBook';
+import { type ContactRow } from './voice/Touchless';
 import { playAgentsReport, playOpening } from './orb/playOpening';
 import { AgentsScreen, ContactsScreen, HomeScreen } from './workspace/Screens';
 import { Compose, type Address } from './workspace/Compose';
@@ -32,7 +34,7 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { askHeluxCrm, signOutOfHelixCore } from './workspace/helixCore';
+import { askHeluxCrm, fetchPrephubCustomers, signOutOfHelixCore } from './workspace/helixCore';
 
 const DEMO_CONTACTS = ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 'Taylor Brooks', 'Chris Morgan', 'Jamie Cole', 'Riley Hart', 'Morgan Diaz']
   .map((name, i) => ({ name, phone: `(305) 555-01${String(10 + i * 7).padStart(2, '0')}` }));
@@ -262,6 +264,24 @@ function HeluxWorkspace({ preferences, update }: {
       if (updated) setPhotos(updated);
     });
   };
+  // ───────── Contacts, organized: Favorites · Business · Personal · Customers ─────────
+  const [book, setBook] = useState<Book>(loadBook);
+  const [customers, setCustomers] = useState<{ id: string; name: string; phone: string; ready: boolean }[]>([]);
+  const openContacts = (category: Category = 'favorites', adding = false) => {
+    tourRun.current++;
+    setFlow({ kind: 'contacts', speed: 2, category, adding });
+    void fetchPrephubCustomers().then(list => { if (list.length) setCustomers(list); });
+  };
+  const categoryOf = (contactId: string): Category => book.tags[contactId] ?? 'personal';
+  const contactRows = (category: Category): ContactRow[] => {
+    const device = contacts.contacts.filter(c => c.phoneNumbers[0] && categoryOf(c.id) === category)
+      .map(c => ({ id: c.id, name: c.displayName, phone: c.phoneNumbers[0]!.value, photo: photos[c.id] }));
+    const own = book.own.filter(c => c.category === category).map(c => ({ id: c.id, name: c.name, phone: c.phone, photo: photos[c.id] }));
+    const crm = category === 'customers' ? customers.map(c => ({ id: `prephub-${c.id}`, name: c.name, phone: c.phone, tag: c.ready ? 'PREPHUB · 100%' : 'PREPHUB' })) : [];
+    return [...device, ...own, ...crm];
+  };
+  const everyone = (): ContactRow[] => (['favorites', 'business', 'personal', 'customers'] as Category[]).flatMap(contactRows);
+
   // ───────────────────────── TOUCHLESS HELUX ─────────────────────────
   // Helux works primarily by voice. "phone", "text", "email", "contacts", "call <name>", "stop",
   // "slow down", "speed it up", "send", "cancel", and "home"/"Helux" work hands-free on every screen.
@@ -285,6 +305,9 @@ function HeluxWorkspace({ preferences, update }: {
   const contactPhone = (spoken: string) => {
     const contact = findContact(contacts.contacts, spoken);
     if (contact?.phoneNumbers[0]) return { name: contact.displayName, phone: contact.phoneNumbers[0].value };
+    const want = spoken.toLowerCase().trim();
+    const other = everyone().find(r => r.name.toLowerCase() === want) ?? everyone().find(r => r.name.toLowerCase().startsWith(want) || want.startsWith(r.name.toLowerCase().split(' ')[0]!));
+    if (other?.phone) return { name: other.name, phone: other.phone };
     const digits = spoken.replace(/\D/g, '');
     if (digits.length >= 10) return { name: spoken, phone: digits };
     return undefined;
@@ -384,18 +407,18 @@ function HeluxWorkspace({ preferences, update }: {
     setFlow(null);
     await say('Whenever you want your contacts, just say contacts.');
     if (!live()) return;
-    setFlow({ kind: 'contacts', speed: 2, demo: true });
+    setFlow({ kind: 'contacts', speed: 2, demo: true, category: 'favorites' });
     await say('Your contacts keep scrolling as they come in. Say stop to stop them.');
     if (!live()) return;
-    setFlow({ kind: 'contacts', speed: 0, demo: true });
+    setFlow({ kind: 'contacts', speed: 0, demo: true, category: 'favorites' });
     await say('Say slow down to go slower,');
     if (!live()) return;
-    setFlow({ kind: 'contacts', speed: 1, demo: true });
+    setFlow({ kind: 'contacts', speed: 1, demo: true, category: 'favorites' });
     await say('or speed it up to go faster.');
     if (!live()) return;
-    setFlow({ kind: 'contacts', speed: 3, demo: true });
+    setFlow({ kind: 'contacts', speed: 3, demo: true, category: 'favorites' });
     await wait(1200);
-    setFlow({ kind: 'contacts', speed: 0, demo: true });
+    setFlow({ kind: 'contacts', speed: 0, demo: true, category: 'favorites' });
     await say("Once they stop, say call and the person's name, and I'll make the call. You never have to touch a thing.");
     if (!live()) return;
     setFlow(null);
@@ -479,6 +502,7 @@ function HeluxWorkspace({ preferences, update }: {
     if (typeof command === 'object') {
       setSpeechMenu(false);
       if ('ask' in command) { void askHelux(command.ask); return; }
+      if ('contacts' in command) { openContacts(spokenCategory(command.contacts)); return; }
       if ('loose' in command) { if (Date.now() < followUntil.current) void askHelux(command.loose); return; }
       if ('partial' in command) { setFlow(f => f && 'live' in f ? { ...f, live: command.partial } as Flow : f); return; }
       if ('dictated' in command) { void onDictated(command.dictated); return; }
@@ -509,7 +533,8 @@ function HeluxWorkspace({ preferences, update }: {
       case 'phone': void startPhone(); return;
       case 'compose': void startText(); return;
       case 'email': void startEmail(); return;
-      case 'contacts': tourRun.current++; setFlow({ kind: 'contacts', speed: 2 }); return;
+      case 'contacts': openContacts(); return;
+      case 'addContact': openContacts(undefined, true); return;
       case 'stop':
         if (flowRef.current?.kind === 'contacts') { setFlow(f => f?.kind === 'contacts' ? { ...f, speed: 0 } : f); return; }
         reading.current++; dialQueue.current = []; voiceOutput.stop(); return;
@@ -631,8 +656,32 @@ function HeluxWorkspace({ preferences, update }: {
     {!callOpen && flow?.kind === 'text' && <TextGlass flow={flow} onClose={() => { tourRun.current++; closeFlow(); }} />}
     {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} onClose={closeFlow} />}
-    {!callOpen && flow?.kind === 'contacts' && <ContactsReel contacts={contacts.contacts} speed={flow.speed} photos={photos}
-      demo={flow.demo && contacts.contacts.length < 6 ? DEMO_CONTACTS : undefined} />}
+    {!callOpen && flow?.kind === 'contacts' && <ContactsReel speed={flow.adding || flow.picked ? 0 : flow.speed} category={flow.category}
+      rows={flow.demo && contacts.contacts.length < 6 ? DEMO_CONTACTS.map((d, i) => ({ id: `demo-${i}`, ...d })) : contactRows(flow.category)}
+      onCategory={category => setFlow(f => f?.kind === 'contacts' ? { ...f, category, picked: undefined } : f)}
+      onAdd={() => setFlow(f => f?.kind === 'contacts' ? { ...f, adding: true } : f)}
+      onPick={row => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: row } : f)}
+      onClose={closeFlow} />}
+    {!callOpen && flow?.kind === 'contacts' && flow.adding && <AddContactGlass initial={flow.category}
+      onClose={() => setFlow(f => f?.kind === 'contacts' ? { ...f, adding: false } : f)}
+      onSave={entry => {
+        try { setBook(current => addOwn(current, { name: entry.name, phone: entry.phone, email: entry.email || undefined, category: entry.category })); }
+        catch (problem) { report(problem); }
+        setFlow(f => f?.kind === 'contacts' ? { ...f, adding: false, category: entry.category } : f);
+        tap();
+      }} />}
+    {!callOpen && flow?.kind === 'contacts' && flow.picked && <ContactCard row={flow.picked}
+      category={flow.picked.id.startsWith('prephub-') ? 'customers' : flow.picked.id.startsWith('helux-')
+        ? book.own.find(c => c.id === flow.picked!.id)?.category ?? 'personal' : categoryOf(flow.picked.id)}
+      onClose={() => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: undefined } : f)}
+      onCall={() => { const row = flow.picked!; closeFlow(); dial(row.phone, 'voice', row.name); }}
+      onText={() => { const row = flow.picked!; void startText({ name: row.name, phone: row.phone }); }}
+      onPlace={category => {
+        const row = flow.picked!;
+        if (row.id.startsWith('prephub-') || row.id.startsWith('demo-')) return;
+        try { setBook(current => place(current, row.id, category)); } catch (problem) { report(problem); }
+        tap();
+      }} />}
     {message && <View accessibilityRole="alert" pointerEvents="none" style={{
       position: 'absolute', top: safe.top + 3, left: 16, right: 16, borderRadius: 12,
       backgroundColor: '#141827F2', padding: 8,
