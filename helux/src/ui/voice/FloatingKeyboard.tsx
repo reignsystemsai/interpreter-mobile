@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHeluxTheme } from '../theme';
+import { PLUS_ZONE } from './HeluxPlus';
 
 /**
  * Helux's own keyboard: no gray tray, no key boxes — just the letters floating over the screen.
@@ -34,7 +35,8 @@ export function FloatingKeyboard({ onKey, onDelete, onSend, onHide, haptics = tr
       : <Text style={{ color: '#FFFFFF', fontSize: size, fontFamily: 'InterRegular', textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 6 }}>{label ?? value}</Text>}
   </Pressable>;
 
-  return <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 4, paddingBottom: safe.bottom + 4, height: KEYBOARD_HEIGHT + safe.bottom }}>
+  // Sits just above the plus, which stays on screen.
+  return <View style={{ position: 'absolute', left: 0, right: 0, bottom: Math.max(safe.bottom, 8) + PLUS_ZONE - 18, paddingHorizontal: 4, height: KEYBOARD_HEIGHT }}>
     <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
       <Pressable onPress={onHide} hitSlop={10} style={{ paddingHorizontal: 18, paddingVertical: 2 }} accessibilityLabel="Hide keyboard">
         <Ionicons name="chevron-down" size={20} color="rgba(255,255,255,0.55)" />

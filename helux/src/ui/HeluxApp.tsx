@@ -688,7 +688,7 @@ function HeluxWorkspace({ preferences, update }: {
     || (!online ? 'Phone backend setup is pending.' : '');
   return <View style={{ flex: 1 }}>
     {screen}
-    {!callOpen && !(typing && flow?.kind === 'text') && !(flow?.kind === 'contacts' && (flow.adding || flow.picked)) && <HeluxPlus onPress={openMenu} />}
+    {!callOpen && !(flow?.kind === 'contacts' && (flow.adding || flow.picked)) && <HeluxPlus onPress={openMenu} />}
     {!callOpen && flow?.kind === 'text' && profile && <GlassChat ref={chatRef} profile={profile} to={flow.to} draft={flow.body}
       live={flow.step === 'to' || flow.step === 'body' ? flow.live : ''} status={flow.status} normalize={dialingNumber}
       hint={flow.step === 'to' ? 'Who is it to?' : undefined}

@@ -133,7 +133,6 @@ export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick,
 
   return <Animated.View style={[StyleSheet.absoluteFill, appear]}>
     <BlurView intensity={42} tint="dark" style={StyleSheet.absoluteFill} />
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.25)' }]} />
     <View style={{ marginTop: 62, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center' }}>
       <Text style={{ flex: 1, fontFamily: 'SpaceGroteskSemibold', fontSize: 34, color: ink }}>Contacts</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Add contact" onPress={onAdd} hitSlop={10} style={{ padding: 6 }}>
@@ -146,14 +145,16 @@ export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick,
     <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, marginTop: 14, marginBottom: 8 }}>
       {CATEGORIES.map(c => {
         const on = c.key === category;
+        // No pills — the categories float; the one you're in is bright with a thin line under it.
         return <Pressable key={c.key} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => onCategory(c.key)}
-          style={{ flex: 1, height: 36, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
-            backgroundColor: on ? `rgba(${theme.rgb},0.45)` : 'rgba(255,255,255,0.07)' }}>
-          <Text style={{ fontFamily: on ? 'InterSemibold' : 'InterRegular', fontSize: 12.5, color: on ? ink : soft }}>{c.label}</Text>
+          style={{ flex: 1, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontFamily: on ? 'InterSemibold' : 'InterRegular', fontSize: 14, color: on ? ink : faint }}>{c.label}</Text>
+          {on && <View style={{ marginTop: 4, width: 18, height: 2, borderRadius: 1, backgroundColor: theme.light }} />}
         </Pressable>;
       })}
     </View>
-    <ScrollView ref={scroller} scrollEnabled={!roll || !speed} showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
+    <ScrollView ref={scroller} scrollEnabled={!roll || !speed} showsVerticalScrollIndicator={false} style={{ flex: 1 }}
+      contentContainerStyle={{ paddingBottom: 110 }}>
       {!sorted.length && <Text style={[g.say, { marginTop: 40 }]}>No one here yet — tap + to add someone.</Text>}
       {list.map((row, i) => <Pressable key={i} onPress={() => onPick(row)}
         style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 14 }}>
@@ -169,9 +170,6 @@ export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick,
         </View>
       </Pressable>)}
     </ScrollView>
-    <Text style={[g.say, { paddingVertical: 18 }]}>
-      {roll ? (speed ? '“stop” · “slow down” · “speed it up”' : 'Say “call” and the name') : 'Say “call” and the name'}
-    </Text>
   </Animated.View>;
 }
 

@@ -18,6 +18,7 @@ import { rewriteText, sendPlainText } from '../workspace/helixCore';
 import { loadThread, saveThread } from './threadStore';
 import { FILE, MEMO, mediaIn, PHOTO, uploadMedia } from './media';
 import { FloatingKeyboard, KEYBOARD_HEIGHT } from './FloatingKeyboard';
+import { PLUS_ZONE } from './HeluxPlus';
 
 /*
  * HELUX texting floats freely on the screen — no panel, no borders (Helux shrinks to the top-left once and
@@ -255,7 +256,8 @@ export const GlassChat = forwardRef<GlassChatHandle, {
 
   // Size: compact shows the newest bubbles; expanded shows the whole conversation.
   // Above the keyboard when typing; otherwise just above the plus (which stays in its spot).
-  const bottom = kbOpen ? KEYBOARD_HEIGHT + safe.bottom + 6 : Math.max(safe.bottom + 4, 76) + 54;
+  const base = Math.max(safe.bottom, 8) + PLUS_ZONE - 18;
+  const bottom = kbOpen ? base + KEYBOARD_HEIGHT + 4 : base + 30;
   const top = expanded ? safe.top + 64 : undefined;
   const bubbles = expanded ? history : shown;
   const message = status || outside || '';

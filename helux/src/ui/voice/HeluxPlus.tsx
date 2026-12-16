@@ -3,7 +3,9 @@ import { Pressable, View } from 'react-native';
 import { styles, useFrame } from '../folder2/Design';
 
 /** The one plus — same spot on every screen — for anyone who'd rather tap than talk. */
-export const PLUS_BOTTOM = 76;
+export const PLUS_BOTTOM = 26;
+/** Space the plus keeps clear at the bottom of every screen (keyboard and texts sit above it). */
+export const PLUS_ZONE = 64;
 export function HeluxPlus({ onPress }: { onPress: () => void }) {
   const { bottom } = useFrame();
   return <View pointerEvents="box-none" style={[styles.center, { bottom: bottom(PLUS_BOTTOM), zIndex: 20 }]}>
