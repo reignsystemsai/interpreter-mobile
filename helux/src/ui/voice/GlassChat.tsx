@@ -17,6 +17,7 @@ import { useHeluxTheme } from '../theme';
 import { rewriteText, sendPlainText } from '../workspace/helixCore';
 import { loadThread, saveThread } from './threadStore';
 import { FILE, MEMO, mediaIn, PHOTO, uploadMedia } from './media';
+import { FloatingKeyboard, KEYBOARD_HEIGHT } from './FloatingKeyboard';
 
 /*
  * HELUX texting floats freely on the screen — no panel, no borders (Helux shrinks to the top-left once and
@@ -54,8 +55,9 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   onListen: () => void;
   /** Voice-to-text mode: Helux reads their bubbles out loud and you answer by voice. */
   voiceMode: boolean; onVoiceMode: () => void; onIncoming: (texts: string[]) => void; onRecording: (on: boolean) => void;
+  onKeyboard: (open: boolean) => void;
 }>(function GlassChat({ profile, to, draft, live, hint, status: outside, normalize, onDraft, onSent, onClose, onListen,
-  voiceMode, onVoiceMode, onIncoming, onRecording }, ref) {
+  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard }, ref) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -68,8 +70,15 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [attach, setAttach] = useState<{ uri: string; label: string; type: string; image: boolean } | null>(null);
-  const [keyboard, setKeyboard] = useState(0);
-  const input = useRef<TextInput>(null);
+  const [kbOpen, setKbOpen] = useState(false);
+  const openKb = (open: boolean) => { setKbOpen(open); onKeyboard(open); if (open) setDrawer(null); };
+  useEffect(() => () => onKeyboard(false), []);
+  const blink = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    const loop = Animated.loop(Animated.sequence([Animated.timing(blink, { toValue: 0, duration: 500, useNativeDriver: true }),
+      Animated.timing(blink, { toValue: 1, duration: 500, useNativeDriver: true })]));
+    loop.start(); return () => loop.stop();
+  }, [blink]);
   const scroller = useRef<ScrollView>(null);
   const queue = useRef<Bubble[]>([]);
 
@@ -82,11 +91,6 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     ]));
     loop.start(); return () => loop.stop();
   }, [drift]);
-  useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', e => setKeyboard(e.endCoordinates.height));
-    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboard(0));
-    return () => { show.remove(); hide.remove(); };
-  }, []);
 
   // Who they are: Helux (private texts) or a regular phone (SMS).
   useEffect(() => {
@@ -223,7 +227,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const translate = async (lang: string) => { setDrawer(null); if (!draft.trim()) return; setStatus(`Translating to ${lang}…`); onDraft(await rewriteText(draft, `translate:${lang}`)); setStatus(''); };
   const paste = async () => { setDrawer(null); const t = await Clipboard.getStringAsync(); if (t) add(t); };
   const toggle = (which: 'tools' | 'emoji') => {
-    if (drawer === which) { setDrawer(null); input.current?.focus(); } else { Keyboard.dismiss(); setDrawer(which); }
+    if (drawer === which) { setDrawer(null); openKb(true); } else { openKb(false); setDrawer(which); }
   };
 
   const TOOLS: [string, string, () => void][] = [
@@ -235,12 +239,14 @@ export const GlassChat = forwardRef<GlassChatHandle, {
 
   // Size: compact shows the newest bubbles; expanded shows the whole conversation.
   // Above the keyboard when typing; otherwise just above the plus (which stays in its spot).
-  const bottom = keyboard ? keyboard + 14 : Math.max(safe.bottom + 4, 76) + 54;
+  const bottom = kbOpen ? KEYBOARD_HEIGHT + safe.bottom + 6 : Math.max(safe.bottom + 4, 76) + 54;
   const top = expanded ? safe.top + 64 : undefined;
   const bubbles = expanded ? history : shown;
   const message = status || outside || '';
 
-  return <Animated.View style={[g.wrap, { bottom, top, transform: [{ translateY: drift.interpolate({ inputRange: [0, 1], outputRange: [0, -5] }) }] }]}>
+  return <>{kbOpen && <FloatingKeyboard onKey={k => onDraft(draft + k)} onDelete={() => onDraft(draft.slice(0, -1))}
+    onSend={() => { void send(); }} onHide={() => openKb(false)} />}
+  <Animated.View style={[g.wrap, { bottom, top, transform: [{ translateY: drift.interpolate({ inputRange: [0, 1], outputRange: [0, -5] }) }] }]}>
     {/* No panel, no borders — bubbles, X, arrow and the message field all float freely over Helux's space. */}
     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 4, paddingTop: 8, paddingHorizontal: 8 }}>
       <Pressable onPress={onVoiceMode} hitSlop={10} accessibilityLabel={voiceMode ? 'Turn off voice-to-text' : 'Voice-to-text: Helux reads, you talk'}
@@ -287,8 +293,12 @@ export const GlassChat = forwardRef<GlassChatHandle, {
         <Ionicons name={drawer === 'tools' ? 'close' : 'add'} size={22} color={ink} />
       </Pressable>
       <View style={g.field}>
-        <TextInput ref={input} value={live || draft} onChangeText={onDraft} onFocus={() => setDrawer(null)} multiline
-          placeholder="Message" placeholderTextColor={faint} style={g.input} />
+        <Pressable onPress={() => openKb(true)} style={{ flex: 1, paddingVertical: 8 }} accessibilityLabel="Message">
+          <Text style={[g.input, !(live || draft) && { color: faint }]}>
+            {live || draft || (kbOpen ? '' : 'Message')}
+            {kbOpen && <Animated.Text style={{ opacity: blink, color: theme.light }}>|</Animated.Text>}
+          </Text>
+        </Pressable>
         <Pressable onPress={() => toggle('emoji')} style={{ padding: 7 }} accessibilityLabel="Emoji">
           <Ionicons name={drawer === 'emoji' ? 'text' : 'happy-outline'} size={21} color={soft} />
         </Pressable>
@@ -313,7 +323,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     {drawer === 'translate' && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12 }}>
       {LANGS.map(l => <Pressable key={l} onPress={() => { void translate(l); }} style={g.chip}><Text style={{ color: ink }}>{l}</Text></Pressable>)}
     </View>}
-  </Animated.View>;
+  </Animated.View></>;
 });
 
 const g = StyleSheet.create({
@@ -324,7 +334,7 @@ const g = StyleSheet.create({
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingHorizontal: 10, paddingTop: 8 },
   round: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
   field: { flex: 1, minHeight: 38, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.1)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 12, paddingRight: 2 },
-  input: { flex: 1, color: '#FFFFFF', fontSize: 16, maxHeight: 110, paddingVertical: 8, fontFamily: 'InterRegular' },
+  input: { color: '#FFFFFF', fontSize: 16, maxHeight: 110, fontFamily: 'InterRegular' },
   tools: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 6, paddingTop: 8 },
   tool: { width: 46, height: 46, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },
   chip: { paddingHorizontal: 14, height: 36, borderRadius: 18, justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },

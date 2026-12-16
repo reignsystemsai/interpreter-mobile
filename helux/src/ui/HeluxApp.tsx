@@ -316,6 +316,7 @@ function HeluxWorkspace({ preferences, update }: {
   const voiceModeRef = useRef(false);
   voiceModeRef.current = voiceMode;
   const [recordingMemo, setRecordingMemo] = useState(false);
+  const [typing, setTyping] = useState(false);
   const autoSend = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const toggleVoiceMode = () => {
     const on = !voiceModeRef.current;
@@ -687,14 +688,14 @@ function HeluxWorkspace({ preferences, update }: {
     || (!online ? 'Phone backend setup is pending.' : '');
   return <View style={{ flex: 1 }}>
     {screen}
-    {!callOpen && !(flow?.kind === 'contacts' && (flow.adding || flow.picked)) && <HeluxPlus onPress={openMenu} />}
+    {!callOpen && !(typing && flow?.kind === 'text') && !(flow?.kind === 'contacts' && (flow.adding || flow.picked)) && <HeluxPlus onPress={openMenu} />}
     {!callOpen && flow?.kind === 'text' && profile && <GlassChat ref={chatRef} profile={profile} to={flow.to} draft={flow.body}
       live={flow.step === 'to' || flow.step === 'body' ? flow.live : ''} status={flow.status} normalize={dialingNumber}
       hint={flow.step === 'to' ? 'Who is it to?' : undefined}
       onDraft={text => setFlow(f => f?.kind === 'text' ? { ...f, body: text, step: f.step === 'to' ? 'to' : 'chat', live: '' } : f)}
       onSent={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'chat', body: '', live: '' } : f)}
       onListen={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '' } : f)}
-      voiceMode={voiceMode} onVoiceMode={toggleVoiceMode} onRecording={setRecordingMemo}
+      voiceMode={voiceMode} onVoiceMode={toggleVoiceMode} onRecording={setRecordingMemo} onKeyboard={setTyping}
       onIncoming={texts => {
         if (!voiceModeRef.current) return;
         const who = flowRef.current?.kind === 'text' ? flowRef.current.to?.name.split(' ')[0] ?? 'They' : 'They';
