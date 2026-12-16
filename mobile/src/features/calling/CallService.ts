@@ -1,5 +1,5 @@
-import { AndroidAudioTypePresets, AudioSession } from '@livekit/react-native';
-import { AudioPresets, Room, RoomEvent, Track } from 'livekit-client';
+import { AudioSession } from '@livekit/react-native';
+import { AudioPresets, ConnectionError, Room, RoomEvent, Track } from 'livekit-client';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import InCallManager from 'react-native-incall-manager';
 
@@ -16,15 +16,7 @@ export type CallState = {
   status: CallStatus;
 };
 
-type ActiveCall = {
-  callId: string;
-  livekitUrl: string;
-  remoteLabel: string;
-  role: Exclude<CallRole, null>;
-  roomName: string;
-  token: string;
-};
-
+type JoinDetails = { livekitUrl?: string; roomName?: string; token?: string };
 type ApiErrorPayload = { code?: string; error?: string };
 
 export class CallError extends Error {
@@ -34,16 +26,59 @@ export class CallError extends Error {
   }
 }
 
+export function callErrorMessage(error: unknown) {
+  const failure = error instanceof CallError ? error : new CallError('CALL_FAILED', 'Unable to connect.');
+  return failure.message + '\nCode: ' + failure.code;
+}
+
 const INITIAL_STATE: CallState = { callId: null, error: '', remoteLabel: '', role: null, status: 'idle' };
 const AUDIO_CAPTURE = { autoGainControl: true, channelCount: 1, echoCancellation: true, noiseSuppression: true } as const;
 const POLL_INTERVAL_MS = 2_000;
+const RING_TIMEOUT_MS = 60_000;
+
+function stopRinging() {
+  InCallManager.stopRingback();
+  InCallManager.stopRingtone();
+  InCallManager.stop();
+}
+
+function getJoinDetails(details: JoinDetails) {
+  const url = typeof details.livekitUrl === 'string' ? details.livekitUrl.trim().replace(/^https:/i, 'wss:') : '';
+  if (!url || !/^wss:\/\/[^\s/@?#]+(?:\/[^\s?#]*)?$/i.test(url)) {
+    throw new CallError('CALL_ROOM_URL', 'The call server returned an invalid room address.');
+  }
+  const token = typeof details.token === 'string' ? details.token.trim() : '';
+  const roomName = details.roomName;
+  if (!roomName || !token || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
+    throw new CallError('CALL_TOKEN_INVALID', 'The call server returned an invalid room token.');
+  }
+  if (typeof globalThis.atob === 'function') {
+    let claims: { exp?: number; video?: { room?: string } };
+    try {
+      const payload = token.split('.')[1]!;
+      const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+      claims = JSON.parse(globalThis.atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')));
+    } catch {
+      throw new CallError('CALL_TOKEN_INVALID', 'The call server returned an unreadable room token.');
+    }
+    if (claims?.video?.room !== roomName || !Number.isFinite(claims.exp)) {
+      throw new CallError('CALL_TOKEN_INVALID', 'The call token does not match the room.');
+    }
+    if (claims.exp! <= Date.now() / 1000) {
+      throw new CallError('CALL_TOKEN_EXPIRED', 'The call token expired. Place the call again.');
+    }
+  }
+  return { url, token };
+}
 
 class BasicCallService {
   private state: CallState = INITIAL_STATE;
   private listeners = new Set<(state: CallState) => void>();
-  private call: ActiveCall | null = null;
+  private outgoingJoin: JoinDetails | null = null;
   private room: Room | null = null;
-  private handledIncomingCallIds = new Set<string>();
+  private cleanup: Promise<void> | null = null;
+  private lastIncomingCallId: string | null = null;
+  private ringTimer: ReturnType<typeof setTimeout> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   getState() {
@@ -65,197 +100,234 @@ class BasicCallService {
     this.setState({ ...this.state, ...patch });
   }
 
-  private async request<T>(path: string, method: 'GET' | 'POST', body?: Record<string, unknown>): Promise<T> {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      method,
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-    });
+  private async request<T>(path: string, body: Record<string, unknown>, stage: string): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(API_BASE_URL + path, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      throw new CallError(stage + '_NETWORK', 'Could not reach the call server.');
+    }
     const payload = (await response.json().catch(() => ({}))) as T & ApiErrorPayload;
-    if (!response.ok) throw new CallError(payload.code || 'request_failed', payload.error || 'Unable to connect. Please try again.');
+    if (!response.ok) {
+      const code = payload.code && /^[a-z0-9_]{1,60}$/i.test(payload.code) ? payload.code : 'HTTP_' + response.status;
+      throw new CallError(stage + '_' + code, payload.error || 'The call server rejected the request.');
+    }
     return payload;
   }
 
-  // ---- Starting a call (caller side) ----
-
   async createCall(recipientPhoneNumber: string, remoteLabel: string) {
-    if (this.state.status !== 'idle') throw new CallError('call_active', 'A call is already active on this device.');
-    const callerDeviceId = await getDeviceId();
-    this.setState({ ...INITIAL_STATE, remoteLabel, role: 'caller', status: 'ringing' });
-    InCallManager.startRingback('_DEFAULT_');
+    if (this.state.status !== 'idle' || this.cleanup) throw new CallError('CALL_ACTIVE', 'A call is already active on this device.');
+    const pending: CallState = { ...INITIAL_STATE, remoteLabel, role: 'caller', status: 'ringing' };
+    this.setState(pending);
+    let createdCallId: string | undefined;
     try {
-      const response = await this.request<{ id: string; livekitUrl: string; roomName: string; token: string }>('/api/v1/calls', 'POST', {
+      const callerDeviceId = await getDeviceId();
+      if (this.state !== pending) return;
+      const response = await this.request<JoinDetails & { id?: string }>('/api/v1/calls', {
         callerDeviceId,
         recipientPhoneNumber,
-      });
-      this.call = { callId: response.id, livekitUrl: response.livekitUrl, remoteLabel, role: 'caller', roomName: response.roomName, token: response.token };
+      }, 'CALL_START');
+      if (!response.id) throw new CallError('CALL_START_ID', 'The call server did not return a call ID.');
+      if (this.state !== pending) {
+        await this.request('/api/v1/calls/' + encodeURIComponent(response.id) + '/end', { deviceId: callerDeviceId }, 'CALL_END').catch(() => undefined);
+        return;
+      }
+      createdCallId = response.id;
+      this.outgoingJoin = response;
       this.update({ callId: response.id });
-      await this.connect(this.call);
+      InCallManager.start({ media: 'audio' });
+      InCallManager.startRingback('_DEFAULT_');
+      this.ringTimer = setTimeout(() => {
+        if (this.state.callId === response.id && this.state.status === 'ringing') {
+          void this.hangup({ notifyBackend: true, error: callErrorMessage(new CallError('CALL_NO_ANSWER', 'The other phone did not answer.')) });
+        }
+      }, RING_TIMEOUT_MS);
     } catch (error) {
-      InCallManager.stopRingback();
-      const callError = error instanceof CallError ? error : new CallError('call_failed', 'Unable to connect. Please try again.');
-      await this.hangup({ notifyBackend: Boolean(this.call) });
-      throw callError;
+      if (this.state !== pending && (!createdCallId || this.state.callId !== createdCallId)) return;
+      await this.hangup({ notifyBackend: Boolean(this.state.callId) });
+      throw error;
     }
   }
 
-  // ---- Receiving a call (recipient side) ----
-
-  presentIncoming(callId: string, callerPhoneNumber: string) {
-    if (this.state.status !== 'idle') return false;
+  private presentIncoming(callId: string, callerPhoneNumber: string) {
+    if (this.state.status !== 'idle' || this.cleanup || this.lastIncomingCallId === callId) return;
+    this.lastIncomingCallId = callId;
     this.setState({ callId, error: '', remoteLabel: callerPhoneNumber, role: 'recipient', status: 'ringing' });
+    InCallManager.start({ media: 'audio' });
     InCallManager.startRingtone('_DEFAULT_', 0, 'default', -1);
-    return true;
   }
 
   async acceptCall() {
-    if (this.state.status !== 'ringing' || this.state.role !== 'recipient' || !this.state.callId) return;
-    const callId = this.state.callId;
-    const recipientDeviceId = await getDeviceId();
-    InCallManager.stopRingtone();
+    const { callId, status, role } = this.state;
+    if (status !== 'ringing' || role !== 'recipient' || !callId) return;
     this.update({ status: 'connecting' });
     try {
-      const response = await this.request<{ livekitUrl: string; roomName: string; token: string }>(`/api/v1/calls/${encodeURIComponent(callId)}/accept`, 'POST', {
+      stopRinging();
+      const recipientDeviceId = await getDeviceId();
+      if (this.state.callId !== callId) return;
+      const response = await this.request<JoinDetails>('/api/v1/calls/' + encodeURIComponent(callId) + '/accept', {
         deviceId: recipientDeviceId,
-      });
-      this.call = { callId, livekitUrl: response.livekitUrl, remoteLabel: this.state.remoteLabel, role: 'recipient', roomName: response.roomName, token: response.token };
-      await this.connect(this.call);
+      }, 'CALL_ACCEPT');
+      if (this.state.callId === callId) await this.connect(callId, response);
     } catch (error) {
-      const callError = error instanceof CallError ? error : new CallError('call_failed', 'Unable to answer the call.');
-      await this.hangup({ notifyBackend: true });
-      throw callError;
+      if (this.state.callId === callId) await this.hangup({ notifyBackend: true, error: callErrorMessage(error) });
     }
   }
 
   async declineCall() {
-    if (this.state.status !== 'ringing' || this.state.role !== 'recipient' || !this.state.callId) return;
-    InCallManager.stopRingtone();
-    await this.hangup({ notifyBackend: true, endpoint: 'decline' });
-  }
-
-  // ---- Ending a call (either role, any state) ----
-
-  async endCall() {
-    if (this.state.status === 'idle') return;
-    InCallManager.stopRingback();
-    InCallManager.stopRingtone();
-    await this.hangup({ notifyBackend: true, endpoint: 'end' });
-  }
-
-  private async hangup({ endpoint = 'end', notifyBackend }: { endpoint?: 'decline' | 'end'; notifyBackend: boolean }) {
-    const callId = this.state.callId;
-    const deviceId = notifyBackend && callId ? await getDeviceId().catch(() => null) : null;
-    await this.releaseRoom();
-    this.call = null;
-    this.setState(INITIAL_STATE);
-    if (deviceId && callId) {
-      await this.request(`/api/v1/calls/${encodeURIComponent(callId)}/${endpoint}`, 'POST', { deviceId }).catch(() => undefined);
+    if (this.state.status === 'ringing' && this.state.role === 'recipient') {
+      await this.hangup({ notifyBackend: true, endpoint: 'decline' });
     }
   }
 
-  // ---- LiveKit media ----
-
-  private async requestMicrophone() {
-    if (Platform.OS !== 'android') return;
-    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
-    if (result !== PermissionsAndroid.RESULTS.GRANTED) throw new CallError('microphone_denied', 'Microphone access is required for calls.');
+  async endCall() {
+    if (this.state.status === 'ended') {
+      this.setState(INITIAL_STATE);
+    } else if (this.state.status !== 'idle') {
+      await this.hangup({ notifyBackend: true });
+    }
   }
 
-  private async connect(call: ActiveCall) {
-    await this.requestMicrophone();
-    await AudioSession.stopAudioSession().catch(() => undefined);
-    await AudioSession.configureAudio({
-      android: { audioTypeOptions: { ...AndroidAudioTypePresets.communication, forceHandleAudioRouting: true }, preferredOutputList: ['bluetooth', 'headset', 'speaker', 'earpiece'] },
-      ios: { defaultOutput: 'speaker' },
-    });
-    await AudioSession.setDefaultRemoteAudioTrackVolume(1);
-    await AudioSession.startAudioSession();
+  private hangup({ endpoint = 'end', notifyBackend, error = '' }: { endpoint?: 'decline' | 'end'; notifyBackend: boolean; error?: string }) {
+    if (this.cleanup) return this.cleanup;
+    const { callId, role, remoteLabel } = this.state;
+    const room = this.room;
+    this.room = null;
+    this.outgoingJoin = null;
+    if (this.ringTimer) clearTimeout(this.ringTimer);
+    this.ringTimer = null;
+    this.setState(error ? { callId: null, role, remoteLabel, status: 'ended', error } : INITIAL_STATE);
 
-    const room = new Room({ adaptiveStream: true, audioCaptureDefaults: AUDIO_CAPTURE, publishDefaults: { audioPreset: AudioPresets.speech, dtx: true } });
+    this.cleanup = (async () => {
+      try { stopRinging(); } catch { /* A native ringtone failure must not prevent hang-up. */ }
+      if (room) {
+        room.removeAllListeners();
+        await room.disconnect().catch(() => undefined);
+      }
+      await AudioSession.stopAudioSession().catch(() => undefined);
+      if (notifyBackend && callId) {
+        const deviceId = await getDeviceId().catch(() => '');
+        if (deviceId) await this.request('/api/v1/calls/' + encodeURIComponent(callId) + '/' + endpoint, { deviceId }, 'CALL_END').catch(() => undefined);
+      }
+    })().finally(() => { this.cleanup = null; });
+    return this.cleanup;
+  }
+
+  private async connect(callId: string, details: JoinDetails) {
+    const { url, token } = getJoinDetails(details);
+    try {
+      if (Platform.OS === 'android') {
+        const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+        if (result !== PermissionsAndroid.RESULTS.GRANTED) throw new Error();
+      }
+    } catch {
+      throw new CallError('CALL_MIC_PERMISSION', 'Allow microphone access to make calls.');
+    }
+    if (this.state.callId !== callId) return;
+
+    try {
+      stopRinging();
+      await AudioSession.configureAudio({ ios: { defaultOutput: 'earpiece' } });
+      await AudioSession.startAudioSession();
+      if (Platform.OS === 'ios') await AudioSession.selectAudioOutput('default');
+    } catch {
+      throw new CallError('CALL_AUDIO_SESSION', 'Unable to start call audio.');
+    }
+    if (this.state.callId !== callId) return;
+
+    const room = new Room({ audioCaptureDefaults: AUDIO_CAPTURE, publishDefaults: { audioPreset: AudioPresets.speech, dtx: true } });
     this.room = room;
-
+    let mediaReady = false;
     const markConnected = () => {
-      if (this.room !== room) return;
-      InCallManager.stopRingback();
-      InCallManager.stopRingtone();
-      this.update({ status: 'connected' });
+      if (mediaReady && this.room === room) this.update({ status: 'connected' });
     };
-
     room.on(RoomEvent.ParticipantConnected, markConnected);
     room.on(RoomEvent.TrackSubscribed, (track) => {
       if (track.kind === Track.Kind.Audio) markConnected();
     });
     room.on(RoomEvent.ParticipantDisconnected, () => {
-      if (this.room === room) void this.hangup({ notifyBackend: true });
+      if (mediaReady && this.room === room) void this.hangup({ notifyBackend: true });
     });
     room.on(RoomEvent.Disconnected, () => {
-      if (this.room === room) void this.hangup({ notifyBackend: true });
+      if (mediaReady && this.room === room) {
+        void this.hangup({ notifyBackend: true, error: callErrorMessage(new CallError('CALL_ROOM_DISCONNECTED', 'The call connection was lost.')) });
+      }
     });
 
-    await room.connect(call.livekitUrl, call.token, { autoSubscribe: true, maxRetries: 3 });
-    if (this.room !== room || this.call !== call) throw new CallError('call_ended', 'Call ended.');
-    await room.localParticipant.setMicrophoneEnabled(true, AUDIO_CAPTURE);
-    if (Platform.OS === 'android') await AudioSession.selectAudioOutput('speaker');
-    else await AudioSession.selectAudioOutput('force_speaker');
-    if (room.remoteParticipants.size > 0) markConnected();
-    else this.update({ status: 'connecting' });
-  }
-
-  private async releaseRoom() {
-    const room = this.room;
-    this.room = null;
-    if (room) {
-      room.removeAllListeners();
-      await room.localParticipant.setMicrophoneEnabled(false).catch(() => undefined);
-      await room.disconnect().catch(() => undefined);
+    try {
+      await room.connect(url, token);
+    } catch (error) {
+      const status = error instanceof ConnectionError ? error.status : undefined;
+      const reason = error instanceof ConnectionError ? error.reasonName.toUpperCase() : 'FAILED';
+      const suffix = typeof status === 'number' ? String(status) : reason;
+      throw new CallError('CALL_ROOM_' + suffix, 'Unable to join the call room.');
     }
-    await AudioSession.stopAudioSession().catch(() => undefined);
-    InCallManager.stopRingback();
-    InCallManager.stopRingtone();
+    if (this.room !== room || this.state.callId !== callId) return;
+    try {
+      const publication = await room.localParticipant.setMicrophoneEnabled(true, AUDIO_CAPTURE);
+      if (!publication) throw new Error();
+    } catch {
+      throw new CallError('CALL_MIC_START', 'Unable to start the microphone.');
+    }
+    if (this.room !== room || this.state.callId !== callId) return;
+    mediaReady = true;
+    if (room.remoteParticipants.size > 0) markConnected();
   }
-
-  // ---- Discovery (foreground polling — the sole discovery mechanism; no push yet) ----
 
   private async pollIncoming() {
     if (AppState.currentState !== 'active' || this.state.status !== 'idle') return;
     const deviceId = await getDeviceId();
-    const response = await fetch(`${API_BASE_URL}/api/v1/calls/incoming?deviceId=${encodeURIComponent(deviceId)}`);
+    const response = await fetch(API_BASE_URL + '/api/v1/calls/incoming?deviceId=' + encodeURIComponent(deviceId), { cache: 'no-store' });
     if (!response.ok) return;
     const payload = (await response.json()) as { callId?: string; callerPhoneNumber?: string; incoming?: boolean };
-    if (!payload.incoming || !payload.callId || this.handledIncomingCallIds.has(payload.callId)) return;
-    if (this.presentIncoming(payload.callId, payload.callerPhoneNumber || 'Unknown caller')) this.handledIncomingCallIds.add(payload.callId);
+    if (payload.incoming && payload.callId) this.presentIncoming(payload.callId, payload.callerPhoneNumber || 'Unknown caller');
   }
 
-  // Before both sides are connected in the same LiveKit room, there is no
-  // LiveKit-level signal for "the other side hung up" — most importantly a
-  // caller still waiting for pickup while the recipient declines, or a
-  // recipient still looking at the ringing screen while the caller cancels.
-  // This poll is that missing signal.
   private async pollStatus() {
     const { callId, status } = this.state;
     if (!callId || (status !== 'ringing' && status !== 'connecting')) return;
     const deviceId = await getDeviceId().catch(() => '');
     if (!deviceId) return;
-    const response = await fetch(`${API_BASE_URL}/api/v1/calls/${encodeURIComponent(callId)}?deviceId=${encodeURIComponent(deviceId)}`).catch(() => null);
+    const response = await fetch(API_BASE_URL + '/api/v1/calls/' + encodeURIComponent(callId) + '?deviceId=' + encodeURIComponent(deviceId), { cache: 'no-store' }).catch(() => null);
     if (!response?.ok) return;
-    const payload = (await response.json().catch(() => ({}))) as { call?: { status?: string }; found?: boolean };
-    // Only the authoritative terminal state may dismiss a ringing/connecting
-    // overlay. A missing lookup must not self-terminate a real incoming call.
-    const remoteEnded = payload.call?.status === 'ended';
-    if (remoteEnded && this.state.callId === callId) await this.hangup({ notifyBackend: false });
+    const payload = (await response.json().catch(() => ({}))) as { call?: { status?: string } };
+    if (this.state.callId !== callId) return;
+    if (payload.call?.status === 'ended') {
+      await this.hangup({ notifyBackend: false });
+      return;
+    }
+    // Match the working call flow: a caller starts media only after the recipient accepts.
+    if (payload.call?.status === 'connected' && this.state.role === 'caller' && this.state.status === 'ringing' && this.outgoingJoin) {
+      const details = this.outgoingJoin;
+      this.update({ status: 'connecting' });
+      try {
+        await this.connect(callId, details);
+      } catch (error) {
+        if (this.state.callId === callId) await this.hangup({ notifyBackend: true, error: callErrorMessage(error) });
+      }
+    }
   }
 
   startPolling() {
     this.stopPolling();
-    void this.pollIncoming().catch(() => undefined);
-    this.pollTimer = setInterval(() => {
+    const poll = () => {
       void this.pollIncoming().catch(() => undefined);
       void this.pollStatus().catch(() => undefined);
-    }, POLL_INTERVAL_MS);
-    return () => this.stopPolling();
+    };
+    const appState = AppState.addEventListener('change', (state) => { if (state === 'active') poll(); });
+    poll();
+    this.pollTimer = setInterval(poll, POLL_INTERVAL_MS);
+    return () => {
+      appState.remove();
+      this.stopPolling();
+    };
   }
 
-  stopPolling() {
+  private stopPolling() {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = null;
   }
