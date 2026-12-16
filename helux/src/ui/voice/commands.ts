@@ -25,12 +25,13 @@ export const COMMANDS: { group: string; items: [string, string][] }[] = [
     ['“Something different”', 'Two new replies'],
     ['“Use the first / second one”', 'Puts that reply in your message'],
     ['“Search messages”', 'Search every conversation'],
+    ['Plus → Disappearing mode', 'Messages vanish after reading; gone from the server when you close'],
   ] },
   { group: 'Email', items: [
     ['“Email”', 'Helux asks who, the subject and the message'],
   ] },
-  { group: 'Contacts', items: [
-    ['“Contacts”', 'Opens Favorites'],
+  { group: 'Categories', items: [
+    ['“Categories”', 'Opens your categories'],
     ['“Business contacts” · “Personal contacts” · “Customers” · “Favorites”', 'Open that section'],
     ['“Slow down” · “Speed it up” · “Stop”', 'Control the rolling list'],
     ['“Add a contact”', 'Add someone straight into a section'],
@@ -38,6 +39,8 @@ export const COMMANDS: { group: string; items: [string, string][] }[] = [
   { group: 'PREPHUB (business)', items: [
     ['“Helux, how many DPA ready leads do we have?”', 'Live count from PREPHUB'],
     ['“Start calling them”', 'Dials each one, one after another'],
+    ['“Have Daisy call [name]”', 'Daisy makes the call'],
+    ['“Have Daisy email [name]”', 'Daisy drafts it — say “send it”'],
     ['“Has Daisy called them?”', 'What Daisy did and when'],
     ['“Read me the transcripts”', 'Helux reads Daisy’s calls'],
   ] },
