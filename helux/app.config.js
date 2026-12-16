@@ -13,7 +13,10 @@ module.exports = {
   scheme: phone.appId,
   version: '1.0.0',
   runtimeVersion: { policy: 'fingerprint' },
-  updates: { url: `https://u.expo.dev/${phone.expo.projectId}` },
+  updates: {
+    url: `https://u.expo.dev/${phone.expo.projectId}`,
+    enabled: process.env.EAS_BUILD_PROFILE !== 'android-apk-helux',
+  },
   icon: phone.artwork.icon,
   ios: {
     bundleIdentifier: phone.bundleId,
