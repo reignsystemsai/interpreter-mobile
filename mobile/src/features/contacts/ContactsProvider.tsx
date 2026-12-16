@@ -1,6 +1,6 @@
-import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as Contacts from 'expo-contacts';
-import { AppState, Platform } from 'react-native';
+import { AppState, PermissionsAndroid, Platform } from 'react-native';
 
 export type ContactValue = { countryCode?: string; label: string; value: string };
 export type InterpreterContact = {
@@ -23,6 +23,37 @@ type ContactsContextValue = {
   requestAndImport: () => Promise<void>;
 };
 
+type ContactPermission = ContactsContextValue['permission'];
+
+async function readContactPermission(): Promise<ContactPermission> {
+  if (Platform.OS === 'android') {
+    if (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_CONTACTS)) return 'granted';
+    const result = await Contacts.getPermissionsAsync();
+    // Expo may report a combined read/write result. Android's read permission
+    // is authoritative because displaying contacts never requires write access.
+    return result.canAskAgain ? (result.status === 'denied' ? 'denied' : 'undetermined') : 'blocked';
+  }
+
+  const result = await Contacts.getPermissionsAsync();
+  if (result.granted || result.status === 'granted') return 'granted';
+  if (!result.canAskAgain) return 'blocked';
+  return result.status === 'denied' ? 'denied' : 'undetermined';
+}
+
+async function requestContactPermission(): Promise<ContactPermission> {
+  const current = await readContactPermission();
+  if (current === 'granted') return current;
+  if (Platform.OS === 'android') {
+    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_CONTACTS);
+    if (result === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
+    return result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN ? 'blocked' : 'denied';
+  }
+
+  const result = await Contacts.requestPermissionsAsync();
+  if (result.granted || result.status === 'granted') return 'granted';
+  return result.canAskAgain ? 'denied' : 'blocked';
+}
+
 const ContactsContext = createContext<ContactsContextValue | null>(null);
 
 function toInterpreterContact(contact: Contacts.ExistingContact, index: number): InterpreterContact {
@@ -43,9 +74,10 @@ export function ContactsProvider({ children }: PropsWithChildren) {
   const [contacts, setContacts] = useState<InterpreterContact[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [permission, setPermission] = useState<ContactsContextValue['permission']>('checking');
+  const [permission, setPermission] = useState<ContactPermission>('checking');
+  const revision = useRef(0);
 
-  const loadDeviceContacts = useCallback(async () => {
+  const loadDeviceContacts = useCallback(async (check: number) => {
     setLoading(true);
     setError('');
     try {
@@ -54,43 +86,45 @@ export function ContactsProvider({ children }: PropsWithChildren) {
         pageSize: 0,
         sort: Contacts.SortTypes.FirstName,
       });
-      setContacts(result.data.map(toInterpreterContact));
+      if (revision.current === check) setContacts(result.data.map(toInterpreterContact));
     } catch {
-      setError('Contacts could not be loaded. Please try again.');
+      if (revision.current === check) setError('Contacts could not be loaded. Please try again.');
     } finally {
-      setLoading(false);
+      if (revision.current === check) setLoading(false);
     }
   }, []);
 
-  const refresh = useCallback(async () => {
-    const current = await Contacts.getPermissionsAsync();
-    if (current.status !== 'granted') return;
-    setPermission('granted');
-    await loadDeviceContacts();
+  const applyPermission = useCallback(async (next: ContactPermission, check: number) => {
+    if (revision.current !== check) return;
+    setPermission(next);
+    if (next === 'granted') await loadDeviceContacts(check);
+    else {
+      setContacts([]);
+      setLoading(false);
+    }
   }, [loadDeviceContacts]);
 
+  const refresh = useCallback(async () => {
+    const check = ++revision.current;
+    try {
+      await applyPermission(await readContactPermission(), check);
+    } catch {
+      if (revision.current !== check) return;
+      setError('Could not check contact access. Please try again.');
+      await applyPermission('undetermined', check);
+    }
+  }, [applyPermission]);
+
   useEffect(() => {
-    let active = true;
-    let revision = 0;
-    const checkPermission = async () => {
-      const check = ++revision;
-      try {
-        const result = await Contacts.getPermissionsAsync();
-        if (!active || check !== revision) return;
-        const next = result.status === 'granted' ? 'granted' : result.canAskAgain ? 'undetermined' : 'blocked';
-        setPermission(next);
-        if (next === 'granted') await loadDeviceContacts();
-        else setContacts([]);
-      } catch {
-        if (active && check === revision) setPermission('undetermined');
-      }
+    void refresh();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refresh();
+    });
+    return () => {
+      revision.current++;
+      subscription.remove();
     };
-    void checkPermission();
-    const subscription = Platform.OS === 'android' ? AppState.addEventListener('change', (state) => {
-      if (state === 'active') void checkPermission();
-    }) : null;
-    return () => { active = false; subscription?.remove(); };
-  }, [loadDeviceContacts]);
+  }, [refresh]);
 
   const value = useMemo<ContactsContextValue>(() => ({
     contacts,
@@ -99,15 +133,17 @@ export function ContactsProvider({ children }: PropsWithChildren) {
     permission,
     refresh,
     async requestAndImport() {
-      const current = await Contacts.getPermissionsAsync();
-      const result = current.status === 'granted' ? current : await Contacts.requestPermissionsAsync();
-      const next = result.status === 'granted' ? 'granted' : result.canAskAgain ? 'denied' : 'blocked';
-      setPermission(next);
-      if (next === 'blocked') throw new Error('Open Android Settings to allow contact access, then try again.');
+      const check = ++revision.current;
+      const next = await requestContactPermission();
+      if (revision.current !== check) {
+        await refresh();
+      } else {
+        await applyPermission(next, check);
+      }
+      if (next === 'blocked') throw new Error('Open Settings to allow contact access, then try again.');
       if (next !== 'granted') throw new Error('Contact access was not allowed.');
-      await loadDeviceContacts();
     },
-  }), [contacts, error, loading, loadDeviceContacts, permission, refresh]);
+  }), [applyPermission, contacts, error, loading, permission, refresh]);
 
   return <ContactsContext.Provider value={value}>{children}</ContactsContext.Provider>;
 }
