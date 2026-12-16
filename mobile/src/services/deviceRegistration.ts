@@ -84,6 +84,8 @@ export async function markCallNotificationOfferShown() {
   await SecureStore.setItemAsync(CALL_NOTIFICATIONS_OFFERED_KEY, '1');
 }
 
+export class DeviceRegistrationConflict extends Error {}
+
 export async function registerDeviceInstallation(phoneNumber: string, defaultRegion = deviceDefaultPhoneRegion()) {
   const phoneNumberE164 = normalizeE164(phoneNumber, defaultRegion);
   if (!phoneNumberE164) throw new Error('Enter a valid phone number including area code.');
@@ -102,12 +104,19 @@ export async function registerDeviceInstallation(phoneNumber: string, defaultReg
     }),
   });
   const payload = (await response.json().catch(() => ({}))) as {
+    code?: string;
     deviceId?: string;
     enabled?: boolean;
     installationId?: string;
     phoneNumberE164?: string;
     platform?: string;
   };
+  if (response.status === 409 && payload.code === 'phone_already_registered') {
+    throw new DeviceRegistrationConflict('This phone number is already registered to another device. Enter a different number.');
+  }
+  if (response.status === 409 && payload.code === 'registration_in_progress') {
+    throw new DeviceRegistrationConflict('A registration is in progress for this number. Try again in a moment.');
+  }
   if (!response.ok || payload.deviceId !== deviceId || payload.phoneNumberE164 !== phoneNumberE164 || !payload.installationId) {
     throw new Error('Device registration is temporarily unavailable.');
   }
@@ -139,13 +148,14 @@ export async function lookupDeviceByPhone(
   phoneNumber: string,
   defaultRegion = deviceDefaultPhoneRegion(),
   signal?: AbortSignal,
+  deviceId?: string,
 ) {
   const normalized = normalizeE164(phoneNumber, defaultRegion);
   if (!normalized) throw new Error('This contact does not have a valid phone number.');
   const response = await fetch(`${API_BASE_URL}/api/v1/devices/lookup`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ defaultRegion, phoneNumber: normalized }),
+    body: JSON.stringify({ defaultRegion, phoneNumber: normalized, deviceId }),
     signal,
   });
   const payload = (await response.json().catch(() => ({}))) as {

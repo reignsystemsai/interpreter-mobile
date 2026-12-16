@@ -283,7 +283,7 @@ function SettingsContent() {
       <Card>
         <Text style={styles.cardTitle}>Registered phone</Text>
         {phone ? <Text style={styles.cardBody}>{phone}</Text> : null}
-        <SecondaryButton label="Change phone number" onPress={() => setEditingPhone(true)} />
+        <SecondaryButton label="Change registered phone" onPress={() => setEditingPhone(true)} />
       </Card>
       <Card><Text style={styles.cardTitle}>Speaker output</Text><Text style={styles.cardBody}>Translated speech plays through the device speaker during an active conversation.</Text></Card>
       <Card><Text style={styles.cardTitle}>Realtime audio protection</Text><Text style={styles.cardBody}>Noise handling, echo protection, and automatic reconnection remain enabled to protect two-way interpretation.</Text></Card>
@@ -291,7 +291,7 @@ function SettingsContent() {
         <Modal animationType="slide" onRequestClose={closePhoneEditor} visible>
           <SafeAreaProvider>
             <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }}>
-              <RegistrationForm onCancel={closePhoneEditor} onComplete={closePhoneEditor} />
+              <RegistrationForm currentPhone={phone} onCancel={closePhoneEditor} onComplete={closePhoneEditor} />
             </SafeAreaView>
           </SafeAreaProvider>
         </Modal>

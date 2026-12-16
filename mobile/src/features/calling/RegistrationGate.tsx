@@ -18,6 +18,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import {
+  DeviceRegistrationConflict,
   getDeviceId,
   getRegisteredPhoneNumber,
   lookupDeviceByPhone,
@@ -47,7 +48,7 @@ export function RegistrationGate({ children }: PropsWithChildren) {
       }
 
       const deviceId = await getDeviceId();
-      const result = await lookupDeviceByPhone(phoneNumber, undefined, request.signal);
+      const result = await lookupDeviceByPhone(phoneNumber, undefined, request.signal, deviceId);
       if (!request.signal.aborted) {
         setState(result.found && result.deviceId === deviceId ? 'ready' : 'required');
       }
@@ -98,7 +99,11 @@ export function RegistrationGate({ children }: PropsWithChildren) {
   );
 }
 
-export function RegistrationForm({ onComplete, onCancel }: { onComplete: () => void; onCancel?: () => void }) {
+export function RegistrationForm({ currentPhone, onComplete, onCancel }: {
+  currentPhone?: string | null;
+  onComplete: () => void;
+  onCancel?: () => void;
+}) {
   const editingPhone = Boolean(onCancel);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -141,8 +146,8 @@ export function RegistrationForm({ onComplete, onCancel }: { onComplete: () => v
       }
       await registerDeviceInstallation(phoneNumber, country);
       onComplete();
-    } catch {
-      setError('Unable to save registration. Check your connection and try again.');
+    } catch (saveError) {
+      setError(saveError instanceof DeviceRegistrationConflict ? saveError.message : 'Unable to save registration. Check your connection and try again.');
     } finally {
       setBusy(false);
     }
@@ -153,6 +158,7 @@ export function RegistrationForm({ onComplete, onCancel }: { onComplete: () => v
       <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
         <View style={styles.form}>
           <Text accessibilityRole="header" style={styles.title}>{editingPhone ? 'Change registered phone' : 'Register for SpeakTele'}</Text>
+          {currentPhone ? <Text style={styles.hint}>Current number {currentPhone}</Text> : null}
           {!editingPhone ? (
             <>
               <TextInput accessibilityLabel="First name" autoCapitalize="words" maxLength={100} onChangeText={setFirstName} placeholder="First name" style={styles.input} value={firstName} />
@@ -163,7 +169,10 @@ export function RegistrationForm({ onComplete, onCancel }: { onComplete: () => v
             <Text style={styles.countryLabel}>{selectedCountry.flag} {selectedCountry.name}</Text>
             <Text style={styles.countryLabel}>+{selectedCountry.dialCode} ▾</Text>
           </Pressable>
-          <TextInput accessibilityLabel="National phone number" keyboardType="number-pad" maxLength={24} onChangeText={(value) => setPhone(value.replace(/[^0-9]/g, ''))} placeholder="National phone number" style={styles.input} value={phone} />
+          <TextInput accessibilityLabel="National phone number" keyboardType="number-pad" maxLength={24} onChangeText={(value) => {
+            setPhone(value.replace(/[^0-9]/g, ''));
+            setError('');
+          }} placeholder="National phone number" style={styles.input} value={phone} />
           {phoneError ? <Text accessibilityLiveRegion="polite" style={phone ? styles.error : styles.hint}>{phoneError}</Text> : null}
           {!editingPhone ? <TextInput accessibilityLabel="Email" autoCapitalize="none" autoCorrect={false} keyboardType="email-address" maxLength={254} onChangeText={setEmail} placeholder="Email" style={styles.input} value={email} /> : null}
           {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}

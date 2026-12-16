@@ -1,0 +1,52 @@
+name: Publish SpeakTele registered phone update
+
+on:
+  push:
+    branches:
+      - speaktele/build-01
+    paths:
+      - '.github/workflows/speaktele-registered-phone-update.yml'
+
+permissions:
+  contents: read
+
+concurrency: speaktele-production-update
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.9.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Verify the SpeakTele production channel and runtime
+        run: |
+          node <<'JS'
+          const { expo } = require('./app.json');
+          const { build } = require('./eas.json');
+          const projectId = 'd48f551e-34c4-436d-8cca-17a49930647a';
+          if (expo.owner !== 'reignai' || expo.slug !== 'speaktele' ||
+              expo.extra.eas.projectId !== projectId || expo.updates.url !== 'https://u.expo.dev/' + projectId ||
+              expo.runtimeVersion.policy !== 'fingerprint' ||
+              build.production.channel !== 'production' || build['speaktele-apk'].channel !== 'production' ||
+              build.production.environment !== 'preview' || build['speaktele-apk'].environment !== 'preview') {
+            throw new Error('Unexpected SpeakTele EAS project or release configuration');
+          }
+          JS
+      - name: Install and typecheck
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Publish to production
+        run: eas update --channel production --platform all --environment preview --non-interactive --message "Change registered phone and prevent duplicate registration"
