@@ -7,6 +7,7 @@ const { AudioFrame, AudioSource, AudioStream, LocalAudioTrack, Room, RoomEvent,
 
 const api = "https://interpreter-api-fycw.onrender.com/api/translator-calls";
 const callerId = randomUUID(), recipientId = randomUUID();
+const reversed = process.env.REVERSE_ROLES === "true";
 const sides = {
   caller: { room: new Room(), audibleSamples: 0, subscribed: 0 },
   recipient: { room: new Room(), audibleSamples: 0, subscribed: 0 }
@@ -78,20 +79,20 @@ async function main() {
   try {
     const { call } = await post("", {
       callerIdentity: callerId, recipientIdentity: recipientId, callerLabel: "Media QA caller",
-      recipientLabel: "Media QA recipient", callerLanguage: "en", recipientLanguage: "es",
+      recipientLabel: "Media QA recipient", callerLanguage: reversed ? "es" : "en", recipientLanguage: reversed ? "en" : "es",
       callerVoice: "male", recipientVoice: "female", handoff: true
     });
     callId = call.id;
-    console.log("CALL " + callId);
+    console.log("CALL " + JSON.stringify({ callId, callerId, recipientId, callerLanguage: reversed ? "es" : "en" }));
     const recipient = await post("/" + callId + "/answer", { deviceId: recipientId });
     const caller = await post("/" + callId + "/token", { deviceId: callerId });
     await Promise.all([connect("caller", caller), connect("recipient", recipient)]);
     console.log("Both participants published microphones");
     await delay(1200);
-    await play("caller", process.argv[2]);
+    await play("caller", process.argv[reversed ? 3 : 2]);
     await expectAudio("recipient");
     assert.equal(sides.caller.audibleSamples, 0, "Caller received audio before recipient spoke");
-    await play("recipient", process.argv[3]);
+    await play("recipient", process.argv[reversed ? 2 : 3]);
     await expectAudio("caller");
     console.log("PASS: translated PCM received in both directions");
     await delay(1000);

@@ -8,6 +8,10 @@ jobs:
   media:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        reverse: ["false", "true"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,4 +27,6 @@ jobs:
             ffmpeg -v error -i "/tmp/$role.wav" -ar 48000 -ac 1 -f s16le "/tmp/$role.pcm"
           done
       - name: Verify actual audio across both production call legs
+        env:
+          REVERSE_ROLES: ${{ matrix.reverse }}
         run: NODE_PATH="$PWD/.qa-deps/node_modules" timeout 100s node .qa/verify-live.cjs /tmp/caller.pcm /tmp/recipient.pcm
