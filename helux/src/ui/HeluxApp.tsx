@@ -22,7 +22,9 @@ import { KeypadScreen, RecentsScreen, SettingsScreen, type CallDetail, type Pref
 import { Action, Sheet } from './folder2/Sheets';
 import { Backdrop, Copy, glass, muted } from './folder2/Design';
 import { loadDetails, loadPreferences, readNickname, saveDetails, saveNickname, savePreferences } from './folder2/preferences';
-import { enableVoiceCommands, useVoiceCommands } from './folder2/VoiceCommands';
+import { enableVoiceCommands, useVoiceCommands, type Heard } from './folder2/VoiceCommands';
+import { ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, TextGlass, type Flow } from './voice/Touchless';
+import { sendSpokenText } from './voice/sendText';
 import { playAgentsReport, playOpening } from './orb/playOpening';
 import { AgentsScreen, ContactsScreen, HomeScreen } from './workspace/Screens';
 import { Compose, type Address } from './workspace/Compose';
@@ -31,10 +33,6 @@ import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
 import { signOutOfHelixCore } from './workspace/helixCore';
-
-const TOUR = 'Great. This is home. Tap the plus for everything: calls, texts, email, contacts, keypad and settings. '
-  + 'Or just talk to me. Say recents, keypad or settings, or say text Mom, I\'m on my way. '
-  + 'Wherever you are, say home, or say Helux, and I\'ll bring you right back here. That\'s it. I\'m ready when you are.';
 
 type Tab = 'home' | 'agents' | 'recents' | 'keypad' | 'settings';
 type Pane = 'menu' | 'sounds' | 'contacts' | 'contact' | 'dial' | 'languages' | 'compose' | 'inbox' | 'profile' | 'tutorial' | 'memory';
@@ -187,20 +185,6 @@ function HeluxWorkspace({ preferences, update }: {
     });
     return () => sub.remove();
   }, []);
-  // First open after sign-up: as Helux lands, he introduces himself (in his one voice, Cedar)
-  // and offers the tour. "Yes" → spoken tour; "no" → short reply. It happens once.
-  const askingTour = useRef(false);
-  useEffect(() => {
-    if (loading || !profile || callOpen || tab !== 'home' || preferences.toured) return;
-    const timer = setTimeout(() => {
-      try { update({ toured: true }); } catch (problem) { report(problem); }
-      askingTour.current = true;
-      void voiceOutput.speak('My name is Helux. Is it okay if I show you around?').catch(report);
-      setTimeout(() => { askingTour.current = false; }, 20000);
-    }, 1900);
-    return () => clearTimeout(timer);
-  }, [loading, profile, callOpen, tab, preferences.toured]);
-
   // Ask once for speech + mic permission so hands-free listening can start.
   const askedVoice = useRef(false);
   useEffect(() => {
@@ -275,26 +259,209 @@ function HeluxWorkspace({ preferences, update }: {
       if (updated) setPhotos(updated);
     });
   };
-  // Helux listens hands-free on every screen (not during a call, which owns the mic), so "home" / "Helix"
-  // works anywhere. Speak a command (from the plus menu) still works when hands-free listening is off.
-  const voice = useVoiceCommands(incoming ? (preferences.voiceCommands ? 'incoming' : null)
-    : callOpen ? null : preferences.voiceCommands ? 'always' : speechMenu ? 'menu' : null,
-    command => {
-      if (typeof command === 'object') {
-        setSpeechMenu(false);
-        if ('text' in command) composeFromSpeech(command.text);
-        return;
+  // ───────────────────────── TOUCHLESS HELUX ─────────────────────────
+  // Helux works primarily by voice. "phone", "text", "email", "contacts", "call <name>", "stop",
+  // "slow down", "speed it up", "send", "cancel", and "home"/"Helux" work hands-free on every screen.
+  const [flow, setFlowState] = useState<Flow | null>(null);
+  const flowRef = useRef<Flow | null>(null);
+  const setFlow = (next: Flow | null | ((current: Flow | null) => Flow | null)) => {
+    const value = typeof next === 'function' ? next(flowRef.current) : next;
+    flowRef.current = value;
+    setFlowState(value);
+  };
+  const tourRun = useRef(0);
+  const askingTour = useRef(false);
+  const say = (line: string) => voiceOutput.speak(line).catch(report);
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const dictating = Boolean(flow && !('demo' in flow && flow.demo) && (
+    (flow.kind === 'text' && (flow.step === 'to' || flow.step === 'body'))
+    || (flow.kind === 'email' && (flow.step === 'to' || flow.step === 'subject' || flow.step === 'body'))
+    || flow.kind === 'phone'));
+
+  const closeFlow = () => setFlow(null);
+  const contactPhone = (spoken: string) => {
+    const contact = findContact(contacts.contacts, spoken);
+    if (contact?.phoneNumbers[0]) return { name: contact.displayName, phone: contact.phoneNumbers[0].value };
+    const digits = spoken.replace(/\D/g, '');
+    if (digits.length >= 10) return { name: spoken, phone: digits };
+    return undefined;
+  };
+  const startText = async (to?: { name: string; phone: string }, body = '') => {
+    tourRun.current++;
+    setFlow({ kind: 'text', step: !to ? 'to' : body ? 'confirm' : 'body', to, body, live: '' });
+    await say(!to ? "Who's it to?" : body ? 'Send it?' : 'What do you want to say?');
+  };
+  const startEmail = async () => {
+    tourRun.current++;
+    setFlow({ kind: 'email', step: 'to', to: '', subject: '', body: '', live: '' });
+    await say("Who's the email to?");
+  };
+  const startPhone = async () => {
+    tourRun.current++;
+    setFlow({ kind: 'phone', live: '' });
+    await say('Who do you want to call?');
+  };
+  const callByName = async (spoken: string) => {
+    const target = contactPhone(spoken);
+    if (!target) { await say(`I couldn't find ${spoken}.`); return; }
+    closeFlow();
+    dial(target.phone, 'voice', target.name);
+  };
+  const onDictated = async (words: string) => {
+    const current = flowRef.current;
+    if (!current) return;
+    if (current.kind === 'phone') { await callByName(words); return; }
+    if (current.kind === 'text') {
+      if (current.step === 'to') {
+        const to = contactPhone(words);
+        if (!to) { setFlow({ ...current, live: '' }); await say("I didn't catch that name. Who's it to?"); return; }
+        setFlow({ ...current, to, step: 'body', live: '' });
+        await say('What do you want to say?');
+      } else if (current.step === 'body') {
+        setFlow({ ...current, body: words, step: 'confirm', live: '' });
+        await say('Send it?');
       }
-      if (command === 'yes' || command === 'no') {
-        if (!askingTour.current) return;
+      return;
+    }
+    if (current.kind === 'email') {
+      if (current.step === 'to') {
+        const contact = findContact(contacts.contacts, words);
+        const to = contact?.emailAddresses[0]?.value ?? (spokenEmail(words).includes('@') ? spokenEmail(words) : '');
+        if (!to) { setFlow({ ...current, live: '' }); await say("I don't have an email for that name. Who's it to?"); return; }
+        setFlow({ ...current, to, step: 'subject', live: '' });
+        await say("What's the subject?");
+      } else if (current.step === 'subject') {
+        setFlow({ ...current, subject: words, step: 'body', live: '' });
+        await say('And the message?');
+      } else if (current.step === 'body') {
+        setFlow({ ...current, body: words, step: 'confirm', live: '' });
+        await say('Send it?');
+      }
+    }
+  };
+  const sendFlow = async () => {
+    const current = flowRef.current;
+    if (current?.kind === 'text' && current.step === 'confirm' && current.to && profile) {
+      setFlow({ ...current, status: 'Sending…' });
+      try {
+        await sendSpokenText(profile, dialingNumber(current.to.phone), current.body);
+        setFlow({ ...current, step: 'sent', status: 'Sent' });
+        await say('Sent.');
+        setTimeout(() => { if (flowRef.current?.kind === 'text' && flowRef.current.step === 'sent') closeFlow(); }, 1200);
+      } catch (problem) {
+        setFlow({ ...current, status: problem instanceof Error ? problem.message : "That didn't go through." });
+        await say("That didn't go through.");
+      }
+    } else if (current?.kind === 'email' && current.step === 'confirm') {
+      const query = `to=${encodeURIComponent(current.to)}&subject=${encodeURIComponent(current.subject)}&body=${encodeURIComponent(current.body)}`;
+      closeFlow();
+      // Opens the email in Gmail, ready to go; falls back to the iPhone's Mail app.
+      try { await Linking.openURL(`googlegmail://co?${query}`); }
+      catch { await Linking.openURL(`mailto:${encodeURIComponent(current.to)}?subject=${encodeURIComponent(current.subject)}&body=${encodeURIComponent(current.body)}`); }
+    }
+  };
+
+  // The one-time welcome and tour (runs once, right after sign-up, as Helux lands on Home).
+  const runTour = async () => {
+    const run = ++tourRun.current;
+    const live = () => run === tourRun.current;
+    await say('My name is Helux, and I work primarily by voice command. Whenever you want to make a call, just say phone. '
+      + 'To send a text, just say text. And to send an email, just say email.');
+    if (!live()) return;
+    setFlow({ kind: 'text', step: 'body', to: { name: 'Mom', phone: '' }, body: '', live: '', demo: true });
+    const sample = "Hey Mom, I'm on my way.";
+    const typing = (async () => { for (let i = 1; i <= sample.length && live(); i++) {
+      setFlow(f => f?.kind === 'text' && f.demo ? { ...f, live: sample.slice(0, i) } : f); await wait(55); } })();
+    await say("Here's what a text looks like. Your words land right on the glass, and I send it when you say send.");
+    await typing;
+    if (!live()) return;
+    setFlow(f => f?.kind === 'text' && f.demo ? { ...f, body: sample, live: '', step: 'confirm' } : f);
+    await wait(900);
+    if (!live()) return;
+    setFlow(null);
+    await say('Whenever you want your contacts, just say contacts.');
+    if (!live()) return;
+    setFlow({ kind: 'contacts', speed: 2, demo: true });
+    await say('Your contacts keep scrolling as they come in. Say stop to stop them.');
+    if (!live()) return;
+    setFlow({ kind: 'contacts', speed: 0, demo: true });
+    await say('Say slow down to go slower,');
+    if (!live()) return;
+    setFlow({ kind: 'contacts', speed: 1, demo: true });
+    await say('or speed it up to go faster.');
+    if (!live()) return;
+    setFlow({ kind: 'contacts', speed: 3, demo: true });
+    await wait(1200);
+    setFlow({ kind: 'contacts', speed: 0, demo: true });
+    await say("Once they stop, say call and the person's name, and I'll make the call. You never have to touch a thing.");
+    if (!live()) return;
+    setFlow(null);
+    await say("And wherever you are, say home, or say Helux, and I'll bring you right back here. I'm ready when you are.");
+  };
+  useEffect(() => {
+    if (loading || !profile || callOpen || tab !== 'home' || preferences.toured) return;
+    const timer = setTimeout(() => void (async () => {
+      try { update({ toured: true }); } catch (problem) { report(problem); }
+      await say("Hi, I'm Helux. Is it okay if I show you around?");
+      askingTour.current = true;
+      // No answer means yes.
+      await wait(6000);
+      if (!askingTour.current) return;
+      askingTour.current = false;
+      await say("I'll take that as a yes.");
+      await runTour();
+    })(), 1900);
+    return () => clearTimeout(timer);
+  }, [loading, profile, callOpen, tab, preferences.toured]);
+
+  const heard = (command: Heard) => {
+    if (typeof command === 'object') {
+      setSpeechMenu(false);
+      if ('partial' in command) { setFlow(f => f && 'live' in f ? { ...f, live: command.partial } as Flow : f); return; }
+      if ('dictated' in command) { void onDictated(command.dictated); return; }
+      if ('call' in command) { void callByName(command.call); return; }
+      if ('text' in command) {
+        // "text Mom I'm on my way"
+        const contact = [...contacts.contacts].sort((a, b) => b.displayName.length - a.displayName.length)
+          .find(c => c.phoneNumbers[0] && [c.displayName, c.givenName].some(n => n && command.text.toLowerCase().startsWith(n.toLowerCase() + ' ')));
+        if (contact) {
+          const alias = [contact.displayName, contact.givenName].find(n => n && command.text.toLowerCase().startsWith(n.toLowerCase() + ' '))!;
+          void startText({ name: contact.displayName, phone: contact.phoneNumbers[0]!.value }, command.text.slice(alias.length).trim());
+        } else composeFromSpeech(command.text);
+      }
+      return;
+    }
+    if (command === 'yes' || command === 'no') {
+      if (askingTour.current) {
         askingTour.current = false;
-        void voiceOutput.speak(command === 'yes' ? TOUR : 'No problem. Whenever you need me, just say Helux.').catch(report);
+        if (command === 'yes') void runTour(); else void say('No problem. Whenever you need me, just say Helux.');
         return;
       }
-      if (incoming && command === 'answer') run(() => controller.acceptCall());
-      else if (incoming && command === 'decline') run(() => controller.declineCall());
-      else if (command !== 'answer' && command !== 'decline') navigate(command);
-    }, () => setSpeechMenu(false));
+      if (command === 'yes') void sendFlow(); else if (flowRef.current) { closeFlow(); void say('Okay, cancelled.'); }
+      return;
+    }
+    switch (command) {
+      case 'send': void sendFlow(); return;
+      case 'cancel': tourRun.current++; if (flowRef.current) { closeFlow(); void say('Okay, cancelled.'); } return;
+      case 'phone': void startPhone(); return;
+      case 'compose': void startText(); return;
+      case 'email': void startEmail(); return;
+      case 'contacts': tourRun.current++; setFlow({ kind: 'contacts', speed: 2 }); return;
+      case 'stop': setFlow(f => f?.kind === 'contacts' ? { ...f, speed: 0 } : f); return;
+      case 'slower': setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed <= 1 ? 1 : (f.speed - 1) as 1 | 2 } : f); return;
+      case 'faster': setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed >= 3 ? 3 : (f.speed + 1) as 2 | 3 } : f); return;
+      case 'home': tourRun.current++; askingTour.current = false; voiceOutput.stop(); closeFlow(); navigate('home'); return;
+      case 'answer': if (incoming) run(() => controller.acceptCall()); return;
+      case 'decline': if (incoming) run(() => controller.declineCall()); return;
+      default: closeFlow(); navigate(command);
+    }
+  };
+  // Helux listens hands-free on every screen. He pauses while he's talking (so he doesn't hear himself)
+  // and during calls (the call owns the mic). While a text/email/call is being spoken, he takes dictation.
+  const voice = useVoiceCommands(incoming ? (preferences.voiceCommands ? 'incoming' : null)
+    : callOpen || voiceOutput.speaking ? null
+    : preferences.voiceCommands ? (dictating ? 'dictate' : 'always') : speechMenu ? 'menu' : null,
+    heard, () => setSpeechMenu(false));
 
   const dial = (raw: string, media: CallDetail['media'], label?: string) => {
     if (!canCall) return;
@@ -396,6 +563,11 @@ function HeluxWorkspace({ preferences, update }: {
     || (!online ? 'Phone backend setup is pending.' : '');
   return <View style={{ flex: 1 }}>
     {screen}
+    {!callOpen && flow?.kind === 'text' && <TextGlass flow={flow} />}
+    {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} />}
+    {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} />}
+    {!callOpen && flow?.kind === 'contacts' && <ContactsReel contacts={contacts.contacts} speed={flow.speed}
+      demoNames={flow.demo && contacts.contacts.length < 6 ? ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 'Taylor Brooks', 'Chris Morgan', 'Jamie Cole', 'Riley Hart', 'Morgan Diaz'] : undefined} />}
     {message && <View accessibilityRole="alert" pointerEvents="none" style={{
       position: 'absolute', top: safe.top + 3, left: 16, right: 16, borderRadius: 12,
       backgroundColor: '#141827F2', padding: 8,

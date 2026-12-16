@@ -19,6 +19,7 @@
     "expo": "~54.0.0",
     "expo-asset": "~12.0.14",
     "expo-audio": "~1.1.1",
+    "expo-blur": "~15.0.8",
     "expo-contacts": "~15.0.11",
     "expo-crypto": "~15.0.9",
     "expo-dev-client": "~6.0.21",

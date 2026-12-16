@@ -9,8 +9,12 @@ export function useHeluxVoiceOutput() {
   const [speaking, setSpeaking] = useState(false);
   const current = useRef<{ player: AudioPlayer; file: File }>(undefined);
   const sequence = useRef(0);
+  const finished = useRef<() => void>(undefined);
 
   function dispose() {
+    const done = finished.current;
+    finished.current = undefined;
+    done?.();
     const previous = current.current;
     current.current = undefined;
     if (previous) {
@@ -23,7 +27,8 @@ export function useHeluxVoiceOutput() {
     dispose();
   }, []);
 
-  async function speak(text: string) {
+  /** Speaks in Helux's one voice (Cedar). Resolves when he has finished the sentence (or was interrupted). */
+  async function speak(text: string): Promise<void> {
     const ticket = ++sequence.current;
     dispose();
     setSpeaking(false);
@@ -62,7 +67,15 @@ export function useHeluxVoiceOutput() {
       dispose();
     });
     setSpeaking(true);
+    const done = new Promise<void>(resolve => { finished.current = resolve; });
     player.play();
+    await done;
   }
-  return { speak, speaking, level };
+  function stop() {
+    sequence.current++;
+    dispose();
+    setSpeaking(false);
+    setLevel(0);
+  }
+  return { speak, stop, speaking, level };
 }
