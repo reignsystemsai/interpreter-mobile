@@ -98,7 +98,8 @@ export function RegistrationGate({ children }: PropsWithChildren) {
   );
 }
 
-function RegistrationForm({ onComplete }: { onComplete: () => void }) {
+export function RegistrationForm({ onComplete, onCancel }: { onComplete: () => void; onCancel?: () => void }) {
+  const editingPhone = Boolean(onCancel);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [country, setCountry] = useState<CountryCode>(() => {
@@ -122,7 +123,7 @@ function RegistrationForm({ onComplete }: { onComplete: () => void }) {
     const last = lastName.trim();
     const normalizedEmail = email.trim().toLowerCase();
     if (continueDisabled) return;
-    if (!first || !last || !phoneNumber || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    if (!editingPhone && (!first || !last || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail))) {
       setError('Enter your first and last name, a valid phone number, and a valid email.');
       return;
     }
@@ -131,11 +132,13 @@ function RegistrationForm({ onComplete }: { onComplete: () => void }) {
     setError('');
     try {
       // SpeakTele routes calls by phone and retains contact details on the device.
-      await SecureStore.setItemAsync('speaktele.registration_profile', JSON.stringify({
-        firstName: first,
-        lastName: last,
-        email: normalizedEmail,
-      }));
+      if (!editingPhone) {
+        await SecureStore.setItemAsync('speaktele.registration_profile', JSON.stringify({
+          firstName: first,
+          lastName: last,
+          email: normalizedEmail,
+        }));
+      }
       await registerDeviceInstallation(phoneNumber, country);
       onComplete();
     } catch {
@@ -149,20 +152,29 @@ function RegistrationForm({ onComplete }: { onComplete: () => void }) {
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.page}>
       <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
         <View style={styles.form}>
-          <Text accessibilityRole="header" style={styles.title}>Register for SpeakTele</Text>
-          <TextInput accessibilityLabel="First name" autoCapitalize="words" maxLength={100} onChangeText={setFirstName} placeholder="First name" style={styles.input} value={firstName} />
-          <TextInput accessibilityLabel="Last name" autoCapitalize="words" maxLength={100} onChangeText={setLastName} placeholder="Last name" style={styles.input} value={lastName} />
+          <Text accessibilityRole="header" style={styles.title}>{editingPhone ? 'Change registered phone' : 'Register for SpeakTele'}</Text>
+          {!editingPhone ? (
+            <>
+              <TextInput accessibilityLabel="First name" autoCapitalize="words" maxLength={100} onChangeText={setFirstName} placeholder="First name" style={styles.input} value={firstName} />
+              <TextInput accessibilityLabel="Last name" autoCapitalize="words" maxLength={100} onChangeText={setLastName} placeholder="Last name" style={styles.input} value={lastName} />
+            </>
+          ) : null}
           <Pressable accessibilityRole="button" accessibilityLabel={`Country or region: ${selectedCountry.name}, +${selectedCountry.dialCode}`} disabled={busy} onPress={() => setCountryPickerOpen(true)} style={styles.countryButton}>
             <Text style={styles.countryLabel}>{selectedCountry.flag} {selectedCountry.name}</Text>
             <Text style={styles.countryLabel}>+{selectedCountry.dialCode} ▾</Text>
           </Pressable>
           <TextInput accessibilityLabel="National phone number" keyboardType="number-pad" maxLength={24} onChangeText={(value) => setPhone(value.replace(/[^0-9]/g, ''))} placeholder="National phone number" style={styles.input} value={phone} />
           {phoneError ? <Text accessibilityLiveRegion="polite" style={phone ? styles.error : styles.hint}>{phoneError}</Text> : null}
-          <TextInput accessibilityLabel="Email" autoCapitalize="none" autoCorrect={false} keyboardType="email-address" maxLength={254} onChangeText={setEmail} placeholder="Email" style={styles.input} value={email} />
+          {!editingPhone ? <TextInput accessibilityLabel="Email" autoCapitalize="none" autoCorrect={false} keyboardType="email-address" maxLength={254} onChangeText={setEmail} placeholder="Email" style={styles.input} value={email} /> : null}
           {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
           <Pressable accessibilityRole="button" accessibilityState={{ disabled: continueDisabled }} disabled={continueDisabled} onPress={() => void submit()} style={[styles.button, continueDisabled && styles.disabledButton]}>
-            <Text style={styles.buttonText}>{busy ? 'Saving…' : 'Continue'}</Text>
+            <Text style={styles.buttonText}>{busy ? 'Saving…' : editingPhone ? 'Save phone number' : 'Continue'}</Text>
           </Pressable>
+          {onCancel ? (
+            <Pressable accessibilityRole="button" disabled={busy} onPress={onCancel} style={styles.cancel}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
+          ) : null}
         </View>
       </ScrollView>
       {countryPickerOpen ? (

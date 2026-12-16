@@ -19,12 +19,14 @@
     "speaktele-apk": {
       "distribution": "internal",
       "environment": "preview",
+      "channel": "production",
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
       "environment": "preview",
+      "channel": "production",
       "env": {
         "EXPO_PUBLIC_MVP_DEVICE_PHONE_NUMBER": "+13055189384"
       }
@@ -33,7 +35,8 @@
   "submit": {
     "production": {
       "ios": {
-        "ascAppId": "6799771478"
+        "ascAppId": "6799771478",
+        "groups": ["Talk"]
       }
     }
   }
