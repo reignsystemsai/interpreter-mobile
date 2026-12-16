@@ -1,5 +1,11 @@
 const phone = require('./phone.config');
 
+if (process.env.EAS_BUILD_PLATFORM === 'android'
+  && ['production', 'android-apk'].includes(process.env.EAS_BUILD_PROFILE)
+  && !phone.androidGoogleServicesFile) {
+  throw new Error('Set the Helux GOOGLE_SERVICES_JSON file in the EAS production environment.');
+}
+
 module.exports = {
   name: phone.name,
   slug: phone.slug,
@@ -24,7 +30,7 @@ module.exports = {
     googleServicesFile: phone.androidGoogleServicesFile || undefined,
     permissions: ['android.permission.RECORD_AUDIO', 'android.permission.CAMERA',
       'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.POST_NOTIFICATIONS',
-      'android.permission.ACCESS_COARSE_LOCATION'],
+      'android.permission.ACCESS_COARSE_LOCATION', 'android.permission.VIBRATE'],
     blockedPermissions: ['android.permission.WRITE_CONTACTS'],
   },
   plugins: [
