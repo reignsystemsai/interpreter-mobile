@@ -71,6 +71,16 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const [busy, setBusy] = useState(false);
   const [attach, setAttach] = useState<{ uri: string; label: string; type: string; image: boolean } | null>(null);
   const [kbOpen, setKbOpen] = useState(false);
+  const [disappear, setDisappear] = useState<number | undefined>(undefined);
+  useEffect(() => { if (destination) setDisappear(loadThread(destination).disappearHours); }, [destination]);
+  const DURATIONS = [24, 24 * 7, 24 * 90];
+  const setTimer = (hours: number | undefined) => {
+    setDisappear(hours);
+    if (destination) saveThread(destination, { ...loadThread(destination), disappearHours: hours });
+    setStatus(hours ? `Disappearing messages on — ${hours === 24 ? '24 hours' : hours === 168 ? '7 days' : '90 days'}` : 'Disappearing messages off — messages save');
+    setTimeout(() => setStatus(''), 2200);
+    void refresh();
+  };
   const openKb = (open: boolean) => { setKbOpen(open); onKeyboard(open); if (open) setDrawer(null); };
   useEffect(() => () => onKeyboard(false), []);
   const blink = useRef(new Animated.Value(1)).current;
@@ -117,7 +127,13 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       if (Array.isArray(data)) remote = (data as { id: string; sender_device_id: string; body: string; created_at: string }[])
         .map(m => ({ id: m.id, body: m.body, mine: m.sender_device_id === profile.deviceId, at: m.created_at }));
     }
-    const all = [...remote, ...local].sort((a, b) => a.at.localeCompare(b.at));
+    // Messages save by default. With disappearing messages on, anything older than the timer is gone from this phone.
+    const prefs = loadThread(destination);
+    const cutoff = prefs.disappearHours ? Date.now() - prefs.disappearHours * 3600000 : 0;
+    if (cutoff && prefs.sms.some(m => new Date(m.at).getTime() < cutoff)) {
+      saveThread(destination, { ...prefs, sms: prefs.sms.filter(m => new Date(m.at).getTime() >= cutoff) });
+    }
+    const all = [...remote, ...local].filter(m => !cutoff || new Date(m.at).getTime() >= cutoff).sort((a, b) => a.at.localeCompare(b.at));
     const bubbles = all.flatMap(m => sentences(m.id, m.body, m.mine, m.at));
     setHistory(bubbles);
     const fresh = all.filter(m => !seen.current.has(m.id));
@@ -254,6 +270,13 @@ export const GlassChat = forwardRef<GlassChatHandle, {
           backgroundColor: voiceMode ? `rgba(${theme.rgb},0.55)` : 'rgba(255,255,255,0.08)' }}>
         <Ionicons name={voiceMode ? 'headset' : 'headset-outline'} size={15} color={ink} />
         <Text style={{ color: ink, fontSize: 12, fontFamily: 'InterSemibold' }}>{voiceMode ? 'Voice on' : 'Voice'}</Text>
+      </Pressable>
+      <Pressable onPress={() => setTimer(disappear ? undefined : 24)}
+        onLongPress={() => setTimer(DURATIONS[(DURATIONS.indexOf(disappear ?? 0) + 1) % DURATIONS.length])}
+        hitSlop={10} style={{ flexDirection: 'row', alignItems: 'center', gap: 3, padding: 4, marginRight: 6 }}
+        accessibilityLabel={disappear ? 'Turn off disappearing messages' : 'Turn on disappearing messages'}>
+        <Ionicons name={disappear ? 'timer' : 'timer-outline'} size={19} color={disappear ? theme.light : soft} />
+        {!!disappear && <Text style={{ color: theme.light, fontSize: 11.5, fontFamily: 'InterSemibold' }}>{disappear === 24 ? '24h' : disappear === 168 ? '7d' : '90d'}</Text>}
       </Pressable>
       <Pressable onPress={() => setExpanded(e => !e)} hitSlop={10} style={{ padding: 4 }} accessibilityLabel={expanded ? 'Show less' : 'Show the whole conversation'}>
         <Ionicons name={expanded ? 'chevron-down' : 'chevron-up'} size={22} color={soft} />

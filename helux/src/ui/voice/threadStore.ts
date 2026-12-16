@@ -5,6 +5,8 @@ export type LocalMessage = { id: string; body: string; at: string; mine: boolean
 export type ThreadPrefs = {
   starred: string[]; theme?: string; archived?: boolean; blocked?: boolean; spam?: boolean; deletedBefore?: string;
   notes: string[]; sms: LocalMessage[]; scheduled: { id: string; body: string; at: string }[];
+  /** Disappearing messages: hours a message stays on this phone (off when unset). */
+  disappearHours?: number;
 };
 type Store = Record<string, ThreadPrefs>;
 const file = () => new File(Paths.document, 'helux-threads.json');
