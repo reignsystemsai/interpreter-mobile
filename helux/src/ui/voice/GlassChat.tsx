@@ -268,10 +268,11 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       {!to && <Text style={g.prompt}>{live || hint || 'Who is it to?'}</Text>}
       {bubbles.map(b => <Rise key={b.id} mine={b.mine}>
         <View style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, borderBottomRightRadius: b.mine ? 6 : 18,
-          borderBottomLeftRadius: b.mine ? 18 : 6, backgroundColor: b.mine ? `rgba(${theme.rgb},0.85)` : 'rgba(255,255,255,0.14)' }}>
+          borderBottomLeftRadius: b.mine ? 18 : 6, backgroundColor: b.mine ? `rgba(${theme.rgb},0.85)` : 'transparent',
+          ...(b.mine ? {} : { paddingHorizontal: 2 }) }}>
           {(() => {
             const m = mediaIn(b.text);
-            if (!m) return <Text style={{ color: ink, fontSize: 16, lineHeight: 21, fontFamily: 'InterRegular' }}>{b.text}</Text>;
+            if (!m) return <Text style={{ color: ink, fontSize: 16, lineHeight: 21, fontFamily: 'InterRegular', ...(b.mine ? {} : { textShadowColor: 'rgba(0,0,0,0.7)', textShadowRadius: 6 }) }}>{b.text}</Text>;
             if (m.kind === 'photo') return <Pressable onPress={() => { void Linking.openURL(m.url); }}><Image source={{ uri: m.url }} style={{ width: 180, height: 180, borderRadius: 12 }} /></Pressable>;
             if (m.kind === 'memo') return <Pressable onPress={() => play(m.url)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Ionicons name="play-circle" size={28} color={ink} /><Text style={{ color: ink, fontSize: 15 }}>Voice memo</Text></Pressable>;
@@ -289,8 +290,8 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       <Pressable onPress={() => setAttach(null)}><Ionicons name="close" size={18} color={soft} /></Pressable>
     </View>}
     {to && <View style={g.composer}>
-      <Pressable onPress={() => toggle('tools')} style={[g.round, drawer === 'tools' && { backgroundColor: theme.accent }]} accessibilityLabel="More">
-        <Ionicons name={drawer === 'tools' ? 'close' : 'add'} size={22} color={ink} />
+      <Pressable onPress={() => toggle('tools')} style={g.bare} accessibilityLabel="More">
+        <Ionicons name={drawer === 'tools' ? 'close' : 'add'} size={28} color={ink} />
       </Pressable>
       <View style={g.field}>
         <Pressable onPress={() => openKb(true)} style={{ flex: 1, paddingVertical: 8 }} accessibilityLabel="Message">
@@ -304,11 +305,11 @@ export const GlassChat = forwardRef<GlassChatHandle, {
         </Pressable>
       </View>
       {draft.trim() || attach
-        ? <Pressable onPress={() => { void send(); }} disabled={busy} style={[g.round, { backgroundColor: theme.accent, opacity: busy ? .5 : 1 }]} accessibilityLabel="Send">
-          <Ionicons name="arrow-up" size={20} color={ink} /></Pressable>
+        ? <Pressable onPress={() => { void send(); }} disabled={busy} style={[g.bare, { opacity: busy ? .5 : 1 }]} accessibilityLabel="Send">
+          <Ionicons name="arrow-up-circle" size={32} color={theme.light} /></Pressable>
         : <Pressable onPress={onListen} onLongPress={() => { void startMemo(); }} onPressOut={() => { void stopMemo(); }} delayLongPress={280}
-          style={[g.round, recording && { backgroundColor: '#D22630', transform: [{ scale: 1.15 }] }]}
-          accessibilityLabel="Tap to talk your message, hold to record a voice memo"><Ionicons name={recording ? 'radio-button-on' : 'mic'} size={19} color={ink} /></Pressable>}
+          style={[g.bare, recording && { transform: [{ scale: 1.25 }] }]}
+          accessibilityLabel="Tap to talk your message, hold to record a voice memo"><Ionicons name={recording ? 'radio-button-on' : 'mic'} size={25} color={recording ? '#FF5A64' : ink} /></Pressable>}
     </View>}
     {drawer === 'tools' && <View style={g.tools}>
       {TOOLS.map(([icon, label, fn]) => <Pressable key={label} onPress={fn} style={{ width: '25%', alignItems: 'center', paddingVertical: 8, gap: 5 }}>
@@ -332,6 +333,7 @@ const g = StyleSheet.create({
   status: { color: soft, fontSize: 12.5, textAlign: 'center', paddingVertical: 4 },
   attach: { marginHorizontal: 12, marginTop: 4, padding: 8, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)', flexDirection: 'row', alignItems: 'center', gap: 10 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingHorizontal: 10, paddingTop: 8 },
+  bare: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
   round: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
   field: { flex: 1, minHeight: 38, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.1)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 12, paddingRight: 2 },
   input: { color: '#FFFFFF', fontSize: 16, maxHeight: 110, fontFamily: 'InterRegular' },
