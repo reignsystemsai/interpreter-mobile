@@ -23,12 +23,20 @@
       "env": {
         "EXPO_PUBLIC_MVP_DEVICE_PHONE_NUMBER": "+13055189384"
       }
+    },
+    "android-production-apk": {
+      "distribution": "internal",
+      "environment": "production",
+      "android": {
+        "buildType": "apk"
+      }
     }
   },
   "submit": {
     "production": {
       "ios": {
-        "ascAppId": "6798001698"
+        "ascAppId": "6798001698",
+        "groups": ["interpreter"]
       }
     }
   }
