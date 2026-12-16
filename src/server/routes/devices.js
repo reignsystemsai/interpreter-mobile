@@ -8,6 +8,12 @@ function cleanText(value, maxLength) {
   return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 }
 
+function logPersistenceError(operation, { error, status }) {
+  const databaseCode = /^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(error.code) ? error.code : null;
+  const code = databaseCode ?? (status ? `HTTP_${status}` : "SUPABASE_REQUEST_FAILED");
+  console.error(`[VoiceCall] ${operation} persistence failed`, { code, status });
+}
+
 router.post("/register", async (req, res) => {
   if (!isSupabaseConfigured()) return res.status(503).json({ error: "Device registration is temporarily unavailable." });
   const deviceId = cleanText(req.body?.deviceId, 120);
@@ -26,17 +32,23 @@ router.post("/register", async (req, res) => {
     last_seen_at: now,
     phone_number_e164: phoneNumberE164,
     platform,
-    app_version: appVersion,
     updated_at: now
   };
   if (pushToken) registration.push_token = pushToken;
-  const { data, error } = await getSupabaseAdmin()
-    .from("device_installations")
-    .upsert(registration, { onConflict: "device_id" })
+  const admin = getSupabaseAdmin();
+  const upsertInstallation = (values) => admin.from("device_installations")
+    .upsert(values, { onConflict: "device_id" })
     .select("id,device_id,phone_number_e164,platform,enabled")
     .single();
+  let result = await upsertInstallation({ ...registration, app_version: appVersion });
+  // The original device routing migration does not include app_version.
+  // The Data API rejects this write before inserting anything when that column is absent.
+  if (result.error?.code === "PGRST204" && result.error.message?.includes("'app_version'")) {
+    result = await upsertInstallation(registration);
+  }
+  const { data, error, status } = result;
   if (error) {
-    console.error("[VoiceCall] device registration persistence failed", { code: error.code || "unknown" });
+    logPersistenceError("device registration", { error, status });
     return res.status(500).json({ error: "Unable to register this device.", code: "registration_persistence_failed" });
   }
   if (!data || data.device_id !== deviceId || data.phone_number_e164 !== phoneNumberE164) {
@@ -56,7 +68,7 @@ router.post("/lookup", async (req, res) => {
   if (!isSupabaseConfigured()) return res.status(503).json({ error: "Device lookup is temporarily unavailable." });
   const phoneNumberE164 = normalizeE164(req.body?.phoneNumber, req.body?.defaultRegion);
   if (!phoneNumberE164) return res.status(400).json({ error: "Invalid phone number." });
-  const { data, error } = await getSupabaseAdmin()
+  const { data, error, status } = await getSupabaseAdmin()
     .from("device_installations")
     .select("id,device_id,platform")
     .eq("phone_number_e164", phoneNumberE164)
@@ -64,7 +76,10 @@ router.post("/lookup", async (req, res) => {
     .order("last_seen_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (error) return res.status(500).json({ error: "Unable to look up this device." });
+  if (error) {
+    logPersistenceError("device lookup", { error, status });
+    return res.status(500).json({ error: "Unable to look up this device." });
+  }
   if (!data) return res.status(200).json({ found: false });
   return res.status(200).json({ found: true, installationId: data.id, deviceId: data.device_id, platform: data.platform });
 });
