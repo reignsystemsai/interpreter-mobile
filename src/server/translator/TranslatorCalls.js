@@ -105,23 +105,13 @@ function expireCalls() {
 }
 
 async function connectCall(call) {
-  // Keep the client-visible bridge identity and track names while isolating the
-  // two participants in different LiveKit rooms on the server.
-  call.rooms = { caller: `translator-${call.id}`, recipient: `translator-${crypto.randomUUID()}` };
-  const bridgeIdentity = `translator:${call.id}`;
-  const [recipientAccess, callerBridge, recipientBridge] = await Promise.all([
-    issueTranslatorToken(call.rooms.recipient, call.recipientIdentity),
-    issueTranslatorToken(call.rooms.caller, bridgeIdentity),
-    issueTranslatorToken(call.rooms.recipient, bridgeIdentity)
-  ]);
-  const bridgeAccess = {
-    caller: { ...callerBridge, roomName: call.rooms.caller },
-    recipient: { ...recipientBridge, roomName: call.rooms.recipient }
-  };
+  const roomName = `translator-${call.id}`;
+  const recipientAccess = await issueTranslatorToken(roomName, call.recipientIdentity);
+  const bridgeAccess = await issueTranslatorToken(roomName, `translator:${call.id}`);
   if (call.status !== "connecting") return;
   await startCapture(call, getSupabaseAdmin());
   if (call.status !== "connecting") return;
-  call.bridge = new TranslatorBridge(call, bridgeAccess, call.captureAdmin);
+  call.bridge = new TranslatorBridge(call, bridgeAccess.serverUrl, bridgeAccess.participantToken, call.captureAdmin);
   await call.bridge.start();
   return recipientAccess;
 }
@@ -190,7 +180,7 @@ router.post("/:callId/token", async (req, res) => {
   const deviceId = req.body?.deviceId;
   if (!participant(call, deviceId) || call.status !== "active") return res.status(409).json({ error: "Translator Call is not active." });
   try {
-    const access = await issueTranslatorToken(call.rooms[deviceId === call.callerIdentity ? "caller" : "recipient"], deviceId);
+    const access = await issueTranslatorToken(`translator-${call.id}`, deviceId);
     return res.json({ serverUrl: access.serverUrl, participantToken: access.participantToken });
   } catch (error) {
     console.error("[Translator] token failed", { callId: call.id, reason: error instanceof Error ? error.message : "unknown" });
