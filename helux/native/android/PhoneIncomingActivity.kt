@@ -2,8 +2,6 @@ package PHONE_APP_PACKAGE
 
 import android.app.Activity
 import android.app.NotificationManager
-import android.content.Context
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -66,13 +64,7 @@ class PhoneIncomingActivity : Activity() {
     }
 
     private fun openPhone(payload: String, callId: String, action: String) {
-        getSystemService(NotificationManager::class.java).cancel(callId, PHONE_NOTICE_ID)
-        getSharedPreferences(PHONE_ACTIONS, Context.MODE_PRIVATE).edit()
-            .putString("payload", payload).putString("action", action).apply()
-        packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            startActivity(launch)
-        }
+        dispatchPhoneAction(this, payload, callId, action)
         finish()
     }
 
