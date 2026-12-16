@@ -2,7 +2,6 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { type CallingProfile } from '@reign/phone-engine';
 import { phoneRpc } from '@reign/phone-engine/src/services/supabase';
 import { createAudioPlayer, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, type AudioPlayer } from 'expo-audio';
-import { BlurView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
 import { randomUUID } from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
@@ -20,7 +19,7 @@ import { loadThread, saveThread } from './threadStore';
 import { FILE, MEMO, mediaIn, PHOTO, uploadMedia } from './media';
 
 /*
- * HELUX texting lives on one floating, borderless frosted-glass panel (Helux shrinks to the top-left once and
+ * HELUX texting floats freely on the screen — no panel, no borders (Helux shrinks to the top-left once and
  * stays there until the X, "Helux" or "home"). It shows only the newest bubbles: as their message comes in,
  * each sentence lands as its own bubble and older ones drift up out of the way. The ⌄ arrow expands the glass
  * for the whole conversation and more typing room. The keyboard is the phone's own keyboard.
@@ -242,8 +241,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const message = status || outside || '';
 
   return <Animated.View style={[g.wrap, { bottom, top, transform: [{ translateY: drift.interpolate({ inputRange: [0, 1], outputRange: [0, -5] }) }] }]}>
-    <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.06)' }]} />
+    {/* No panel, no borders — bubbles, X, arrow and the message field all float freely over Helux's space. */}
     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 4, paddingTop: 8, paddingHorizontal: 8 }}>
       <Pressable onPress={onVoiceMode} hitSlop={10} accessibilityLabel={voiceMode ? 'Turn off voice-to-text' : 'Voice-to-text: Helux reads, you talk'}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, height: 28, borderRadius: 14, marginRight: 'auto',
@@ -319,7 +317,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
 });
 
 const g = StyleSheet.create({
-  wrap: { position: 'absolute', left: 14, right: 14, borderRadius: 28, overflow: 'hidden', paddingBottom: 10 },
+  wrap: { position: 'absolute', left: 10, right: 10, paddingBottom: 10 },
   prompt: { color: soft, fontSize: 20, fontFamily: 'InterRegular', paddingVertical: 10 },
   status: { color: soft, fontSize: 12.5, textAlign: 'center', paddingVertical: 4 },
   attach: { marginHorizontal: 12, marginTop: 4, padding: 8, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)', flexDirection: 'row', alignItems: 'center', gap: 10 },
