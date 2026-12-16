@@ -840,6 +840,28 @@ function HeluxWorkspace({ preferences, update }: {
     });
     Alert.alert('Reminder set', 'Helux will remind you in one hour.');
   });
+  // (Hooks must stay above the early returns below, or the app crashes on open.)
+  useEffect(() => {
+    const connected = callOpen && !translated && active.status === 'connected' && !!callId && !!profile;
+    if (!connected || !preferences.aiCalls || aiOn) return;
+    aiPeer.current = active.remoteLabel || 'the other person';
+    setAiOn(true); setAiStarting(true);
+    startListening(callId!, profile!.deviceId, preferences.preferredName || profile!.firstName || 'Me', aiPeer.current)
+      .catch(problem => { setAiOn(false); report(problem); })
+      .finally(() => setAiStarting(false));
+  }, [callOpen, translated, active.status, callId, profile, preferences.aiCalls, aiOn]);
+  useEffect(() => {
+    if (!aiOn) return;
+    if (callOpen) {
+      const t = setInterval(() => { void pollLive().then(l => { if (l) setAiLive(l); }); }, 6000);
+      return () => clearInterval(t);
+    }
+    // The call ended: Helux writes it up.
+    setAiOn(false); setAiLive(null); setCallNotes('writing');
+    void stopListening(aiPeer.current).then(n => {
+      if (n) setCallNotes(n); else { setCallNotes(null); void say("I didn't catch enough of that call to write notes."); }
+    });
+  }, [aiOn, callOpen]);
   if (loading) return <Backdrop />;
   if (online && !profile) return <Signup busy={busy} error={error}
     onRegister={input => run(async () => setProfile(await registerHeluxPhone(input)))} />;
@@ -901,27 +923,6 @@ function HeluxWorkspace({ preferences, update }: {
       onCallback={(call, type, label) => dial(call.phone, type, label)} />;
   }
 
-  useEffect(() => {
-    const connected = callOpen && !translated && active.status === 'connected' && !!callId && !!profile;
-    if (!connected || !preferences.aiCalls || aiOn) return;
-    aiPeer.current = active.remoteLabel || 'the other person';
-    setAiOn(true); setAiStarting(true);
-    startListening(callId!, profile!.deviceId, preferences.preferredName || profile!.firstName || 'Me', aiPeer.current)
-      .catch(problem => { setAiOn(false); report(problem); })
-      .finally(() => setAiStarting(false));
-  }, [callOpen, translated, active.status, callId, profile, preferences.aiCalls, aiOn]);
-  useEffect(() => {
-    if (!aiOn) return;
-    if (callOpen) {
-      const t = setInterval(() => { void pollLive().then(l => { if (l) setAiLive(l); }); }, 6000);
-      return () => clearInterval(t);
-    }
-    // The call ended: Helux writes it up.
-    setAiOn(false); setAiLive(null); setCallNotes('writing');
-    void stopListening(aiPeer.current).then(n => {
-      if (n) setCallNotes(n); else { setCallNotes(null); void say("I didn't catch enough of that call to write notes."); }
-    });
-  }, [aiOn, callOpen]);
   const message = error || active.error || classic.error || switchNotice
     || (!online ? 'Phone backend setup is pending.' : '');
   return <View style={{ flex: 1 }}>
