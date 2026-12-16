@@ -8,6 +8,7 @@ const notificationRoutes = require("./src/server/routes/notifications");
 const subscriptionRoutes = require("./src/server/routes/subscriptions");
 const deviceRoutes = require("./src/server/routes/devices");
 const callRoutes = require("./src/server/routes/calls");
+const { router: translatorCallsRouter } = require("./src/server/translator/TranslatorCalls");
 const { isSupabaseConfigured } = require("./src/server/supabase");
 const { isLiveKitConfigured } = require("./src/server/livekit");
 require("dotenv").config();
@@ -35,6 +36,7 @@ app.use("/api/v1/notifications", notificationRoutes);
 app.use("/api/v1/subscriptions", subscriptionRoutes);
 app.use("/api/v1/devices", deviceRoutes);
 app.use("/api/v1/calls", callRoutes);
+app.use("/api/translator-calls", translatorCallsRouter);
 
 app.get("/health", (req, res) => {
   res.status(200).json({
