@@ -6,7 +6,7 @@ module.exports = {
   owner: phone.expo.owner || undefined,
   scheme: phone.appId,
   version: '1.0.0',
-  runtimeVersion: { policy: 'fingerprint' },
+  runtimeVersion: process.env.HELUX_IOS_REVIEW_RUNTIME || { policy: 'fingerprint' },
   updates: { url: `https://u.expo.dev/${phone.expo.projectId}` },
   icon: phone.artwork.icon,
   ios: {
@@ -30,6 +30,7 @@ module.exports = {
     ['expo-splash-screen', { image: phone.artwork.icon, imageWidth: 220, resizeMode: 'contain', backgroundColor: phone.artwork.navy }],
     'expo-secure-store',
     'expo-audio',
+    'expo-asset',
     ['expo-image-picker', { photosPermission: 'Allow Helux to choose photos for your profile and contacts.', cameraPermission: false, microphonePermission: false }],
     ['expo-speech-recognition', {
       microphonePermission: 'Allow the microphone for Helux voice commands.',
