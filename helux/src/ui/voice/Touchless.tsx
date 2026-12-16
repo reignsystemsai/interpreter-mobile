@@ -1,7 +1,7 @@
 import { type InterpreterContact } from '@reign/phone-engine';
 import { BlurView } from 'expo-blur';
-import { useEffect, useRef, useState, type PropsWithChildren } from 'react';
-import { Animated, Easing, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, type PropsWithChildren } from 'react';
+import { Animated, Easing, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useHeluxTheme } from '../theme';
 
 /*
@@ -85,56 +85,68 @@ export function PhoneGlass({ flow }: { flow: PhoneFlow }) {
 }
 
 const SPEEDS = [0, 22, 48, 110]; // px per second: stopped, slow, normal, fast
-const ROW = 64;
+const ROW = 66;
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1]![0] : '')).toUpperCase() || '#';
+}
 
 /**
- * Contacts roll by on their own. "stop" stops them, "slow down" / "speed it up" change pace,
- * then "call <name>" places the call. The name in the centre band is the one in focus.
+ * A normal contacts list — avatar, name, number — that rolls by on its own over the blurred screen.
+ * "stop" stops it, "slow down" / "speed it up" change pace, then "call <name>" places the call.
  */
-export function ContactsReel({ contacts, speed, demoNames }: { contacts: readonly InterpreterContact[]; speed: number; demoNames?: string[] }) {
+export function ContactsReel({ contacts, speed, photos, demo }: {
+  contacts: readonly InterpreterContact[]; speed: number; photos?: Readonly<Record<string, string>>;
+  demo?: { name: string; phone: string }[];
+}) {
   const theme = useHeluxTheme();
-  const names = (demoNames ?? contacts.map(c => c.displayName)).filter(Boolean);
-  const list = names.length ? [...names, ...names, ...names] : [];
+  const rows = (demo ?? contacts.map(c => ({ id: c.id, name: c.displayName, phone: c.phoneNumbers[0]?.value ?? '' })))
+    .filter(r => r.name).sort((a, b) => a.name.localeCompare(b.name));
+  const list = rows.length ? [...rows, ...rows, ...rows] : [];
   const scroller = useRef<ScrollView>(null);
   const offset = useRef(0);
-  const [focus, setFocus] = useState(0);
-  const [height, setHeight] = useState(600);
   const appear = useAppear();
 
   useEffect(() => {
-    if (!names.length) return;
+    if (!rows.length) return;
     let frame = 0; let last = Date.now();
     const loop = () => {
       const now = Date.now(); const dt = Math.min(.05, (now - last) / 1000); last = now;
       const pxs = SPEEDS[speed] ?? 0;
       if (pxs) {
         offset.current += pxs * dt;
-        const cycle = names.length * ROW;
+        const cycle = rows.length * ROW;
         if (offset.current >= cycle * 2) offset.current -= cycle;
         scroller.current?.scrollTo({ y: offset.current, animated: false });
-        setFocus(Math.round((offset.current + height / 2 - ROW / 2) / ROW));
       }
       frame = requestAnimationFrame(loop);
     };
     frame = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(frame);
-  }, [speed, names.length, height]);
+  }, [speed, rows.length]);
 
-  return <Animated.View style={[StyleSheet.absoluteFill, appear]} onLayout={e => setHeight(e.nativeEvent.layout.height)}>
-    <BlurView intensity={24} tint="dark" style={StyleSheet.absoluteFill} />
-    <ScrollView ref={scroller} scrollEnabled={false} showsVerticalScrollIndicator={false}
-      contentContainerStyle={{ paddingVertical: height / 2 - ROW / 2 }}>
-      {list.map((name, i) => {
-        const d = Math.abs(i - focus);
-        return <View key={i} style={{ height: ROW, justifyContent: 'center', alignItems: 'center' }}>
-          <Text style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: d === 0 ? 34 : 26, color: d === 0 ? ink : d === 1 ? soft : faint,
-            opacity: d > 4 ? .15 : 1 }} numberOfLines={1}>{name}</Text>
+  return <Animated.View style={[StyleSheet.absoluteFill, appear]}>
+    <BlurView intensity={42} tint="dark" style={StyleSheet.absoluteFill} />
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.25)' }]} />
+    <Text style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: 34, color: ink, marginTop: 70, marginLeft: 22, marginBottom: 8 }}>Contacts</Text>
+    <ScrollView ref={scroller} scrollEnabled={false} showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
+      {list.map((row, i) => {
+        const photo = 'id' in row && photos ? photos[(row as { id: string }).id] : undefined;
+        return <View key={i} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 14 }}>
+          {photo
+            ? <Image source={{ uri: photo }} style={{ width: 44, height: 44, borderRadius: 22 }} />
+            : <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: `rgba(${theme.rgb},0.35)`, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontFamily: 'InterSemibold', fontSize: 16, color: ink }}>{initials(row.name)}</Text>
+            </View>}
+          <View style={{ flex: 1, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,0.12)', height: ROW, justifyContent: 'center' }}>
+            <Text style={{ fontFamily: 'InterSemibold', fontSize: 17, color: ink }} numberOfLines={1}>{row.name}</Text>
+            {!!row.phone && <Text style={{ fontFamily: 'InterRegular', fontSize: 13, color: soft }} numberOfLines={1}>{row.phone}</Text>}
+          </View>
         </View>;
       })}
     </ScrollView>
-    <View pointerEvents="none" style={{ position: 'absolute', left: 28, right: 28, top: height / 2 - ROW / 2, height: ROW,
-      borderRadius: 22, backgroundColor: `rgba(${theme.rgb},0.14)` }} />
-    <Text style={[g.say, { position: 'absolute', bottom: 54, left: 0, right: 0 }]}>
+    <Text style={[g.say, { paddingVertical: 18 }]}>
       {speed ? '“stop” · “slow down” · “speed it up”' : 'Say “call” and the name'}
     </Text>
   </Animated.View>;

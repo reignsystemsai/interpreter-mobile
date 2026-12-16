@@ -73,3 +73,19 @@ export async function fetchHeluxVoice(text: string) {
   const token = await ownerAuth();
   return coreRequest({ action: 'speak', text }, token);
 }
+
+export type CrmReply = { speech: string; context: string[]; dial: { id: string; name: string; phone: string }[]; read: string };
+
+/** Ask Helux's business brain about PREPHUB (leads, Daisy's calls, transcripts, call lists). Owner only. */
+export async function askHeluxCrm(question: string, context: string[], history: { role: 'doug' | 'helux'; text: string }[]): Promise<CrmReply> {
+  const token = await ownerAuth();
+  const response = await fetch(url + '/functions/v1/helux-crm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ question, context, history }),
+  });
+  if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can reach PREPHUB.');
+  if (!response.ok) throw new Error('PREPHUB is unavailable right now.');
+  const data = await response.json() as Partial<CrmReply>;
+  return { speech: data.speech || 'Done.', context: data.context ?? [], dial: data.dial ?? [], read: data.read ?? '' };
+}

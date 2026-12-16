@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHeluxTheme } from '../theme';
 import { Backdrop, Copy, Label, muted, styles, TileButton, useFrame } from '../folder2/Design';
 import { Action } from '../folder2/Sheets';
+import { HomeGlance } from '../voice/HomeGlance';
 
 export function HomeScreen({ intro, mic, speaking, level, onListen, onAgents, onMenu }: {
   intro: boolean; mic: boolean; speaking: boolean; level: number;
@@ -17,6 +18,7 @@ export function HomeScreen({ intro, mic, speaking, level, onListen, onAgents, on
     big: 1.8, label: red ? 'HELUX' : 'H', fontPx: red ? 205 : 560, square: !red,
     intro, talking: mic || speaking, level,
   }}>
+    <HomeGlance />
     <View style={[styles.center, { bottom: bottom(76) }]}>
       <Pressable accessibilityRole="button" accessibilityLabel="Open Helux menu" onPress={onMenu} hitSlop={16}
         style={({ pressed }) => ({ padding: 6, opacity: pressed ? .6 : 1 })}>

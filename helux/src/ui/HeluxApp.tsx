@@ -32,7 +32,10 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { signOutOfHelixCore } from './workspace/helixCore';
+import { askHeluxCrm, signOutOfHelixCore } from './workspace/helixCore';
+
+const DEMO_CONTACTS = ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 'Taylor Brooks', 'Chris Morgan', 'Jamie Cole', 'Riley Hart', 'Morgan Diaz']
+  .map((name, i) => ({ name, phone: `(305) 555-01${String(10 + i * 7).padStart(2, '0')}` }));
 
 type Tab = 'home' | 'agents' | 'recents' | 'keypad' | 'settings';
 type Pane = 'menu' | 'sounds' | 'contacts' | 'contact' | 'dial' | 'languages' | 'compose' | 'inbox' | 'profile' | 'tutorial' | 'memory';
@@ -414,9 +417,69 @@ function HeluxWorkspace({ preferences, update }: {
     return () => clearTimeout(timer);
   }, [loading, profile, callOpen, tab, preferences.toured]);
 
+  // ───────── Helux × PREPHUB: questions, Daisy's calls, transcripts, and a power dialer ─────────
+  const crmContext = useRef<string[]>([]);
+  const crmHistory = useRef<{ role: 'doug' | 'helux'; text: string }[]>([]);
+  const followUntil = useRef(0);
+  const dialQueue = useRef<{ id: string; name: string; phone: string }[]>([]);
+  const reading = useRef(0);
+  const readAloud = async (text: string) => {
+    const run = ++reading.current;
+    // Helux's voice reads long text in sentence-sized pieces; "stop" ends it.
+    const pieces = text.match(/[^.!?…]+[.!?…]+|\S[^.!?…]*$/g) ?? [text];
+    let chunk = '';
+    for (const piece of pieces) {
+      if (run !== reading.current) return;
+      if ((chunk + piece).length > 480) { await say(chunk); chunk = ''; if (run !== reading.current) return; }
+      chunk += piece;
+    }
+    if (chunk && run === reading.current) await say(chunk);
+  };
+  const dialNext = async () => {
+    const next = dialQueue.current.shift();
+    if (!next) return;
+    await say(`Calling ${next.name}.`);
+    dial(next.phone, 'voice', next.name);
+  };
+  // When a call from the list ends, the next one dials automatically.
+  const wasOnCall = useRef(false);
+  useEffect(() => {
+    if (callOpen) { wasOnCall.current = true; return; }
+    if (!wasOnCall.current) return;
+    wasOnCall.current = false;
+    if (dialQueue.current.length) {
+      const timer = setTimeout(() => {
+        void (async () => {
+          await say(`${dialQueue.current.length} left. Next is ${dialQueue.current[0]!.name}.`);
+          await wait(800);
+          if (dialQueue.current.length) await dialNext();
+        })();
+      }, 1200);
+      return () => clearTimeout(timer);
+    }
+  }, [callOpen]);
+  const askHelux = async (question: string) => {
+    if (/^(stop|stop calling|stop dialing|cancel the calls)$/i.test(question)) { dialQueue.current = []; reading.current++; voiceOutput.stop(); return; }
+    crmHistory.current = [...crmHistory.current, { role: 'doug' as const, text: question }].slice(-6);
+    try {
+      const reply = await askHeluxCrm(question, crmContext.current, crmHistory.current);
+      crmContext.current = reply.context;
+      crmHistory.current = [...crmHistory.current, { role: 'helux' as const, text: reply.speech }].slice(-6);
+      await say(reply.speech);
+      if (reply.read) await readAloud(reply.read);
+      if (reply.dial.length) { dialQueue.current = [...reply.dial]; await dialNext(); }
+    } catch (problem) {
+      await say(problem instanceof Error && /sign in/i.test(problem.message) ? 'Sign in to Helix Core in Settings so I can reach PREPHUB.' : "I couldn't reach PREPHUB just now.");
+    } finally {
+      followUntil.current = Date.now() + 25000;
+    }
+  };
+
   const heard = (command: Heard) => {
     if (typeof command === 'object') {
       setSpeechMenu(false);
+      if ('ask' in command) { void askHelux(command.ask); return; }
+      if ('loose' in command) { if (Date.now() < followUntil.current) void askHelux(command.loose); return; }
       if ('partial' in command) { setFlow(f => f && 'live' in f ? { ...f, live: command.partial } as Flow : f); return; }
       if ('dictated' in command) { void onDictated(command.dictated); return; }
       if ('call' in command) { void callByName(command.call); return; }
@@ -447,7 +510,9 @@ function HeluxWorkspace({ preferences, update }: {
       case 'compose': void startText(); return;
       case 'email': void startEmail(); return;
       case 'contacts': tourRun.current++; setFlow({ kind: 'contacts', speed: 2 }); return;
-      case 'stop': setFlow(f => f?.kind === 'contacts' ? { ...f, speed: 0 } : f); return;
+      case 'stop':
+        if (flowRef.current?.kind === 'contacts') { setFlow(f => f?.kind === 'contacts' ? { ...f, speed: 0 } : f); return; }
+        reading.current++; dialQueue.current = []; voiceOutput.stop(); return;
       case 'slower': setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed <= 1 ? 1 : (f.speed - 1) as 1 | 2 } : f); return;
       case 'faster': setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed >= 3 ? 3 : (f.speed + 1) as 2 | 3 } : f); return;
       case 'home': tourRun.current++; askingTour.current = false; voiceOutput.stop(); closeFlow(); navigate('home'); return;
@@ -566,8 +631,8 @@ function HeluxWorkspace({ preferences, update }: {
     {!callOpen && flow?.kind === 'text' && <TextGlass flow={flow} />}
     {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} />}
     {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} />}
-    {!callOpen && flow?.kind === 'contacts' && <ContactsReel contacts={contacts.contacts} speed={flow.speed}
-      demoNames={flow.demo && contacts.contacts.length < 6 ? ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 'Taylor Brooks', 'Chris Morgan', 'Jamie Cole', 'Riley Hart', 'Morgan Diaz'] : undefined} />}
+    {!callOpen && flow?.kind === 'contacts' && <ContactsReel contacts={contacts.contacts} speed={flow.speed} photos={photos}
+      demo={flow.demo && contacts.contacts.length < 6 ? DEMO_CONTACTS : undefined} />}
     {message && <View accessibilityRole="alert" pointerEvents="none" style={{
       position: 'absolute', top: safe.top + 3, left: 16, right: 16, borderRadius: 12,
       backgroundColor: '#141827F2', padding: 8,

@@ -17,7 +17,8 @@ export async function enableVoiceCommands() {
   if (!(await speech.requestPermissionsAsync()).granted) throw new Error('Allow speech recognition and microphone access in device Settings.');
 }
 
-export type Heard = Command | { text: string } | { name: string } | { call: string } | { partial: string } | { dictated: string };
+export type Heard = Command | { text: string } | { name: string } | { call: string } | { partial: string } | { dictated: string }
+  | { ask: string } | { loose: string };
 export type ListenMode = 'incoming' | 'menu' | 'always' | 'dictate' | 'name' | null;
 
 /**
@@ -78,7 +79,9 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
           return;
         }
         if (!isFinal) return;
-        const original = results[0]?.transcript.trim().replace(/^helux[,\s]+/i, '') ?? '';
+        const raw = results[0]?.transcript.trim() ?? '';
+        const woke = /^(hey\s+)?(helux|helix|he\s?lux|he\s?lix)[,.!\s]+\S/i.test(raw);
+        const original = raw.replace(/^(hey\s+)?(helux|helix|he\s?lux|he\s?lix)[,.!\s]+/i, '');
         const text = original.toLowerCase().replace(/[.!?]+$/, '');
         if (mode === 'name' && original) {
           handled = true;
@@ -121,6 +124,13 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
           handled = true;
           speech.abort();
           command.current('home');
+          return;
+        }
+        // Anything else said to Helux by name ("Helux, how many DPA ready leads do we have?") is a question for him.
+        // Without his name it's only used as a follow-up right after he answered (the app decides).
+        if (mode === 'always' && original && !/^(answer|decline|recents|keypad|settings|agents|agents report)$/.test(text)) {
+          handled = true; speech.abort();
+          command.current(woke ? { ask: original } : { loose: original });
           return;
         }
         if (mode === 'incoming' ? text === 'answer' || text === 'decline'
