@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { AI_NOTICE, AI_NOTICE_SHORT } from '../voice/aiNotice';
 
 import { useEffect } from 'react';
 import { HeluxOrb } from '../orb/HeluxOrb';
@@ -82,6 +83,9 @@ export function SignupScreen(props: SignupScreenProps) {
       <Text style={[styles.note, { fontSize: 12.5 * scale, lineHeight: 18.75 * scale }]}>
         {props.error || 'Use your phone number to get started.'}
       </Text>
+      <Pressable accessibilityRole="button" onPress={() => Alert.alert('Helux AI notice', AI_NOTICE)}>
+        <Text style={[styles.note, { fontSize: 11.5 * scale, lineHeight: 16 * scale, opacity: .75, textDecorationLine: 'underline' }]}>{AI_NOTICE_SHORT}</Text>
+      </Pressable>
 
     </View>}
   </View>;

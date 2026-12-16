@@ -30,6 +30,8 @@ import { type ContactRow } from './voice/Touchless';
 import { GlassChat, type GlassChatHandle } from './voice/GlassChat';
 import { HeluxPlus } from './voice/HeluxPlus';
 import { SearchGlass } from './voice/SearchGlass';
+import { COMMANDS } from './voice/commands';
+import { AI_NOTICE } from './voice/aiNotice';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { addAlarm, loadAlarms, removeAlarm, toggleAlarm, ZONES, type Alarm } from './voice/alarms';
 import { Messages } from './voice/Messages';
@@ -41,7 +43,7 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { askHeluxCrm, fetchPrephubCustomers, signOutOfHelixCore } from './workspace/helixCore';
+import { askHeluxCrm, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies } from './workspace/helixCore';
 
 const DEMO_CONTACTS = ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 'Taylor Brooks', 'Chris Morgan', 'Jamie Cole', 'Riley Hart', 'Morgan Diaz']
   .map((name, i) => ({ name, phone: `(305) 555-01${String(10 + i * 7).padStart(2, '0')}` }));
@@ -339,15 +341,37 @@ function HeluxWorkspace({ preferences, update }: {
   const [recordingMemo, setRecordingMemo] = useState(false);
   const [typing, setTyping] = useState(false);
   const [searching, setSearching] = useState(false);
+  // "Helux, help me respond": 3 drafts; "something different" for new ones; "use the second one" to pick.
+  const [drafts, setDrafts] = useState<string[]>([]);
+  const [draftsLoading, setDraftsLoading] = useState(false);
+  const seenDrafts = useRef<string[]>([]);
+  const helpReply = async (fresh: boolean) => {
+    if (flowRef.current?.kind !== 'text' || !flowRef.current.to || !chatRef.current) { await say('Open a conversation first, then ask me to help you respond.'); return; }
+    if (fresh) seenDrafts.current = [];
+    setDraftsLoading(true); setDrafts([]);
+    const next = await suggestReplies(chatRef.current.recent(), seenDrafts.current);
+    setDraftsLoading(false);
+    if (!next.length) { await say("I couldn't come up with replies just now."); return; }
+    seenDrafts.current = [...seenDrafts.current, ...next];
+    setDrafts(next);
+    await say(next.length === 3 ? 'Here are three you could send. Tap one, or tell me which.' : 'Here are a few options.');
+  };
+  const pickDraft = (i: number) => {
+    const d = drafts[i];
+    if (!d) return;
+    setFlow(f => f?.kind === 'text' ? { ...f, body: d, step: 'confirm', live: '' } : f);
+    setDrafts([]);
+    void say("Got it. Say send when you're ready.");
+  };
   const autoSend = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const toggleVoiceMode = () => {
     const on = !voiceModeRef.current;
     setVoiceMode(on);
     if (on && flowRef.current?.kind === 'text') void (async () => {
-      await say("Voice mode's on. I'll read their texts to you, and you just talk back.");
+      await say("Text mode's on. Talk to me and I'll put your words in the message. Say send when you like it, or redo it.");
       setFlow(f => f?.kind === 'text' ? { ...f, step: f.to ? 'body' : 'to', live: '' } : f);
     })();
-    else if (!on) void say('Voice mode off.');
+    else if (!on) void say('Text mode off.');
   };
   const contactPhone = (spoken: string) => {
     const contact = findContact(contacts.contacts, spoken);
@@ -395,10 +419,8 @@ function HeluxWorkspace({ preferences, update }: {
         await say('What do you want to say?');
       } else if (current.step === 'body') {
         if (voiceModeRef.current) {
-          // Voice-to-text: no "send it?" — it goes in a moment unless you say cancel.
-          setFlow({ ...current, body: words, step: 'confirm', live: '', status: 'Sending… say "cancel" to stop' });
-          clearTimeout(autoSend.current);
-          autoSend.current = setTimeout(() => { void sendFlow(); }, 1600);
+          // Text mode: your words land in the message. Say "send" when you like it, or "redo it".
+          setFlow({ ...current, body: words, step: 'confirm', live: '', status: 'Say “send” — or “redo it”' });
           return;
         }
         setFlow({ ...current, body: words, step: 'confirm', live: '' });
@@ -552,6 +574,7 @@ function HeluxWorkspace({ preferences, update }: {
     if (typeof command === 'object') {
       setSpeechMenu(false);
       if ('ask' in command) { void askHelux(command.ask); return; }
+      if ('pick' in command) { pickDraft(command.pick); return; }
       if ('contacts' in command) { openContacts(spokenCategory(command.contacts)); return; }
       if ('loose' in command) { if (Date.now() < followUntil.current) void askHelux(command.loose); return; }
       if (convoInto.current && ('partial' in command || 'dictated' in command)) {
@@ -587,6 +610,11 @@ function HeluxWorkspace({ preferences, update }: {
       case 'send': void sendFlow(); return;
       case 'voiceMode': toggleVoiceMode(); return;
       case 'searchMessages': setSearching(true); return;
+      case 'commands': setPane('tutorial'); return;
+      case 'helpReply': void helpReply(true); return;
+      case 'moreDrafts': void helpReply(false); return;
+      case 'textMode': if (!voiceModeRef.current) toggleVoiceMode(); return;
+      case 'redo': clearTimeout(autoSend.current); setFlow(f => f?.kind === 'text' && f.to ? { ...f, body: '', live: '', step: 'body', status: undefined } : f); return;
       case 'cancel': clearTimeout(autoSend.current); tourRun.current++; if (flowRef.current) { closeFlow(); void say('Okay, cancelled.'); } return;
       case 'phone': void startPhone(); return;
       case 'compose': void startText(); return;
@@ -723,6 +751,7 @@ function HeluxWorkspace({ preferences, update }: {
       onSent={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'chat', body: '', live: '' } : f)}
       onListen={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '' } : f)}
       voiceMode={voiceMode} onVoiceMode={toggleVoiceMode} onRecording={setRecordingMemo} onKeyboard={setTyping} onSearch={() => setSearching(true)}
+      drafts={drafts} draftsLoading={draftsLoading} onPickDraft={pickDraft} onHelp={() => { void helpReply(drafts.length === 0); }}
       onIncoming={texts => {
         if (!voiceModeRef.current) return;
         const who = flowRef.current?.kind === 'text' ? flowRef.current.to?.name.split(' ')[0] ?? 'They' : 'They';
@@ -731,7 +760,7 @@ function HeluxWorkspace({ preferences, update }: {
           setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '', status: undefined } : f);
         })();
       }}
-      onClose={() => { tourRun.current++; clearTimeout(autoSend.current); setVoiceMode(false); closeFlow(); }} />}
+      onClose={() => { tourRun.current++; clearTimeout(autoSend.current); setVoiceMode(false); setDrafts([]); closeFlow(); }} />}
     {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'contacts' && <ContactsReel speed={flow.adding || flow.picked ? 0 : flow.speed} category={flow.category}
@@ -784,6 +813,7 @@ function HeluxWorkspace({ preferences, update }: {
       <Action onPress={() => { close(); openContacts(flowRef.current?.kind === 'contacts' ? flowRef.current.category : 'favorites', true); }}>Add contact</Action>
       <Action disabled={!canCall || !keypad.number} onPress={() => setPane('dial')}>Video or translator call</Action>
       <Action onPress={listen}>Speak a command</Action>
+      <Action onPress={() => setPane('tutorial')}>Commands</Action>
       <Action onPress={() => setPane('sounds')}>Sounds</Action>
       <Action onPress={() => setPane('clock')}>Clock & alarms</Action>
       <Action onPress={() => { close(); setSearching(true); }}>Search messages</Action>
@@ -835,14 +865,22 @@ function HeluxWorkspace({ preferences, update }: {
         try { update({ language: value }); close(); } catch (problem) { report(problem); }
       }}>{languageLabel(value)}{language === value ? ' ✓' : ''}</Action>)}</ScrollView>
     </Sheet>}
-    {pane === 'tutorial' && <Sheet title="Voice commands" onClose={close}>
-      <Copy style={{ marginBottom: 16 }}>Say “answer” or “decline” while an incoming call is onscreen. From the Helux menu,
-        choose Speak a command and say “home” or “Helux,” “recents,” “keypad,” “settings,” or “text Mom I’m on my way.”</Copy>
-      <Action disabled={busy} onPress={() => run(async () => {
+    {pane === 'tutorial' && <Sheet title="Commands" onClose={close}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+        <Copy color={muted} style={{ marginBottom: 12 }}>Helux works by voice. Say any of these — no taps needed.</Copy>
+        {COMMANDS.map(section => <View key={section.group} style={{ marginBottom: 16 }}>
+          <Copy title size={13} color="#8D96AB" style={{ letterSpacing: 2, marginBottom: 6 }}>{section.group.toUpperCase()}</Copy>
+          {section.items.map(([say, does]) => <View key={say} style={{ paddingVertical: 6 }}>
+            <Copy medium>{say}</Copy><Copy size={13} color={muted}>{does}</Copy>
+          </View>)}
+        </View>)}
+        <Action disabled={busy} onPress={() => run(async () => {
         if (!preferences.voiceCommands) await enableVoiceCommands();
         update({ voiceCommands: !preferences.voiceCommands });
         close();
       })}>{preferences.voiceCommands ? 'Turn off voice commands' : 'Enable on-device voice commands'}</Action>
+        <Action onPress={() => Alert.alert('Helux AI notice', AI_NOTICE)}>AI notice</Action>
+      </ScrollView>
     </Sheet>}
     {pane === 'profile' && profile && <Sheet title="Preferred name" onClose={close}>
       <TextInput value={nickname} onChangeText={setNickname} accessibilityLabel="Preferred name"

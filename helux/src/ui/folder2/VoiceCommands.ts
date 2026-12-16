@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import type { ExpoSpeechRecognitionModule as Speech } from 'expo-speech-recognition';
 
 export type Command = 'answer' | 'decline' | 'yes' | 'no' | 'home' | 'phone' | 'compose' | 'email' | 'contacts'
-  | 'stop' | 'slower' | 'faster' | 'send' | 'cancel' | 'addContact' | 'voiceMode' | 'searchMessages' | 'recents' | 'keypad' | 'settings' | 'agents';
+  | 'stop' | 'slower' | 'faster' | 'send' | 'cancel' | 'addContact' | 'voiceMode' | 'searchMessages' | 'helpReply' | 'moreDrafts' | 'textMode' | 'redo' | 'commands' | 'recents' | 'keypad' | 'settings' | 'agents';
 
 function speechModule(): typeof Speech | undefined {
   if (!requireOptionalNativeModule('ExpoSpeechRecognition')) return;
@@ -18,7 +18,7 @@ export async function enableVoiceCommands() {
 }
 
 export type Heard = Command | { text: string } | { name: string } | { call: string } | { partial: string } | { dictated: string }
-  | { ask: string } | { loose: string } | { contacts: string };
+  | { ask: string } | { loose: string } | { contacts: string } | { pick: number };
 export type ListenMode = 'incoming' | 'menu' | 'always' | 'dictate' | 'name' | null;
 
 /**
@@ -115,10 +115,17 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
             [/^(cancel|never ?mind|forget it)$/, 'cancel'],
             [/^(add|new) (a )?(new )?contact$|^add (a )?contact$/, 'addContact'],
             [/^(search|find) (my )?(messages|texts)$/, 'searchMessages'],
+            [/^help me (respond|reply|answer|write back)( to (this|them|her|him))?$/, 'helpReply'],
+            [/^(give me |show me )?(something|some(thing)?|ones?) (different|else)$|^(different ones|try again|more options)$/, 'moreDrafts'],
+            [/^text mode( on)?$/, 'textMode'],
+            [/^(commands|command list|what can i say|help)$/, 'commands'],
+            [/^(redo( it)?|do it again|start over|say it again)$/, 'redo'],
             [/^(voice|talk|voice to text|hands free) mode( on| off)?$|^read (them|my texts) to me$/, 'voiceMode'],
           ];
           const hit = spoken.find(([pattern]) => pattern.test(text));
           if (hit) { handled = true; speech.abort(); command.current(hit[1]); return; }
+          const pick = text.match(/^(use|send|pick|go with) (the )?(first|second|third|one|two|three|number (one|two|three|1|2|3))( one)?$/);
+          if (pick) { handled = true; speech.abort(); command.current({ pick: /first|one|1/.test(pick[3]!) ? 0 : /second|two|2/.test(pick[3]!) ? 1 : 2 }); return; }
           if (/^(my )?(favou?rites|(business|work|personal|family|customer|client)s? contacts|customers|clients)$/.test(text)) {
             handled = true; speech.abort(); command.current({ contacts: text }); return;
           }

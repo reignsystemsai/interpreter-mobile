@@ -115,3 +115,16 @@ export async function rewriteText(text: string, mode: string): Promise<string> {
     return ((await response.json()) as { text?: string }).text || text;
   } catch { return text; }
 }
+
+/** "Helux, help me respond": three reply drafts for this conversation (Me/Them lines). */
+export async function suggestReplies(conversation: string, avoid: string[]): Promise<string[]> {
+  try {
+    const token = await ownerAuth();
+    const response = await fetch(url + '/functions/v1/helux-crm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: 'suggest', conversation, avoid }),
+    });
+    if (!response.ok) return [];
+    return ((await response.json()) as { drafts?: string[] }).drafts ?? [];
+  } catch { return []; }
+}

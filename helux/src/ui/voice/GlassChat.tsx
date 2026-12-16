@@ -34,7 +34,7 @@ const EMOJI = '😀😂😍🥰😎🤔😅😭🙏👍👏🙌🔥💯🎉❤�
 const LANGS = ['Spanish', 'English', 'French', 'Portuguese', 'Haitian Creole'];
 
 type Bubble = { id: string; text: string; mine: boolean; at: string };
-export type GlassChatHandle = { send: () => Promise<boolean> };
+export type GlassChatHandle = { send: () => Promise<boolean>; recent: () => string };
 
 /** "Hey! Are you coming? I'll be there at 6." → three bubbles, the way people pause when they type. */
 function sentences(id: string, body: string, mine: boolean, at: string): Bubble[] {
@@ -57,8 +57,10 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   /** Voice-to-text mode: Helux reads their bubbles out loud and you answer by voice. */
   voiceMode: boolean; onVoiceMode: () => void; onIncoming: (texts: string[]) => void; onRecording: (on: boolean) => void;
   onKeyboard: (open: boolean) => void; onSearch: () => void;
+  /** Helux's reply drafts (help me respond); tap one to use it. */
+  drafts: string[]; draftsLoading: boolean; onPickDraft: (i: number) => void; onHelp: () => void;
 }>(function GlassChat({ profile, to, draft, live, hint, status: outside, normalize, onDraft, onSent, onClose, onListen,
-  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard, onSearch }, ref) {
+  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard, onSearch, drafts, draftsLoading, onPickDraft, onHelp }, ref) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -198,7 +200,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     catch (problem) { setStatus(problem instanceof Error ? problem.message : 'Not sent. Try again.'); return false; }
     finally { setBusy(false); }
   };
-  useImperativeHandle(ref, () => ({ send }));
+  useImperativeHandle(ref, () => ({ send, recent: () => history.slice(-14).map(b => `${b.mine ? 'Me' : to?.name.split(' ')[0] ?? 'Them'}: ${mediaIn(b.text)?.label ?? b.text}`).join('\n') }));
 
   const add = (text: string) => onDraft(draft ? `${draft} ${text}` : text);
 
@@ -283,11 +285,11 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   <Animated.View style={[g.wrap, { bottom, top, transform: [{ translateY: drift.interpolate({ inputRange: [0, 1], outputRange: [0, -5] }) }] }]}>
     {/* No panel, no borders — bubbles, X, arrow and the message field all float freely over Helux's space. */}
     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 4, paddingTop: 8, paddingHorizontal: 8 }}>
-      <Pressable onPress={onVoiceMode} hitSlop={10} accessibilityLabel={voiceMode ? 'Turn off voice-to-text' : 'Voice-to-text: Helux reads, you talk'}
+      <Pressable onPress={onVoiceMode} hitSlop={10} accessibilityLabel={voiceMode ? 'Turn off text mode' : 'Text mode: Helux reads, you talk'}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, height: 28, borderRadius: 14, marginRight: 'auto',
           backgroundColor: voiceMode ? `rgba(${theme.rgb},0.55)` : 'rgba(255,255,255,0.08)' }}>
         <Ionicons name={voiceMode ? 'headset' : 'headset-outline'} size={15} color={ink} />
-        <Text style={{ color: ink, fontSize: 12, fontFamily: 'InterSemibold' }}>{voiceMode ? 'Voice on' : 'Voice'}</Text>
+        <Text style={{ color: ink, fontSize: 12, fontFamily: 'InterSemibold' }}>{voiceMode ? 'Text mode on' : 'Text mode'}</Text>
       </Pressable>
       <Pressable onPress={() => setTimer(disappear ? undefined : 24)}
         onLongPress={() => setTimer(DURATIONS[(DURATIONS.indexOf(disappear ?? 0) + 1) % DURATIONS.length])}
@@ -295,6 +297,9 @@ export const GlassChat = forwardRef<GlassChatHandle, {
         accessibilityLabel={disappear ? 'Turn off disappearing messages' : 'Turn on disappearing messages'}>
         <Ionicons name={disappear ? 'timer' : 'timer-outline'} size={19} color={disappear ? theme.light : soft} />
         {!!disappear && <Text style={{ color: theme.light, fontSize: 11.5, fontFamily: 'InterSemibold' }}>{disappear === 24 ? '24h' : disappear === 168 ? '7d' : '90d'}</Text>}
+      </Pressable>
+      <Pressable onPress={onHelp} hitSlop={10} style={{ padding: 4 }} accessibilityLabel="Help me respond">
+        <Ionicons name="sparkles-outline" size={19} color={soft} />
       </Pressable>
       <Pressable onPress={onSearch} hitSlop={10} style={{ padding: 4 }} accessibilityLabel="Search messages">
         <Ionicons name="search" size={19} color={soft} />
@@ -331,6 +336,14 @@ export const GlassChat = forwardRef<GlassChatHandle, {
         : <Ionicons name="document" size={24} color={ink} />}
       <Text style={{ color: ink, flex: 1 }} numberOfLines={1}>{attach.label}</Text>
       <Pressable onPress={() => setAttach(null)}><Ionicons name="close" size={18} color={soft} /></Pressable>
+    </View>}
+    {(drafts.length > 0 || draftsLoading) && !reading && <View style={{ paddingHorizontal: 14, paddingTop: 6, gap: 8 }}>
+      <Text style={{ color: theme.light, fontSize: 11.5, fontFamily: 'InterSemibold', letterSpacing: 1.2 }}>
+        {draftsLoading ? 'HELUX IS DRAFTING…' : 'HELUX DRAFTS — TAP ONE, OR SAY “SOMETHING DIFFERENT”'}</Text>
+      {drafts.map((d, i) => <Pressable key={i} onPress={() => onPickDraft(i)} style={{ flexDirection: 'row', gap: 8 }}>
+        <Text style={{ color: theme.light, fontFamily: 'InterSemibold', fontSize: 14 }}>{i + 1}</Text>
+        <Text style={{ flex: 1, color: ink, fontSize: 15, lineHeight: 20 }}>{d}</Text>
+      </Pressable>)}
     </View>}
     {to && <Pressable onPress={() => read(!reading)} hitSlop={12} style={{ alignSelf: 'flex-start', marginLeft: 14, marginTop: 2, padding: 2 }}
       accessibilityLabel={reading ? 'Show the message bar and keyboard' : 'More room to read'}>

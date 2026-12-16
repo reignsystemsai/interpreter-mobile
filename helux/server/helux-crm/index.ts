@@ -108,6 +108,31 @@ Deno.serve(async (req) => {
       .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join(" ").trim();
     return json({ text: out || text });
   }
+  // "Helux, help me respond": 3 short reply drafts for a text conversation.
+  if (body.action === "suggest") {
+    const key = Deno.env.get("OPENAI_API_KEY") || Deno.env.get("OPENAI_KEY");
+    const convo = String(body.conversation || "").slice(-4000);
+    const avoid: string[] = Array.isArray(body.avoid) ? body.avoid.slice(0, 9).map(String) : [];
+    if (!key || !convo) return json({ drafts: [] });
+    const rules = [
+      "You draft text-message replies for the phone's owner (\"Me\" in the conversation). Write exactly 3 different short replies they could send next, in their voice: natural, warm, confident, texting style, 1-2 sentences each.",
+      "Give real variety (e.g. warm, brief, and one that asks a question).",
+      "Never give legal, medical, financial, tax or mental-health advice, never make promises or commitments on the owner's behalf (money, dates, contracts), and never write anything harassing, deceptive, threatening or sexual. If the conversation needs professional advice, draft a reply that suggests talking to the right professional.",
+      avoid.length ? "Do not repeat or closely paraphrase these earlier drafts: " + JSON.stringify(avoid) : "",
+      "Reply with JSON only: {\"drafts\":[\"...\",\"...\",\"...\"]}",
+    ].join(" ");
+    const r = await fetch("https://api.openai.com/v1/responses", { method: "POST",
+      headers: { authorization: "Bearer " + key, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: MODEL, instructions: rules, input: convo,
+        text: { format: { type: "json_schema", name: "drafts", strict: true, schema: { type: "object", additionalProperties: false,
+          properties: { drafts: { type: "array", items: { type: "string" } } }, required: ["drafts"] } } } }),
+      signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return json({ drafts: [] });
+    const d = await r.json();
+    const out = (d.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
+      .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("");
+    try { return json({ drafts: (JSON.parse(out).drafts ?? []).slice(0, 3) }); } catch { return json({ drafts: [] }); }
+  }
   const question = String(body.question || "").slice(0, 600);
   const context: string[] = Array.isArray(body.context) ? body.context.slice(0, 50).map(String) : [];
   const history: { role: string; text: string }[] = Array.isArray(body.history) ? body.history.slice(-6) : [];
