@@ -49,4 +49,4 @@ jobs:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
       - name: Publish to production
-        run: eas update --channel production --platform all --environment preview --non-interactive --message "Wait for call acceptance and show connection error codes"
+        run: eas update --channel production --platform all --environment preview --non-interactive --message "Rename SpeakTele to Helux in the app"
