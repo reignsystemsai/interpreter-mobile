@@ -4,6 +4,12 @@
     "slug": "speaktele",
     "owner": "reignai",
     "version": "1.1.0",
+    "updates": {
+      "url": "https://u.expo.dev/d48f551e-34c4-436d-8cca-17a49930647a"
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
     "icon": "./assets/interpreter-mark-clean.png",
     "orientation": "portrait",
     "scheme": "interpreterai",
@@ -12,7 +18,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.speakapp.speaktest",
-      "buildNumber": "23",
+      "buildNumber": "24",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSMicrophoneUsageDescription": "Interpreter.ai uses the microphone for translation and voice or video calls.",
@@ -27,7 +33,7 @@
     "android": {
       "package": "com.speakapp.speaktest",
       "edgeToEdgeEnabled": true,
-      "versionCode": 18,
+      "versionCode": 19,
       "adaptiveIcon": {
         "foregroundImage": "./assets/interpreter-mark-clean.png",
         "backgroundColor": "#F8FBFF"

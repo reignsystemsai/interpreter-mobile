@@ -9,6 +9,7 @@ const subscriptionRoutes = require("./src/server/routes/subscriptions");
 const deviceRoutes = require("./src/server/routes/devices");
 const callRoutes = require("./src/server/routes/calls");
 const { isSupabaseConfigured } = require("./src/server/supabase");
+const { verifyLiveKitCredentials } = require("./src/server/livekit");
 require("dotenv").config();
 
 const app = express();
@@ -359,4 +360,8 @@ app.use((req, res) => {
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Interpreter.ai API listening on port ${PORT}`);
+  void verifyLiveKitCredentials().then((result) => {
+    if (result.ok) console.info("[LiveKit] room service credentials verified");
+    else console.error("[LiveKit] room service credential check failed", { code: result.code });
+  });
 });

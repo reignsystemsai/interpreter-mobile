@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import type { PurchasesPackage } from 'react-native-purchases';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { INTERPRETER_PLANS } from '../../config/plans';
 import { authenticatedRequest } from '../../services/api';
@@ -25,7 +26,9 @@ import {
   restoreMembership,
 } from '../../services/membership';
 import { registerForAccountNotifications } from '../../services/notifications';
+import { getRegisteredPhoneNumber } from '../../services/deviceRegistration';
 import { useAuth } from '../account/AuthProvider';
+import { RegistrationForm } from '../calling/RegistrationGate';
 import type { MenuDestination } from './AppMenu';
 
 type NotificationPreferences = {
@@ -260,7 +263,41 @@ function BillingContent() {
 }
 
 function SettingsContent() {
-  return <View><Card><Text style={styles.cardTitle}>Speaker output</Text><Text style={styles.cardBody}>Translated speech plays through the device speaker during an active conversation.</Text></Card><Card><Text style={styles.cardTitle}>Realtime audio protection</Text><Text style={styles.cardBody}>Noise handling, echo protection, and automatic reconnection remain enabled to protect two-way interpretation.</Text></Card></View>;
+  const [editingPhone, setEditingPhone] = useState(false);
+  const [phone, setPhone] = useState<string | null>(null);
+  const closePhoneEditor = () => setEditingPhone(false);
+
+  useEffect(() => {
+    if (editingPhone) return;
+    let cancelled = false;
+    void getRegisteredPhoneNumber().then((number) => {
+      if (!cancelled) setPhone(number);
+    }).catch(() => {
+      if (!cancelled) setPhone(null);
+    });
+    return () => { cancelled = true; };
+  }, [editingPhone]);
+
+  return (
+    <View>
+      <Card>
+        <Text style={styles.cardTitle}>Registered phone</Text>
+        {phone ? <Text style={styles.cardBody}>{phone}</Text> : null}
+        <SecondaryButton label="Change phone number" onPress={() => setEditingPhone(true)} />
+      </Card>
+      <Card><Text style={styles.cardTitle}>Speaker output</Text><Text style={styles.cardBody}>Translated speech plays through the device speaker during an active conversation.</Text></Card>
+      <Card><Text style={styles.cardTitle}>Realtime audio protection</Text><Text style={styles.cardBody}>Noise handling, echo protection, and automatic reconnection remain enabled to protect two-way interpretation.</Text></Card>
+      {editingPhone ? (
+        <Modal animationType="slide" onRequestClose={closePhoneEditor} visible>
+          <SafeAreaProvider>
+            <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }}>
+              <RegistrationForm onCancel={closePhoneEditor} onComplete={closePhoneEditor} />
+            </SafeAreaView>
+          </SafeAreaProvider>
+        </Modal>
+      ) : null}
+    </View>
+  );
 }
 
 function LanguagesContent() {
