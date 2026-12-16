@@ -10,13 +10,10 @@ import {
 } from '@reign/phone-engine';
 
 import phone from '../../phone.config';
+import { Signup } from './signup/Signup';
 
 export function PhoneScreen() {
   const [profile, setProfile] = useState<CallingProfile | null>(null);
-  const [firstName, first] = useState('');
-  const [lastName, last] = useState('');
-  const [email, setEmail] = useState('');
-  const [registrationPhone, setRegistrationPhone] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [callerLanguage, setCallerLanguage] = useState<CallLanguage>('English');
@@ -50,19 +47,13 @@ export function PhoneScreen() {
     <TextInput accessibilityLabel={label} placeholder={label} value={value} onChangeText={change}
       keyboardType={keyboardType} autoCapitalize="none" style={{ borderWidth: 1, padding: 10 }} />;
 
+  if (online && !profile) return <Signup busy={busy} error={error}
+    onRegister={input => run(async () => setProfile(await registerPhone(input)))} />;
+
   return <SafeAreaView style={{ flex: 1, backgroundColor: phone.colors.background }}>
     <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }} keyboardShouldPersistTaps="handled">
       <Text style={{ color: phone.colors.text, fontSize: 22 }}>{phone.name}</Text>
       {!online && <Text>Phone backend setup is pending.</Text>}
-      {online && !profile && <>
-        {field('First name', firstName, first)}
-        {field('Last name', lastName, last)}
-        {field('Email', email, setEmail, 'email-address')}
-        {field('Phone including country code', registrationPhone, setRegistrationPhone, 'phone-pad')}
-        <Button title="Register for Helux" disabled={busy} onPress={() => run(async () => {
-          setProfile(await registerPhone({ firstName, lastName, phone: registrationPhone, email }));
-        })} />
-      </>}
       {profile && <>
         <Text>{profile.displayName} · {profile.phoneE164}</Text>
         <Button title="Enable incoming push" disabled={busy} onPress={() => run(registerIncomingCallPush)} />
