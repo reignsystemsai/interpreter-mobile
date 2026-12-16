@@ -18,8 +18,12 @@
       "autoIncrement": true
     },
     "android-apk-helux": {
-      "extends": "android-apk",
-      "channel": "helux-android"
+      "distribution": "internal",
+      "environment": "production",
+      "autoIncrement": true,
+      "android": {
+        "buildType": "apk"
+      }
     }
   },
   "cli": {
