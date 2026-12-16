@@ -1,0 +1,37 @@
+const phone = require('./phone.config');
+
+module.exports = {
+  name: phone.name,
+  slug: phone.slug,
+  owner: phone.expo.owner || undefined,
+  scheme: phone.appId,
+  version: '1.0.0',
+  icon: phone.artwork.icon,
+  ios: {
+    bundleIdentifier: phone.bundleId,
+    infoPlist: {
+      NSMicrophoneUsageDescription: 'Allow microphone access during calls.',
+      NSCameraUsageDescription: 'Allow camera access during video calls.',
+      UIBackgroundModes: ['audio', 'remote-notification'],
+    },
+  },
+  android: {
+    package: phone.androidPackage,
+    adaptiveIcon: { foregroundImage: phone.artwork.adaptiveForeground, backgroundColor: phone.artwork.navy },
+    googleServicesFile: phone.androidGoogleServicesFile || undefined,
+    permissions: ['android.permission.RECORD_AUDIO', 'android.permission.CAMERA',
+      'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.POST_NOTIFICATIONS'],
+    blockedPermissions: ['android.permission.WRITE_CONTACTS'],
+  },
+  plugins: [
+    'expo-dev-client',
+    ['expo-splash-screen', { image: phone.artwork.icon, imageWidth: 220, resizeMode: 'contain', backgroundColor: phone.artwork.navy }],
+    'expo-secure-store',
+    ['expo-contacts', { contactsPermission: 'Allow access to contacts so you can call them from this app.' }],
+    ['expo-notifications', { color: phone.colors.accent }],
+    ['@livekit/react-native-expo-plugin', { android: { audioType: 'communication' } }],
+    '@config-plugins/react-native-webrtc',
+    './native/withIncomingCalls',
+  ],
+  extra: { ...(phone.expo.projectId ? { eas: { projectId: phone.expo.projectId } } : {}) },
+};
