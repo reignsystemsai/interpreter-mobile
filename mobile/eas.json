@@ -16,6 +16,13 @@
         "buildType": "apk"
       }
     },
+    "speaktele-apk": {
+      "distribution": "internal",
+      "environment": "preview",
+      "android": {
+        "buildType": "apk"
+      }
+    },
     "production": {
       "environment": "preview",
       "env": {
