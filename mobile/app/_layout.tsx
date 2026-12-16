@@ -8,14 +8,16 @@ import { AuthProvider } from '../src/features/account/AuthProvider';
 import { CallOverlay } from '../src/features/calling/CallOverlay';
 import { ContactsProvider } from '../src/features/contacts/ContactsProvider';
 import { LanguagePreferencesProvider } from '../src/features/languages/LanguagePreferencesProvider';
+import { RegistrationGate } from '../src/features/calling/RegistrationGate';
 
 registerGlobals();
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <LanguagePreferencesProvider>
-        <ContactsProvider>
+    <RegistrationGate>
+      <AuthProvider>
+        <LanguagePreferencesProvider>
+          <ContactsProvider>
             <CallOverlay />
             <StatusBar backgroundColor="#FFFFFF" style="dark" />
             <Stack
@@ -25,8 +27,9 @@ export default function RootLayout() {
                 headerShown: false,
               }}
             />
-        </ContactsProvider>
-      </LanguagePreferencesProvider>
-    </AuthProvider>
+          </ContactsProvider>
+        </LanguagePreferencesProvider>
+      </AuthProvider>
+    </RegistrationGate>
   );
 }
