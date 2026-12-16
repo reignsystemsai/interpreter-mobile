@@ -1,0 +1,270 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { type CallingProfile } from '@reign/phone-engine';
+import { phoneRpc } from '@reign/phone-engine/src/services/supabase';
+import { BlurView } from 'expo-blur';
+import * as Clipboard from 'expo-clipboard';
+import { randomUUID } from 'expo-crypto';
+import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import {
+  Animated, AppState, Easing, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  useWindowDimensions,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useHeluxTheme } from '../theme';
+import { rewriteText, sendPlainText } from '../workspace/helixCore';
+import { loadThread, saveThread } from './threadStore';
+
+/*
+ * HELUX texting lives on one floating, borderless frosted-glass panel (Helux shrinks to the top-left once and
+ * stays there until the X, "Helux" or "home"). It shows only the newest bubbles: as their message comes in,
+ * each sentence lands as its own bubble and older ones drift up out of the way. The ⌄ arrow expands the glass
+ * for the whole conversation and more typing room. The keyboard is the phone's own keyboard.
+ */
+
+const ink = '#FFFFFF';
+const soft = 'rgba(255,255,255,0.62)';
+const faint = 'rgba(255,255,255,0.38)';
+const EMOJI = '😀😂😍🥰😎🤔😅😭🙏👍👏🙌🔥💯🎉❤️💙✨🏡🔑📞📅✅👀😴🤝💪🙂😉🤩🥳😬😇'.match(/./gu) ?? [];
+const LANGS = ['Spanish', 'English', 'French', 'Portuguese', 'Haitian Creole'];
+
+type Bubble = { id: string; text: string; mine: boolean; at: string };
+export type GlassChatHandle = { send: () => Promise<boolean> };
+
+/** "Hey! Are you coming? I'll be there at 6." → three bubbles, the way people pause when they type. */
+function sentences(id: string, body: string, mine: boolean, at: string): Bubble[] {
+  const parts = body.match(/[^.!?\n]+[.!?]*|\n/g)?.map(p => p.trim()).filter(Boolean) ?? [body];
+  return parts.map((text, i) => ({ id: `${id}:${i}`, text, mine, at }));
+}
+
+function Rise({ children, mine }: { children: React.ReactNode; mine: boolean }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.timing(v, { toValue: 1, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [v]);
+  return <Animated.View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '84%', opacity: v,
+    transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }] }}>{children}</Animated.View>;
+}
+
+export const GlassChat = forwardRef<GlassChatHandle, {
+  profile: CallingProfile; to?: { name: string; phone: string }; draft: string; live: string; hint?: string; status?: string;
+  normalize: (raw: string) => string; onDraft: (text: string) => void; onSent: () => void; onClose: () => void;
+  onListen: () => void;
+}>(function GlassChat({ profile, to, draft, live, hint, status: outside, normalize, onDraft, onSent, onClose, onListen }, ref) {
+  const theme = useHeluxTheme();
+  const safe = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const destination = useMemo(() => { if (!to?.phone) return ''; try { return normalize(to.phone); } catch { return to.phone; } }, [to?.phone, normalize]);
+  const [peer, setPeer] = useState<string | null | undefined>(undefined);
+  const [history, setHistory] = useState<Bubble[]>([]);
+  const [shown, setShown] = useState<Bubble[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  const [drawer, setDrawer] = useState<null | 'tools' | 'emoji' | 'translate'>(null);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [attach, setAttach] = useState<{ uri: string; label: string } | null>(null);
+  const [keyboard, setKeyboard] = useState(0);
+  const input = useRef<TextInput>(null);
+  const scroller = useRef<ScrollView>(null);
+  const queue = useRef<Bubble[]>([]);
+
+  // Gentle float.
+  const drift = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(drift, { toValue: 1, duration: 3200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      Animated.timing(drift, { toValue: 0, duration: 3200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+    ]));
+    loop.start(); return () => loop.stop();
+  }, [drift]);
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', e => setKeyboard(e.endCoordinates.height));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboard(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+
+  // Who they are: Helux (private texts) or a regular phone (SMS).
+  useEffect(() => {
+    if (!destination) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const { data } = await phoneRpc('resolve_speak_device', { p_phone: destination });
+        if (alive) setPeer(typeof data === 'string' && data !== profile.deviceId ? data : null);
+      } catch { if (alive) setPeer(null); }
+    })();
+    return () => { alive = false; };
+  }, [destination, profile.deviceId]);
+
+  // Load the conversation; new incoming messages arrive sentence by sentence.
+  const seen = useRef(new Set<string>());
+  const first = useRef(true);
+  const refresh = useCallback(async () => {
+    if (!destination || peer === undefined) return;
+    const local = loadThread(destination).sms.map(m => ({ id: m.id, body: m.body, mine: m.mine, at: m.at }));
+    let remote: { id: string; body: string; mine: boolean; at: string }[] = [];
+    if (peer) {
+      const { data } = await phoneRpc('list_text_thread', { p_device_id: profile.deviceId, p_peer_id: peer, p_before_id: null });
+      if (Array.isArray(data)) remote = (data as { id: string; sender_device_id: string; body: string; created_at: string }[])
+        .map(m => ({ id: m.id, body: m.body, mine: m.sender_device_id === profile.deviceId, at: m.created_at }));
+    }
+    const all = [...remote, ...local].sort((a, b) => a.at.localeCompare(b.at));
+    const bubbles = all.flatMap(m => sentences(m.id, m.body, m.mine, m.at));
+    setHistory(bubbles);
+    const fresh = all.filter(m => !seen.current.has(m.id));
+    fresh.forEach(m => seen.current.add(m.id));
+    if (first.current) { first.current = false; setShown(bubbles.slice(-3)); return; }
+    for (const m of fresh) queue.current.push(...sentences(m.id, m.body, m.mine, m.at));
+  }, [destination, peer, profile.deviceId]);
+  useEffect(() => {
+    void refresh();
+    const t = setInterval(() => { if (AppState.currentState === 'active') void refresh(); }, 3500);
+    return () => clearInterval(t);
+  }, [refresh]);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const next = queue.current.shift();
+      if (next) setShown(s => [...s, next].slice(-4));
+    }, 650);
+    return () => clearInterval(t);
+  }, []);
+
+  async function deliver(body: string) {
+    if (!destination) throw new Error('Who is it to?');
+    if (peer) await phoneRpc('send_text', { p_device_id: profile.deviceId, p_peer_id: peer, p_message_id: randomUUID(), p_body: body });
+    else {
+      await sendPlainText(destination, body);
+      const t = loadThread(destination);
+      saveThread(destination, { ...t, sms: [...t.sms, { id: randomUUID(), body, at: new Date().toISOString(), mine: true, kind: 'sms' }] });
+    }
+    await refresh();
+  }
+  const send = async () => {
+    const body = [draft.trim(), attach ? `📎 ${attach.label}` : ''].filter(Boolean).join('\n');
+    if (!body || busy) return false;
+    setBusy(true); setStatus('');
+    try { await deliver(body); onDraft(''); setAttach(null); onSent(); return true; }
+    catch (problem) { setStatus(problem instanceof Error ? problem.message : 'Not sent. Try again.'); return false; }
+    finally { setBusy(false); }
+  };
+  useImperativeHandle(ref, () => ({ send }));
+
+  const add = (text: string) => onDraft(draft ? `${draft} ${text}` : text);
+  const pickImage = async () => {
+    setDrawer(null);
+    if (!(await ImagePicker.requestMediaLibraryPermissionsAsync()).granted) return;
+    const r = await ImagePicker.launchImageLibraryAsync({ quality: .8, mediaTypes: ['images', 'videos'] });
+    if (!r.canceled && r.assets[0]) setAttach({ uri: r.assets[0].uri, label: r.assets[0].fileName ?? 'Photo' });
+  };
+  const takePhoto = async () => {
+    setDrawer(null);
+    if (!(await ImagePicker.requestCameraPermissionsAsync()).granted) return;
+    const r = await ImagePicker.launchCameraAsync({ quality: .8 });
+    if (!r.canceled && r.assets[0]) setAttach({ uri: r.assets[0].uri, label: 'Photo' });
+  };
+  const pickFile = async () => {
+    setDrawer(null);
+    const r = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+    if (!r.canceled && r.assets[0]) setAttach({ uri: r.assets[0].uri, label: r.assets[0].name });
+  };
+  const location = async () => {
+    setDrawer(null);
+    if ((await Location.requestForegroundPermissionsAsync()).status !== 'granted') return;
+    const p = await Location.getCurrentPositionAsync({});
+    add(`📍 https://maps.google.com/?q=${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}`);
+  };
+  const magic = async () => { setDrawer(null); if (!draft.trim()) return; setStatus('Polishing…'); onDraft(await rewriteText(draft, 'magic')); setStatus(''); };
+  const translate = async (lang: string) => { setDrawer(null); if (!draft.trim()) return; setStatus(`Translating to ${lang}…`); onDraft(await rewriteText(draft, `translate:${lang}`)); setStatus(''); };
+  const paste = async () => { setDrawer(null); const t = await Clipboard.getStringAsync(); if (t) add(t); };
+  const toggle = (which: 'tools' | 'emoji') => {
+    if (drawer === which) { setDrawer(null); input.current?.focus(); } else { Keyboard.dismiss(); setDrawer(which); }
+  };
+
+  const TOOLS: [string, string, () => void][] = [
+    ['images', 'Gallery', () => { void pickImage(); }], ['camera', 'Camera', () => { void takePhoto(); }],
+    ['happy', 'GIFs & stickers', () => setDrawer('emoji')], ['color-wand', 'Magic Compose', () => { void magic(); }],
+    ['language', 'Translate', () => setDrawer('translate')], ['clipboard', 'Paste', () => { void paste(); }],
+    ['document-attach', 'Files', () => { void pickFile(); }], ['location', 'Location', () => { void location(); }],
+  ];
+
+  // Size: compact shows the newest bubbles; expanded shows the whole conversation.
+  // Above the keyboard when typing; otherwise just above the plus (which stays in its spot).
+  const bottom = keyboard ? keyboard + 14 : Math.max(safe.bottom + 4, 76) + 54;
+  const top = expanded ? safe.top + 64 : undefined;
+  const bubbles = expanded ? history : shown;
+  const message = status || outside || '';
+
+  return <Animated.View style={[g.wrap, { bottom, top, transform: [{ translateY: drift.interpolate({ inputRange: [0, 1], outputRange: [0, -5] }) }] }]}>
+    <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.06)' }]} />
+    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 4, paddingTop: 8, paddingHorizontal: 8 }}>
+      <Pressable onPress={() => setExpanded(e => !e)} hitSlop={10} style={{ padding: 4 }} accessibilityLabel={expanded ? 'Show less' : 'Show the whole conversation'}>
+        <Ionicons name={expanded ? 'chevron-down' : 'chevron-up'} size={22} color={soft} />
+      </Pressable>
+      <Pressable onPress={onClose} hitSlop={10} style={{ padding: 4 }} accessibilityLabel="Close">
+        <Ionicons name="close" size={22} color={soft} />
+      </Pressable>
+    </View>
+    <ScrollView ref={scroller} style={expanded ? { flex: 1 } : { maxHeight: Math.min(220, height * .26) }}
+      contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 6, gap: 6 }}
+      onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}>
+      {!to && <Text style={g.prompt}>{live || hint || 'Who is it to?'}</Text>}
+      {bubbles.map(b => <Rise key={b.id} mine={b.mine}>
+        <View style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, borderBottomRightRadius: b.mine ? 6 : 18,
+          borderBottomLeftRadius: b.mine ? 18 : 6, backgroundColor: b.mine ? `rgba(${theme.rgb},0.85)` : 'rgba(255,255,255,0.14)' }}>
+          <Text style={{ color: ink, fontSize: 16, lineHeight: 21, fontFamily: 'InterRegular' }}>{b.text}</Text>
+        </View>
+      </Rise>)}
+    </ScrollView>
+    {!!message && <Text style={g.status}>{message}</Text>}
+    {attach && <View style={g.attach}>
+      {/\.(jpe?g|png|heic|webp|gif)$/i.test(attach.uri) ? <Image source={{ uri: attach.uri }} style={{ width: 36, height: 36, borderRadius: 8 }} />
+        : <Ionicons name="document" size={24} color={ink} />}
+      <Text style={{ color: ink, flex: 1 }} numberOfLines={1}>{attach.label}</Text>
+      <Pressable onPress={() => setAttach(null)}><Ionicons name="close" size={18} color={soft} /></Pressable>
+    </View>}
+    {to && <View style={g.composer}>
+      <Pressable onPress={() => toggle('tools')} style={[g.round, drawer === 'tools' && { backgroundColor: theme.accent }]} accessibilityLabel="More">
+        <Ionicons name={drawer === 'tools' ? 'close' : 'add'} size={22} color={ink} />
+      </Pressable>
+      <View style={g.field}>
+        <TextInput ref={input} value={live || draft} onChangeText={onDraft} onFocus={() => setDrawer(null)} multiline
+          placeholder="Message" placeholderTextColor={faint} style={g.input} />
+        <Pressable onPress={() => toggle('emoji')} style={{ padding: 7 }} accessibilityLabel="Emoji">
+          <Ionicons name={drawer === 'emoji' ? 'text' : 'happy-outline'} size={21} color={soft} />
+        </Pressable>
+      </View>
+      {draft.trim() || attach
+        ? <Pressable onPress={() => { void send(); }} disabled={busy} style={[g.round, { backgroundColor: theme.accent, opacity: busy ? .5 : 1 }]} accessibilityLabel="Send">
+          <Ionicons name="arrow-up" size={20} color={ink} /></Pressable>
+        : <Pressable onPress={onListen} style={g.round} accessibilityLabel="Speak your message"><Ionicons name="mic" size={19} color={ink} /></Pressable>}
+    </View>}
+    {drawer === 'tools' && <View style={g.tools}>
+      {TOOLS.map(([icon, label, fn]) => <Pressable key={label} onPress={fn} style={{ width: '25%', alignItems: 'center', paddingVertical: 8, gap: 5 }}>
+        <View style={g.tool}><Ionicons name={icon as 'add'} size={21} color={ink} /></View>
+        <Text style={{ color: soft, fontSize: 11, textAlign: 'center' }} numberOfLines={1}>{label}</Text>
+      </Pressable>)}
+    </View>}
+    {drawer === 'emoji' && <ScrollView style={{ maxHeight: 200 }} contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', padding: 6 }}>
+      {EMOJI.map((e, i) => <Pressable key={i} onPress={() => onDraft(draft + e)} style={{ width: '12.5%', alignItems: 'center', paddingVertical: 6 }}>
+        <Text style={{ fontSize: 26 }}>{e}</Text></Pressable>)}
+    </ScrollView>}
+    {drawer === 'translate' && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12 }}>
+      {LANGS.map(l => <Pressable key={l} onPress={() => { void translate(l); }} style={g.chip}><Text style={{ color: ink }}>{l}</Text></Pressable>)}
+    </View>}
+  </Animated.View>;
+});
+
+const g = StyleSheet.create({
+  wrap: { position: 'absolute', left: 14, right: 14, borderRadius: 28, overflow: 'hidden', paddingBottom: 10 },
+  prompt: { color: soft, fontSize: 20, fontFamily: 'InterRegular', paddingVertical: 10 },
+  status: { color: soft, fontSize: 12.5, textAlign: 'center', paddingVertical: 4 },
+  attach: { marginHorizontal: 12, marginTop: 4, padding: 8, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)', flexDirection: 'row', alignItems: 'center', gap: 10 },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingHorizontal: 10, paddingTop: 8 },
+  round: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
+  field: { flex: 1, minHeight: 38, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.1)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 12, paddingRight: 2 },
+  input: { flex: 1, color: '#FFFFFF', fontSize: 16, maxHeight: 110, paddingVertical: 8, fontFamily: 'InterRegular' },
+  tools: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 6, paddingTop: 8 },
+  tool: { width: 46, height: 46, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' },
+  chip: { paddingHorizontal: 14, height: 36, borderRadius: 18, justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
+});

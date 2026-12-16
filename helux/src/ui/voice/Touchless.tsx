@@ -52,7 +52,7 @@ function Say({ children }: PropsWithChildren) {
   return <Text style={g.say}>{children}</Text>;
 }
 
-export type TextFlow = { kind: 'text'; step: 'to' | 'body' | 'confirm' | 'sent'; to?: { name: string; phone: string };
+export type TextFlow = { kind: 'text'; step: 'to' | 'body' | 'confirm' | 'sent' | 'chat'; to?: { name: string; phone: string };
   body: string; live: string; status?: string; demo?: boolean };
 export type EmailFlow = { kind: 'email'; step: 'to' | 'subject' | 'body' | 'confirm' | 'sent'; to: string; subject: string;
   body: string; live: string; status?: string };

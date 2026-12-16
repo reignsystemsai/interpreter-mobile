@@ -19,13 +19,6 @@ export function HomeScreen({ docked, intro, mic, speaking, level, onListen, onAg
     intro, talking: mic || speaking, level, dock: docked,
   }}>
     {!docked && <HomeGlance />}
-    <View style={[styles.center, { bottom: bottom(76) }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Open Helux menu" onPress={onMenu} hitSlop={16}
-        style={({ pressed }) => ({ padding: 6, opacity: pressed ? .6 : 1 })}>
-        <Ionicons name="add" size={36} color="rgba(255,255,255,0.88)"
-          style={{ textShadowColor: 'rgba(255,255,255,0.3)', textShadowRadius: 4 }} />
-      </Pressable>
-    </View>
   </Backdrop>;
 }
 
@@ -44,9 +37,6 @@ export function AgentsScreen({ onMenu, onRecent, onInbox, onCompose, onEmail, on
       </View>
       <Action onPress={onInbox}>Text inbox</Action>
       <Action onPress={onReport}>Agents report</Action>
-    </View>
-    <View style={[styles.center, { bottom: bottom(30) }]}>
-      <TileButton icon="add" size={48} label="Menu" onPress={onMenu} />
     </View>
   </Backdrop>;
 }

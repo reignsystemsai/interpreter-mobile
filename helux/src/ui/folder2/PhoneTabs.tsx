@@ -69,10 +69,6 @@ export function RecentsScreen({ openMenu, listening, calls, details, onCallback,
         }} />
     </View>
     <VoiceBar openMenu={openMenu} active={listening} />
-    <Pressable accessibilityRole="button" accessibilityLabel="Open Helux menu" onPress={openMenu}
-      style={[styles.center, { bottom: bottom(30), left: '50%', right: 'auto', marginLeft: -28, width: 56, height: 56 }]}>
-      <Ionicons name="add" size={35} color="#FFF" />
-    </Pressable>
   </Backdrop>;
 }
 
@@ -87,7 +83,7 @@ export function KeypadScreen({ openMenu, listening, keypad, onCall, onAddContact
   const theme = useHeluxTheme();
   const keySize = 76 * scale;
   return <Backdrop>
-    <View style={[styles.center, { top: top(150), gap: 2, paddingHorizontal: 14 }]}>
+    <View style={[styles.center, { top: top(132), gap: 2, paddingHorizontal: 14 }]}>
       <Copy title size={34 * scale} color="#FFF" lines={1} style={{ letterSpacing: 1.2, minHeight: 42 * scale }}>
         {formatIncompletePhoneNumber(keypad.number, 'US') || keypad.number}
       </Copy>
@@ -95,7 +91,7 @@ export function KeypadScreen({ openMenu, listening, keypad, onCall, onAddContact
         <Copy size={13} color={keypad.number ? theme.light : muted}>Add to contacts</Copy>
       </Pressable>
     </View>
-    <View style={[styles.center, { top: top(262) }]}>
+    <View style={[styles.center, { top: top(232) }]}>
       <View style={{ width: 276 * scale, flexDirection: 'row', flexWrap: 'wrap',
         justifyContent: 'space-between', rowGap: 18 * scale }}>
         {DIAL_KEYS.filter(key => key !== '+').map(key => <Pressable key={key} accessibilityRole="button"
@@ -109,7 +105,7 @@ export function KeypadScreen({ openMenu, listening, keypad, onCall, onAddContact
         </Pressable>)}
       </View>
     </View>
-    <View style={[styles.center, { top: top(690), flexDirection: 'row', gap: 15 }]}>
+    <View style={[styles.center, { top: top(612), flexDirection: 'row', gap: 15 }]}>
       <View style={{ width: 45 }} />
       <TileButton label="Call" icon="call" size={74 * scale} disabled={disabled} onPress={onCall}
         onLongPress={onOptions} hideLabel />
@@ -156,7 +152,7 @@ export function SettingsScreen({ openMenu, listening, profile, preferences, upda
   const preferred = preferences.preferredName || profile?.firstName || 'Helux';
   return <Backdrop>
     <ScrollView style={{ marginTop: top(104) }} contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 18,
-      paddingBottom: bottom(28) }} keyboardShouldPersistTaps="handled">
+      paddingBottom: bottom(130) }} keyboardShouldPersistTaps="handled">
       <Label style={{ marginLeft: 4, marginBottom: 10 }}>SETTINGS</Label>
       {profile && <Pressable accessibilityRole="button" accessibilityLabel="Edit preferred name"
         onPress={onProfile} style={[styles.row, styles.glass, { gap: 14, padding: 14 }]}>
