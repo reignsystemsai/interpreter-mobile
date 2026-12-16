@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHeluxTheme } from '../theme';
 import { rewriteText, sendPlainText } from '../workspace/helixCore';
 import { loadThread, saveThread } from './threadStore';
-import { FILE, MEMO, mediaIn, PHOTO, uploadMedia } from './media';
+import { deleteVanishUploads, FILE, MEMO, mediaIn, PHOTO, uploadMedia, VANISH } from './media';
 import { FloatingKeyboard, KEYBOARD_HEIGHT } from './FloatingKeyboard';
 import { PLUS_ZONE } from './HeluxPlus';
 
@@ -33,7 +33,7 @@ const faint = 'rgba(255,255,255,0.38)';
 const EMOJI = '😀😂😍🥰😎🤔😅😭🙏👍👏🙌🔥💯🎉❤️💙✨🏡🔑📞📅✅👀😴🤝💪🙂😉🤩🥳😬😇'.match(/./gu) ?? [];
 const LANGS = ['Spanish', 'English', 'French', 'Portuguese', 'Haitian Creole'];
 
-type Bubble = { id: string; text: string; mine: boolean; at: string };
+type Bubble = { id: string; text: string; mine: boolean; at: string; vanish?: boolean };
 export type GlassChatHandle = {
   send: () => Promise<boolean>; recent: () => string;
   /** Helux reads back: scroll up through the conversation until stopReading(). */
@@ -43,10 +43,12 @@ export type GlassChatHandle = {
 };
 
 /** "Hey! Are you coming? I'll be there at 6." → three bubbles, the way people pause when they type. */
-function sentences(id: string, body: string, mine: boolean, at: string): Bubble[] {
-  if (mediaIn(body)) return [{ id: `${id}:0`, text: body, mine, at }];
+function sentences(id: string, raw: string, mine: boolean, at: string): Bubble[] {
+  const vanish = raw.startsWith(VANISH);
+  const body = vanish ? raw.slice(VANISH.length) : raw;
+  if (mediaIn(body)) return [{ id: `${id}:0`, text: body, mine, at, vanish }];
   const parts = body.match(/[^.!?\n]+[.!?]*|\n/g)?.map(p => p.trim()).filter(Boolean) ?? [body];
-  return parts.map((text, i) => ({ id: `${id}:${i}`, text, mine, at }));
+  return parts.map((text, i) => ({ id: `${id}:${i}`, text, mine, at, vanish }));
 }
 
 function Rise({ children, mine, onLayout, dim }: { children: React.ReactNode; mine: boolean; onLayout?: (e: LayoutChangeEvent) => void; dim?: number }) {
@@ -67,10 +69,12 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   drafts: string[]; draftsLoading: boolean; onPickDraft: (i: number) => void; onHelp: () => void;
   /** While Helux is helping, incoming bubbles wait and then resume. */
   paused?: boolean;
+  /** Disappearing mode for this conversation (from the plus menu). */
+  vanish?: boolean;
   /** Helux is reading back: hide the controls, give the messages the lower screen, light the one he's on. */
   helpRead?: boolean;
 }>(function GlassChat({ profile, to, draft, live, hint, status: outside, normalize, onDraft, onSent, onClose, onListen,
-  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard, onSearch, drafts, draftsLoading, onPickDraft, onHelp, paused, helpRead }, ref) {
+  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard, onSearch, drafts, draftsLoading, onPickDraft, onHelp, paused, helpRead, vanish }, ref) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -94,16 +98,32 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     const next = t.starred.includes(id) ? t.starred.filter(s => s !== id) : [...t.starred, id];
     saveThread(destination, { ...t, starred: next }); setStarred(next);
   };
-  const [disappear, setDisappear] = useState<number | undefined>(undefined);
-  useEffect(() => { if (destination) setDisappear(loadThread(destination).disappearHours); }, [destination]);
-  const DURATIONS = [24, 24 * 7, 24 * 90];
-  const setTimer = (hours: number | undefined) => {
-    setDisappear(hours);
-    if (destination) saveThread(destination, { ...loadThread(destination), disappearHours: hours });
-    setStatus(hours ? `Disappearing messages on — ${hours === 24 ? '24 hours' : hours === 168 ? '7 days' : '90 days'}` : 'Disappearing messages off — messages save');
-    setTimeout(() => setStatus(''), 2200);
-    void refresh();
+  // Disappearing mode (switched on from the plus menu): each bubble stays ~6 s (photos 10 s), floats up and is gone.
+  // Closing the conversation deletes those messages from the server, on both phones. Normal texts always save.
+  const vanishRef = useRef(false);
+  vanishRef.current = !!vanish;
+  const gone = useRef<Set<string>>(new Set());
+  const [goneTick, setGoneTick] = useState(0);
+  useEffect(() => { if (destination) gone.current = new Set(loadThread(destination).gone ?? []); }, [destination]);
+  const vanishLater = (b: Bubble) => {
+    if (!b.vanish || gone.current.has(b.id)) return;
+    setTimeout(() => {
+      gone.current.add(b.id); setGoneTick(t => t + 1);
+      if (destination) saveThread(destination, { ...loadThread(destination), gone: [...gone.current].slice(-500) });
+    }, mediaIn(b.text)?.kind === 'photo' ? 10000 : 6000);
   };
+  const vanished = useRef(false);
+  const endVanish = useCallback(async () => {
+    if (vanished.current || !peer) return;
+    const any = history.some(b => b.vanish) || vanishRef.current;
+    if (!any) return;
+    vanished.current = true;
+    try { await phoneRpc('vanish_thread', { p_device_id: profile.deviceId, p_peer_id: peer }); } catch { /* the server's 1-day safety net still clears them */ }
+    await deleteVanishUploads();
+  }, [peer, history, profile.deviceId]);
+  const endRef = useRef(endVanish); endRef.current = endVanish;
+  useEffect(() => () => { void endRef.current(); }, []);
+  useEffect(() => { if (vanish) { vanished.current = false; setStatus('Disappearing mode on — messages vanish after they’re read and are deleted when you close'); setTimeout(() => setStatus(''), 3500); } }, [vanish]);
   const openKb = (open: boolean) => { setKbOpen(open); onKeyboard(open); if (open) { setDrawer(null); setReading(false); } };
   useEffect(() => () => onKeyboard(false), []);
   const blink = useRef(new Animated.Value(1)).current;
@@ -115,6 +135,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const scroller = useRef<ScrollView>(null);
   const queue = useRef<Bubble[]>([]);
   const pausedRef = useRef(false);
+  const lastReveal = useRef(0);
   // Read-back: Helux scrolls up through the conversation, lighting each message as he reads it.
   const pos = useRef<Record<string, { y: number; h: number }>>({});
   const offset = useRef(0);
@@ -165,20 +186,23 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       if (Array.isArray(data)) remote = (data as { id: string; sender_device_id: string; body: string; created_at: string }[])
         .map(m => ({ id: m.id, body: m.body, mine: m.sender_device_id === profile.deviceId, at: m.created_at }));
     }
-    // Messages save by default. With disappearing messages on, anything older than the timer is gone from this phone.
+    // Messages save by default, like any phone. Disappearing-mode ones are shown once, then gone.
     const prefs = loadThread(destination);
-    const cutoff = prefs.disappearHours ? Date.now() - prefs.disappearHours * 3600000 : 0;
-    if (cutoff && prefs.sms.some(m => new Date(m.at).getTime() < cutoff)) {
-      saveThread(destination, { ...prefs, sms: prefs.sms.filter(m => new Date(m.at).getTime() >= cutoff) });
-    }
     const newest = [...remote, ...local].map(m => m.at).sort().at(-1);
     if (newest && newest !== prefs.lastSeen) saveThread(destination, { ...loadThread(destination), lastSeen: newest });
-    const all = [...remote, ...local].filter(m => !cutoff || new Date(m.at).getTime() >= cutoff).sort((a, b) => a.at.localeCompare(b.at));
+    const all = [...remote, ...local].sort((a, b) => a.at.localeCompare(b.at));
     const bubbles = all.flatMap(m => sentences(m.id, m.body, m.mine, m.at));
     setHistory(bubbles);
     const fresh = all.filter(m => !seen.current.has(m.id));
     fresh.forEach(m => seen.current.add(m.id));
-    if (first.current) { first.current = false; return; }
+    if (first.current) {
+      first.current = false;
+      // Disappearing messages waiting when you open: they come in one at a time, then go.
+      const waiting = bubbles.filter(b => b.vanish && !b.mine && !gone.current.has(b.id));
+      queue.current.push(...waiting);
+      if (waiting.length) setHidden(h => [...h, ...waiting.map(b => b.id)]);
+      return;
+    }
     const add = fresh.flatMap(m => sentences(m.id, m.body, m.mine, m.at)).filter(b => !b.mine);
     queue.current.push(...add);
     if (add.length) setHidden(h => [...h, ...add.map(b => b.id)]);
@@ -193,14 +217,19 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   useEffect(() => {
     const t = setInterval(() => {
       if (pausedRef.current) return;
+      // Disappearing mode moves slower: each bubble gets about 6 seconds before the next one comes in.
+      if (queue.current[0]?.vanish && Date.now() - lastReveal.current < 6000) return;
       const next = queue.current.shift();
+      if (next) lastReveal.current = Date.now();
       if (next) setHidden(h => h.filter(id => id !== next.id));
     }, 650);
     return () => clearInterval(t);
   }, []);
 
-  async function deliver(body: string) {
+  async function deliver(raw: string) {
     if (!destination) throw new Error('Who is it to?');
+    if (vanishRef.current && !peer) throw new Error('Disappearing mode works with other Helux phones only.');
+    const body = vanishRef.current ? VANISH + raw : raw;
     if (peer) await phoneRpc('send_text', { p_device_id: profile.deviceId, p_peer_id: peer, p_message_id: randomUUID(), p_body: body });
     else {
       await sendPlainText(destination, body);
@@ -216,7 +245,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       if (attach) {
         setStatus('Uploading…');
         const ext = attach.label.split('.').pop() ?? (attach.image ? 'jpg' : 'bin');
-        const url = await uploadMedia(attach.uri, attach.type, ext);
+        const url = await uploadMedia(attach.uri, attach.type, ext, vanishRef.current);
         await deliver(attach.image ? `${PHOTO} ${url}` : `${FILE} ${attach.label} ${url}`);
         setAttach(null); setStatus('');
       }
@@ -324,7 +353,13 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const base = Math.max(safe.bottom, 8) + PLUS_ZONE - 18;
   const bottom = reading ? base + 16 : kbOpen ? base + KEYBOARD_HEIGHT - 6 : base + 24;
   const top = helpRead ? height * 0.47 : reading ? safe.top + 150 : undefined;
-  const bubbles = history.filter(b => !hidden.includes(b.id));
+  const bubbles = history.filter(b => !hidden.includes(b.id) && !(b.vanish && gone.current.has(b.id)));
+  void goneTick;
+  // Once a disappearing bubble is on screen, its clock starts.
+  const scheduled = useRef(new Set<string>());
+  useEffect(() => {
+    bubbles.forEach(b => { if (b.vanish && !scheduled.current.has(b.id)) { scheduled.current.add(b.id); vanishLater(b); } });
+  });
   const read = (on: boolean) => { setReading(on); if (on) { openKb(false); setDrawer(null); } };
   const message = status || outside || '';
 
@@ -339,20 +374,17 @@ export const GlassChat = forwardRef<GlassChatHandle, {
         <Ionicons name={voiceMode ? 'headset' : 'headset-outline'} size={15} color={ink} />
         <Text style={{ color: ink, fontSize: 12, fontFamily: 'InterSemibold' }}>{voiceMode ? 'Text mode on' : 'Text mode'}</Text>
       </Pressable>
-      <Pressable onPress={() => setTimer(disappear ? undefined : 24)}
-        onLongPress={() => setTimer(DURATIONS[(DURATIONS.indexOf(disappear ?? 0) + 1) % DURATIONS.length])}
-        hitSlop={10} style={{ flexDirection: 'row', alignItems: 'center', gap: 3, padding: 4, marginRight: 6 }}
-        accessibilityLabel={disappear ? 'Turn off disappearing messages' : 'Turn on disappearing messages'}>
-        <Ionicons name={disappear ? 'timer' : 'timer-outline'} size={19} color={disappear ? theme.light : soft} />
-        {!!disappear && <Text style={{ color: theme.light, fontSize: 11.5, fontFamily: 'InterSemibold' }}>{disappear === 24 ? '24h' : disappear === 168 ? '7d' : '90d'}</Text>}
-      </Pressable>
+      {!!vanish && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, padding: 4, marginRight: 6 }} accessibilityLabel="Disappearing mode is on">
+        <Ionicons name="timer" size={17} color={theme.light} />
+        <Text style={{ color: theme.light, fontSize: 11.5, fontFamily: 'InterSemibold' }}>Disappearing</Text>
+      </View>}
       <Pressable onPress={onHelp} hitSlop={10} style={{ padding: 4 }} accessibilityLabel="Help me respond">
         <Ionicons name="sparkles-outline" size={19} color={soft} />
       </Pressable>
       <Pressable onPress={onSearch} hitSlop={10} style={{ padding: 4 }} accessibilityLabel="Search messages">
         <Ionicons name="search" size={19} color={soft} />
       </Pressable>
-      <Pressable onPress={onClose} hitSlop={10} style={{ padding: 4 }} accessibilityLabel="Close">
+      <Pressable onPress={() => { void endVanish(); onClose(); }} hitSlop={10} style={{ padding: 4 }} accessibilityLabel="Close">
         <Ionicons name="close" size={22} color={soft} />
       </Pressable>
     </View>

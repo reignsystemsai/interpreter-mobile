@@ -7,6 +7,8 @@ export type ThreadPrefs = {
   notes: string[]; sms: LocalMessage[]; scheduled: { id: string; body: string; at: string }[];
   /** Disappearing messages: hours a message stays on this phone (off when unset). */
   disappearHours?: number;
+  /** Disappearing-mode messages already shown and gone from this phone (ids only). */
+  gone?: string[];
   /** Newest message time seen with this conversation open (for Unread). */
   lastSeen?: string;
 };

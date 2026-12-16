@@ -337,6 +337,9 @@ function HeluxWorkspace({ preferences, update }: {
 
   const closeFlow = () => setFlow(null);
   const chatRef = useRef<GlassChatHandle>(null);
+  // Disappearing mode: chosen from the plus menu; ends when the conversation closes.
+  const [vanish, setVanish] = useState(false);
+  useEffect(() => { if (flow?.kind !== 'text') setVanish(false); }, [flow?.kind]);
   // When the text (or email/call) glass closes, Helux takes the middle of the screen back — with his sound.
   const wasDocked = useRef(false);
   useEffect(() => {
@@ -881,7 +884,6 @@ function HeluxWorkspace({ preferences, update }: {
     || (!online ? 'Phone backend setup is pending.' : '');
   return <View style={{ flex: 1 }}>
     {screen}
-    {!callOpen && !(flow?.kind === 'contacts' && (flow.adding || flow.picked)) && <HeluxPlus onPress={openMenu} />}
     {places && !callOpen && <PlacesGlass places={places} onClose={() => setPlaces(null)} />}
     {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
       onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={closeHelp} />}
@@ -895,7 +897,7 @@ function HeluxWorkspace({ preferences, update }: {
       onSent={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'chat', body: '', live: '' } : f)}
       onListen={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '' } : f)}
       voiceMode={voiceMode} onVoiceMode={toggleVoiceMode} onRecording={setRecordingMemo} onKeyboard={setTyping} onSearch={() => setSearching(true)}
-      drafts={[]} draftsLoading={false} onPickDraft={pickDraft} paused={!!helping} helpRead={helping?.stage === 'reading'} onHelp={() => { void helpReply(true); }}
+      drafts={[]} draftsLoading={false} onPickDraft={pickDraft} paused={!!helping} helpRead={helping?.stage === 'reading'} vanish={vanish} onHelp={() => { void helpReply(true); }}
       onIncoming={texts => {
         if (!voiceModeRef.current) return;
         const who = flowRef.current?.kind === 'text' ? flowRef.current.to?.name.split(' ')[0] ?? 'They' : 'They';
@@ -955,13 +957,16 @@ function HeluxWorkspace({ preferences, update }: {
       <Action onPress={() => run(() => ClassicTranslationSwitch.accept())}>Accept translation</Action>
       <Action onPress={() => ClassicTranslationSwitch.decline()}>Decline translation</Action>
     </Sheet>}
+    {/* The plus is the way around the phone: same spot, on top of every screen. */}
+    {!callOpen && <HeluxPlus onPress={openMenu} />}
     {pane === 'menu' && <Sheet title="Helux" onClose={close}>
       <Action onPress={() => navigate('home')}>Home</Action>
       <Action onPress={() => navigate('agents')}>Calls · Texts · Email</Action>
       <Action onPress={() => navigate('recents')}>Recents</Action>
       <Action onPress={() => navigate('keypad')}>Keypad</Action>
       <Action onPress={() => navigate('settings')}>Settings</Action>
-      <Action onPress={() => { close(); openContacts(); }}>Contacts</Action>
+      <Action onPress={() => { close(); openContacts(); }}>Categories</Action>
+      <Action onPress={() => { setVanish(v => !v); close(); }}>{vanish ? 'Disappearing mode: on — turn off' : 'Disappearing mode'}</Action>
       <Action onPress={() => { close(); openContacts(flowRef.current?.kind === 'contacts' ? flowRef.current.category ?? 'favorites' : 'favorites', true); }}>Add contact</Action>
       <Action disabled={!canCall || !keypad.number} onPress={() => setPane('dial')}>Video or translator call</Action>
       <Action onPress={listen}>Speak a command</Action>

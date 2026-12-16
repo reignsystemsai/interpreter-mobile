@@ -6,19 +6,30 @@ import { File } from 'expo-file-system';
  * Uploads a photo, file or voice memo to the private "helux-media" bucket (the sender's own folder)
  * and returns a long-lived share link that goes into the text. Works for Helux and regular SMS.
  */
-export async function uploadMedia(uri: string, contentType: string, ext: string) {
+/** Disappearing mode: photos go to the sender's vanish folder with a 10-minute link, and are deleted when the conversation closes. */
+export const vanishUploads: string[] = [];
+export async function uploadMedia(uri: string, contentType: string, ext: string, vanish = false) {
   const supabase = getSupabase();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Sign in to Helux to send media.');
-  const path = `${user.id}/${new Date().toISOString().slice(0, 10)}/${randomUUID()}.${ext.replace(/^\./, '') || 'bin'}`;
+  const path = `${user.id}/${vanish ? 'vanish' : new Date().toISOString().slice(0, 10)}/${randomUUID()}.${ext.replace(/^\./, '') || 'bin'}`;
   const bytes = await new File(uri).bytes();
   const { error } = await supabase.storage.from('helux-media').upload(path, bytes, { contentType, upsert: false });
   if (error) throw new Error('Could not upload. Try again.');
-  const { data, error: linkError } = await supabase.storage.from('helux-media').createSignedUrl(path, 60 * 60 * 24 * 365);
+  const { data, error: linkError } = await supabase.storage.from('helux-media').createSignedUrl(path, vanish ? 600 : 60 * 60 * 24 * 365);
+  if (vanish) vanishUploads.push(path);
   if (linkError || !data?.signedUrl) throw new Error('Could not create the share link.');
   return data.signedUrl;
 }
 
+/** Delete this phone's disappearing photos from storage (called when a disappearing conversation closes). */
+export async function deleteVanishUploads() {
+  if (!vanishUploads.length) return;
+  const paths = vanishUploads.splice(0);
+  try { await getSupabase().storage.from('helux-media').remove(paths); } catch { vanishUploads.push(...paths); }
+}
+/** Marker that puts a message in disappearing mode (both phones show it briefly; the server deletes it at close). */
+export const VANISH = '⌁ ';
 export const MEMO = '🎤 Voice memo';
 export const PHOTO = '📷 Photo';
 export const FILE = '📎';

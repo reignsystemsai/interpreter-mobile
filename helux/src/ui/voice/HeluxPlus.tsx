@@ -8,7 +8,7 @@ export const PLUS_BOTTOM = 26;
 export const PLUS_ZONE = 64;
 export function HeluxPlus({ onPress }: { onPress: () => void }) {
   const { bottom } = useFrame();
-  return <View pointerEvents="box-none" style={[styles.center, { bottom: bottom(PLUS_BOTTOM), zIndex: 20 }]}>
+  return <View pointerEvents="box-none" style={[styles.center, { bottom: bottom(PLUS_BOTTOM), zIndex: 60 }]}>
     <Pressable accessibilityRole="button" accessibilityLabel="Open Helux menu" onPress={onPress} hitSlop={16}
       style={({ pressed }) => ({ padding: 6, opacity: pressed ? .6 : 1 })}>
       <Ionicons name="add" size={36} color="rgba(255,255,255,0.88)"
