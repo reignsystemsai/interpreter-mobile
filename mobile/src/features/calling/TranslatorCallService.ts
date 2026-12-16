@@ -3,7 +3,10 @@ import { AudioPresets, Room, RoomEvent, Track, type RemoteParticipant, type Remo
 import { Alert, Platform } from 'react-native';
 import InCallManager from 'react-native-incall-manager';
 
-import { cancelIncomingCallNotification, releaseIncomingCallLockScreen } from './IncomingCallNative';
+import {
+  cancelIncomingCallNotification, prepareActiveCallMicrophone, releaseIncomingCallLockScreen,
+  shouldHandleIncomingCallInApp, startActiveCall, stopActiveCall,
+} from './IncomingCallNative';
 import { authenticatedRequest } from '../../services/api';
 import { supabase } from '../../services/supabase';
 import { recordRecentCall, requestPhoneOpen } from '../phone/PhoneActivityStore';
@@ -36,11 +39,11 @@ class TranslatorCallController {
   startPolling(isHandoffPending: () => boolean = () => false) {
     let active = true;
     const poll = async () => {
-      if (!active || isHandoffPending() || this.state.status !== 'idle') return;
+      if (!active || isHandoffPending() || this.state.status !== 'idle' || !shouldHandleIncomingCallInApp()) return;
       const identity = await getLocalCallableIdentity();
       if (!identity) return;
       const result = await authenticatedRequest<CallResponse>(`/api/translator-calls/incoming?deviceId=${encodeURIComponent(identity.deviceId)}`).catch(() => null);
-      if (result?.call && active && !isHandoffPending() && this.state.status === 'idle') this.receiveIncoming(result.call);
+      if (result?.call && active && shouldHandleIncomingCallInApp() && !isHandoffPending() && this.state.status === 'idle') this.receiveIncoming(result.call);
     };
     void poll();
     this.incomingTimer = setInterval(() => void poll(), 750);
@@ -106,7 +109,8 @@ class TranslatorCallController {
       const token = await authenticatedRequest<TokenResponse>(`/api/translator-calls/${callId}/answer`, { method: 'POST', body: JSON.stringify({ deviceId: identity.deviceId }) });
       await this.connectRoom(callId, 'recipient', token);
     } catch (error) {
-      await this.finish();
+      if (!this.isCurrentCall(callId)) return;
+      await this.endWithStatus('ended');
       throw error;
     }
   }
@@ -154,7 +158,12 @@ class TranslatorCallController {
     }
   }
 
+  private isCurrentCall(callId: string) {
+    return this.state.callId === callId && this.state.status !== 'ended';
+  }
+
   private async connectRoom(callId: string, role: Exclude<CallRole, null>, token: TokenResponse) {
+    if (this.state.callId !== callId || this.state.status !== 'connecting') return;
     const room = new Room({ audioCaptureDefaults: AUDIO, publishDefaults: { audioPreset: AudioPresets.music, dtx: true, red: true } });
     this.room = room;
     InCallManager.stopRingback(); InCallManager.stopRingtone(); InCallManager.stop();
@@ -176,6 +185,10 @@ class TranslatorCallController {
     room.on(RoomEvent.Reconnecting, () => this.set({ status: 'reconnecting' }));
     room.on(RoomEvent.Reconnected, () => this.set({ status: 'connected' }));
     room.on(RoomEvent.Disconnected, () => { if (this.room === room) void this.endCall(); });
+    await prepareActiveCallMicrophone();
+    if (this.room !== room) return;
+    await startActiveCall(callId);
+    if (this.room !== room) return;
     await room.connect(token.serverUrl, token.participantToken, { autoSubscribe: false });
     room.localParticipant.setTrackSubscriptionPermissions(false, [
       { participantIdentity: `translator:${callId}`, allowAll: true },
@@ -219,6 +232,7 @@ class TranslatorCallController {
   private async finish() {
     if (this.cleanupPromise) return this.cleanupPromise;
     const room = this.room;
+    if (this.state.callId) stopActiveCall(this.state.callId);
     const completed = this.state.callId ? { callId: this.state.callId, kind: this.state.role === 'caller' ? 'outgoing' as const : this.state.status === 'ringing' ? 'missed' as const : 'incoming' as const, label: `${this.state.remoteLabel || 'Call'} · Translator`, phone: this.state.remotePhone } : null;
     if (this.state.callId && this.state.role === 'recipient') cancelIncomingCallNotification(this.state.callId);
     releaseIncomingCallLockScreen();
