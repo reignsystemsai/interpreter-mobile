@@ -44,13 +44,15 @@ export type HeluxOrbProps = {
   tiny?: boolean;
   /** Come to the centre to help ("help me respond"). */
   focus?: boolean;
+  /** Where Helux rests when docked (px from top) and how big — per screen. */
+  dockY?: number; dockScale?: number;
   /** Orb only, transparent background — to float Helux over a blurred screen. */
   bare?: boolean;
   style?: ViewStyle;
 };
 
 export function HeluxOrb(props: HeluxOrbProps) {
-  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, gone = false, tiny = false, focus = false, bare = false, style } = props;
+  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, gone = false, tiny = false, focus = false, bare = false, dockY, dockScale, style } = props;
   const web = useRef<WebView>(null);
   const ready = useRef(false);
 
@@ -67,7 +69,8 @@ export function HeluxOrb(props: HeluxOrbProps) {
   const run = (js: string) => { if (ready.current) web.current?.injectJavaScript(`window.__orb&&(${js});true;`); };
   useEffect(() => { run(`window.__orb.setMode(${JSON.stringify(mode)})`); }, [mode]);
   useEffect(() => { run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`); }, [talking]);
-  useEffect(() => { run(`window.__orb.setDock&&window.__orb.setDock(${dock ? 'true' : 'false'})`); }, [dock]);
+  const dockArgs = () => `${dock ? 'true' : 'false'},${dockY ?? 112},${dockScale ?? 0.56}`;
+  useEffect(() => { run(`window.__orb.setDock&&window.__orb.setDock(${dockArgs()})`); }, [dock, dockY, dockScale]);
   useEffect(() => { run(`window.__orb.setGone&&window.__orb.setGone(${gone ? 'true' : 'false'})`); }, [gone]);
   useEffect(() => { run(`window.__orb.setTiny&&window.__orb.setTiny(${tiny ? 'true' : 'false'})`); }, [tiny]);
   useEffect(() => { run(`window.__orb.setFocus&&window.__orb.setFocus(${focus ? 'true' : 'false'})`); }, [focus]);
@@ -88,7 +91,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
           Animated.timing(shown, { toValue: 1, duration: 260, useNativeDriver: true }).start();
           run(`window.__orb.setMode(${JSON.stringify(mode)})`);
           run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`);
-          run(`window.__orb.setDock&&window.__orb.setDock(${dock ? 'true' : 'false'})`);
+          run(`window.__orb.setDock&&window.__orb.setDock(${dockArgs()})`);
           run(`window.__orb.setGone&&window.__orb.setGone(${gone ? 'true' : 'false'})`);
           run(`window.__orb.setTiny&&window.__orb.setTiny(${tiny ? 'true' : 'false'})`);
           run(`window.__orb.setFocus&&window.__orb.setFocus(${focus ? 'true' : 'false'})`);

@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import {
   CALL_LANGUAGES, CallService, ClassicTranslationSwitch, TranslatorCallService,
   getLocalCallableIdentity, isPhoneBackendConfigured, normalizePhone,
@@ -44,7 +45,7 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { askHelixWorld, askHeluxCrm, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies } from './workspace/helixCore';
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
 
@@ -278,7 +279,7 @@ function HeluxWorkspace({ preferences, update }: {
   };
   // ───────── Contacts, organized: Favorites · Business · Personal · Customers ─────────
   const [book, setBook] = useState<Book>(loadBook);
-  const [customers, setCustomers] = useState<{ id: string; name: string; phone: string; ready: boolean }[]>([]);
+  const [customers, setCustomers] = useState<CrmCustomer[]>([]);
   // No category → the four category boxes. A category (e.g. "business contacts") → straight into it.
   const openContacts = (category: Category | null = null, adding = false) => {
     tourRun.current++;
@@ -298,14 +299,17 @@ function HeluxWorkspace({ preferences, update }: {
     const device = contacts.contacts.filter(c => c.phoneNumbers[0] && categoryOf(c.id) === category)
       .map(c => ({ id: c.id, name: c.displayName, phone: c.phoneNumbers[0]!.value, photo: photos[c.id] }));
     const own = book.own.filter(c => c.category === category).map(c => ({ id: c.id, name: c.name, phone: c.phone, photo: photos[c.id] }));
-    const crm = category === 'customers' ? customers.map(c => ({ id: `prephub-${c.id}`, name: c.name, phone: c.phone, tag: c.ready ? 'PREPHUB · 100%' : 'PREPHUB' })) : [];
+    // CRM | PREPHUB: fed live from the CRM; the group chosen behind its plus filters the feed.
+    const group = flowRef.current?.kind === 'contacts' ? flowRef.current.crmGroup : undefined;
+    const crm = category === 'crm' ? customers.filter(c => !group || c.groups?.[group] === true)
+      .map(c => ({ id: `prephub-${c.id}`, name: c.name, phone: c.phone, tag: c.ready ? 'PREPHUB · DPA ready' : 'PREPHUB' })) : [];
     return [...device, ...own, ...crm];
   };
   const [convo, setConvo] = useState<{ phone: string; name: string; photo?: string } | null>(null);
   const [convoListening, setConvoListening] = useState(false);
   const convoInto = useRef<((words: string, done: boolean) => void) | null>(null);
   const rowForPhone = (phone: string) => everyone().find(r => threadKey(r.phone) === threadKey(phone));
-  const everyone = (): ContactRow[] => (['favorites', 'business', 'personal', 'customers'] as Category[]).flatMap(contactRows);
+  const everyone = (): ContactRow[] => (['favorites', 'business', 'personal', 'customers', 'crm'] as Category[]).flatMap(contactRows);
 
   // ───────────────────────── TOUCHLESS HELUX ─────────────────────────
   // Helux works primarily by voice. "phone", "text", "email", "contacts", "call <name>", "stop",
@@ -420,7 +424,9 @@ function HeluxWorkspace({ preferences, update }: {
   const autoSend = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // On the text and contacts screens Helux waits tiny at the top. When he's called on (text mode, talking,
   // drafting replies) he makes his sound and grows to help.
-  const heluxWaiting = (flow?.kind === 'text' || flow?.kind === 'contacts') && !voiceMode && !voiceOutput.speaking && !draftsLoading && !helping;
+  // On the Categories landing Helux sits clear above the cards; inside a section (and on texts) he waits tiny, top-left.
+  const categoriesLanding = flow?.kind === 'contacts' && !flow.category && !flow.adding && !flow.picked;
+  const heluxWaiting = (flow?.kind === 'text' || (flow?.kind === 'contacts' && !categoriesLanding)) && !voiceMode && !voiceOutput.speaking && !draftsLoading && !helping;
   const wasWaiting = useRef(false);
   useEffect(() => {
     if (wasWaiting.current && !heluxWaiting && (flow?.kind === 'text' || flow?.kind === 'contacts')) {
@@ -653,7 +659,34 @@ function HeluxWorkspace({ preferences, update }: {
       followUntil.current = Date.now() + 25000;
     }
   };
+  // "Helux, have Daisy call / email / text Maria" — Daisy works the CRM; Helux passes the order and reports back.
+  const daisyConvo = useRef(randomUUID());
+  const daisyDraft = useRef<string | null>(null);
+  const DAISY = /\b(?:have|tell|ask|get|let)\s+daisy\s+(?:to\s+)?(call|e-?mail|text|message)\s+(.+)/i;
+  const askDaisy = async (verb: string, rest: string) => {
+    if (/^(text|message)$/i.test(verb)) {
+      const want = rest.replace(/\b(and|saying|to say|that)\b.*$/i, '').trim().toLowerCase();
+      const who = everyone().find(r => r.name.toLowerCase().includes(want) || want.includes(r.name.toLowerCase().split(' ')[0] ?? ''));
+      if (!who) { await say(`Daisy can't text clients yet, and I couldn't find ${rest} in your categories.`); return; }
+      setFlow({ kind: 'text', step: 'body', to: { name: who.name, phone: who.phone }, body: '', live: '' });
+      await say(`Daisy can't text clients yet, so I'll text ${who.name.split(' ')[0]} from your phone. What should it say?`);
+      return;
+    }
+    try {
+      const reply = await orderDaisy(`${/mail/i.test(verb) ? 'Email' : 'Call'} ${rest}`, daisyConvo.current);
+      daisyDraft.current = reply.draftId ?? null;
+      await say(reply.answer.length > 400 ? reply.answer.slice(0, 400) : reply.answer);
+      if (reply.draftId) await say("When it looks right, say “send it”.");
+    } catch (problem) {
+      await say(problem instanceof Error && /sign in/i.test(problem.message) ? 'Sign in to Helix Core in Settings so I can reach Daisy.' : "I couldn't reach Daisy just now.");
+    } finally { followUntil.current = Date.now() + 25000; }
+  };
   const askHelux = async (question: string) => {
+    if (daisyDraft.current && /^(send it|go ahead|yes|do it|approve it?)\b/i.test(question.trim())) {
+      const id = daisyDraft.current; daisyDraft.current = null; await say(await approveDaisy(id)); return;
+    }
+    const daisy = question.match(DAISY);
+    if (daisy?.[1] && daisy[2]) { await askDaisy(daisy[1], daisy[2]); return; }
     if (placesRef.current && /^(close|done|that's all|never ?mind|go back)\b/i.test(question.trim())) { setPlaces(null); return; }
     if (placesRef.current || !CRM.test(question)) { await askWorld(question); return; }
     if (/^(stop|stop calling|stop dialing|cancel the calls)$/i.test(question)) { dialQueue.current = []; reading.current++; voiceOutput.stop(); return; }
@@ -809,7 +842,7 @@ function HeluxWorkspace({ preferences, update }: {
   } else if (tab === 'home') {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
       onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
-      small={heluxWaiting} away={!!helping}
+      small={heluxWaiting} away={!!helping} dockAt={categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
       intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
@@ -880,9 +913,11 @@ function HeluxWorkspace({ preferences, update }: {
         try { setBook(current => rename(current, category, name ?? '')); } catch (problem) { report(problem); }
       }, 'plain-text', book.labels?.[category] ?? '')}
       counts={{ favorites: contactRows('favorites').length, business: contactRows('business').length,
-        personal: contactRows('personal').length, customers: contactRows('customers').length }}
+        personal: contactRows('personal').length, customers: contactRows('customers').length, crm: customers.length }}
+      crmGroup={flow.crmGroup}
+      onCrmGroup={g => setFlow(f => f?.kind === 'contacts' ? { ...f, category: 'crm', crmGroup: g, picked: undefined, speed: 2 } : f)}
       rows={flow.demo && contacts.contacts.length < 6 ? DEMO_CONTACTS.map((d, i) => ({ id: `demo-${i}`, ...d })) : flow.category ? contactRows(flow.category) : []}
-      onCategory={category => setFlow(f => f?.kind === 'contacts' ? { ...f, category, picked: undefined, speed: 2 } : f)}
+      onCategory={category => setFlow(f => f?.kind === 'contacts' ? { ...f, category, crmGroup: category === 'crm' ? f.crmGroup : undefined, picked: undefined, speed: 2 } : f)}
       onAdd={category => setFlow(f => f?.kind === 'contacts' ? { ...f, adding: true, addTo: category } : f)}
       onPick={row => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: row } : f)}
       onClose={closeFlow} />}
@@ -901,7 +936,7 @@ function HeluxWorkspace({ preferences, update }: {
         tap();
       }} />}
     {!callOpen && flow?.kind === 'contacts' && flow.picked && <ContactCard row={flow.picked}
-      category={flow.picked.id.startsWith('prephub-') ? 'customers' : flow.picked.id.startsWith('helux-')
+      category={flow.picked.id.startsWith('prephub-') ? 'crm' : flow.picked.id.startsWith('helux-')
         ? book.own.find(c => c.id === flow.picked!.id)?.category ?? 'personal' : categoryOf(flow.picked.id) ?? flow.category ?? 'personal'}
       onClose={() => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: undefined } : f)}
       onCall={() => { const row = flow.picked!; closeFlow(); dial(row.phone, 'voice', row.name); }}

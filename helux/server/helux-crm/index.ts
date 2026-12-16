@@ -47,7 +47,7 @@ const brief = (l: any) => ({ id: l.id, name: l.name, phone: l.phone, readiness: 
 
 async function callsFor(ids: string[]) {
   const { data, error } = await db.from("daisy_crm_actions").select("lead_id,status,result,created_at")
-    .eq("kind", "call").in("lead_id", ids).order("created_at", { ascending: false }).limit(200);
+    .eq("kind", "call").in("lead_id", ids).order("created_at", { ascending: false }).limit(1000);
   if (error) throw error;
   return data ?? [];
 }
@@ -87,8 +87,17 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => ({}));
   // Customers list for Helux's Contacts → Customers (PREPHUB leads with a phone number).
   if (body.action === "customers") {
-    const all = await activeLeads();
-    return json({ customers: all.filter(l => l.phone).map(l => ({ id: l.id, name: l.name, phone: l.phone, ready: inGroup(l, "dpa_ready") })) });
+    // CRM | PREPHUB card groups, using the Manager's own rules so phone and Manager always match:
+    // DPA ready (100% / DPA track), Engaged (prephub_manager_engagement), New (everyone else).
+    // Top priorities and Buyer ready: rules still to come from Doug (null until then).
+    const all = (await activeLeads()).filter(l => l.phone);
+    const { data: eng } = await db.rpc("prephub_manager_engagement");
+    const engaged = new Set((eng ?? []).filter((e: any) => e.engaged).map((e: any) => e.id));
+    return json({ customers: all.map(l => {
+      const dpa = inGroup(l, "dpa_ready"), isEngaged = engaged.has(l.id);
+      return { id: l.id, name: l.name, phone: l.phone, ready: dpa,
+        groups: { dpa_ready: dpa, engaged: isEngaged, new: !dpa && !isEngaged, top_priorities: null, buyer_ready: null } };
+    }) });
   }
   // Text composer helpers: Magic Compose (polish a draft) and Translate.
   if (body.action === "rewrite") {

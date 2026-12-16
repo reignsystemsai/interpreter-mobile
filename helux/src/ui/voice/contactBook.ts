@@ -8,10 +8,18 @@ import { File, Paths } from 'expo-file-system';
  * - Customers also include PREPHUB leads (pulled live, not saved here).
  * Phone contacts that were never placed show under Personal.
  */
-export type Category = 'favorites' | 'business' | 'personal' | 'customers';
+export type Category = 'favorites' | 'business' | 'personal' | 'customers' | 'crm';
 export const CATEGORIES: { key: Category; label: string }[] = [
   { key: 'favorites', label: 'Favorites' }, { key: 'business', label: 'Business' },
-  { key: 'personal', label: 'Personal' }, { key: 'customers', label: 'Customers' },
+  { key: 'personal', label: 'Personal' }, { key: 'customers', label: 'Clients' },
+  // Fed live from the CRM (PREPHUB). Its plus opens the CRM's own groups.
+  { key: 'crm', label: 'CRM | PREPHUB' },
+];
+/** The CRM's groups, behind the plus on the CRM card. */
+export type CrmGroup = 'top_priorities' | 'new' | 'engaged' | 'buyer_ready' | 'dpa_ready';
+export const CRM_GROUPS: { key: CrmGroup; label: string }[] = [
+  { key: 'top_priorities', label: 'Top priorities' }, { key: 'new', label: 'New' }, { key: 'engaged', label: 'Engaged' },
+  { key: 'buyer_ready', label: 'Buyer ready' }, { key: 'dpa_ready', label: 'DPA ready' },
 ];
 export type OwnContact = { id: string; name: string; phone: string; email?: string; category: Category };
 export type Book = { tags: Record<string, Category>; own: OwnContact[]; labels?: Partial<Record<Category, string>> };
@@ -61,6 +69,7 @@ export function spokenCategory(words: string): Category | undefined {
   if (/favou?rite/.test(w)) return 'favorites';
   if (/business|work/.test(w)) return 'business';
   if (/personal|family|friends/.test(w)) return 'personal';
-  if (/customer|client|lead/.test(w)) return 'customers';
+  if (/\bcrm\b|prep ?hub|lead/.test(w)) return 'crm';
+  if (/customer|client/.test(w)) return 'customers';
   return undefined;
 }

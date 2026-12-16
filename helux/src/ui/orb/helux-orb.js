@@ -60,7 +60,7 @@ function mount(cv,opt){
   C.position.x=Math.sin(t*.05)*3;C.lookAt(0,0,0);
   R.render(S,C);requestAnimationFrame(frame)}
  requestAnimationFrame(frame);
- return {setFocus:function(b){focus=!!b},setTiny:function(b){tiny=!!b},setGone:function(b){gone=!!b},setDock:function(b){docked=!!b},setLevel:function(v){ext=Math.max(0,Math.min(1,+v||0))},setTalking:function(b){talking=!!b},setMode:function(m){mode=m},destroy:function(){dead=true;try{R.dispose()}catch(e){}}};
+ return {setFocus:function(b){focus=!!b},setTiny:function(b){tiny=!!b},setGone:function(b){gone=!!b},setDock:function(b,y,sc){docked=!!b;if(y!=null)opt.dockY=y;if(sc!=null)opt.dockScale=sc},setLevel:function(v){ext=Math.max(0,Math.min(1,+v||0))},setTalking:function(b){talking=!!b},setMode:function(m){mode=m},destroy:function(){dead=true;try{R.dispose()}catch(e){}}};
 }
 window.HelixOrb={mount:mount};
 })();

@@ -1,7 +1,7 @@
 import { type InterpreterContact } from '@reign/phone-engine';
 import { BlurView } from 'expo-blur';
 import { useEffect, useRef, useState, type PropsWithChildren } from 'react';
-import { CATEGORIES, type Category } from './contactBook';
+import { CATEGORIES, CRM_GROUPS, type Category, type CrmGroup } from './contactBook';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Animated, Easing, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useHeluxTheme } from '../theme';
@@ -58,7 +58,9 @@ export type EmailFlow = { kind: 'email'; step: 'to' | 'subject' | 'body' | 'conf
   body: string; live: string; status?: string };
 export type PhoneFlow = { kind: 'phone'; live: string; status?: string };
 export type ContactsFlow = { kind: 'contacts'; speed: 0 | 1 | 2 | 3; demo?: boolean; category: Category | null;
-  adding?: boolean; addTo?: Category; picked?: ContactRow };
+  adding?: boolean; addTo?: Category; picked?: ContactRow;
+  /** CRM card: which of the CRM's groups is showing (chosen from the CRM card's plus). */
+  crmGroup?: CrmGroup };
 export type Flow = TextFlow | EmailFlow | PhoneFlow | ContactsFlow;
 
 export function TextGlass({ flow, onClose }: { flow: TextFlow; onClose: () => void }) {
@@ -100,11 +102,12 @@ export type ContactRow = { id: string; name: string; phone: string; photo?: stri
  * straight into it) and ⌄ (open it). Opening one blurs the screen and shows only that section, rolling when it's
  * long. No divider lines; the list always ends with one empty "Add contact" bubble.
  */
-export function ContactsReel({ rows, counts, labels, onRename, speed, category, onCategory, onAdd, onPick, onClose }: {
+export function ContactsReel({ rows, counts, labels, onRename, speed, category, onCategory, onAdd, onPick, onClose, crmGroup, onCrmGroup }: {
   rows: ContactRow[]; counts: Record<Category, number>; labels: Partial<Record<Category, string>>;
   /** Long-press a section to give it your own name. */
   onRename: (c: Category) => void; speed: number; category: Category | null;
   onCategory: (c: Category | null) => void; onAdd: (c: Category) => void; onPick: (row: ContactRow) => void; onClose: () => void;
+  crmGroup?: CrmGroup; onCrmGroup: (g: CrmGroup) => void;
 }) {
   const theme = useHeluxTheme();
   const sorted = [...rows].filter(r => r.name).sort((a, b) => a.name.localeCompare(b.name));
@@ -135,7 +138,8 @@ export function ContactsReel({ rows, counts, labels, onRename, speed, category, 
   }, [speed, sorted.length, roll, category]);
 
   const nameOf = (c: Category) => labels[c] || CATEGORIES.find(x => x.key === c)!.label;
-  const label = category ? nameOf(category) : 'Contacts';
+  const label = category === 'crm' && crmGroup ? CRM_GROUPS.find(g => g.key === crmGroup)!.label : category ? nameOf(category) : 'Categories';
+  const [groupsOpen, setGroupsOpen] = useState(false);
   const header = <View style={{ marginTop: 62, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center' }}>
     {category && <Pressable accessibilityRole="button" accessibilityLabel="Back to categories" onPress={() => onCategory(null)} hitSlop={10} style={{ paddingRight: 6 }}>
       <Ionicons name="chevron-back" size={26} color={ink} />
@@ -149,9 +153,10 @@ export function ContactsReel({ rows, counts, labels, onRename, speed, category, 
   // Landing: the four category boxes.
   const [nameW, setNameW] = useState(0);
   if (!category) return <Animated.View style={[StyleSheet.absoluteFill, appear]}>
-    <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
+    {/* No frost on the landing: Helux sits clear above the cards. */}
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(3,5,10,0.42)' }]} />
     {header}
-    <View style={{ flex: 1, paddingHorizontal: 22, paddingBottom: 150, gap: 12, justifyContent: 'center' }}>
+    <View style={{ flex: 1, paddingHorizontal: 22, paddingTop: 170, paddingBottom: 120, gap: 18 }}>
       {CATEGORIES.map(c => <Pressable key={c.key} onPress={() => onCategory(c.key)} onLongPress={() => onRename(c.key)} accessibilityRole="button" accessibilityLabel={`Open ${nameOf(c.key)}. Hold to rename`}
         style={({ pressed }) => ({ height: 60, borderRadius: 18, paddingLeft: 20, paddingRight: 6, flexDirection: 'row', alignItems: 'center',
           overflow: 'hidden', borderTopWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.2)',
@@ -164,10 +169,17 @@ export function ContactsReel({ rows, counts, labels, onRename, speed, category, 
         <Pressable onPress={() => onCategory(c.key)} hitSlop={10} style={{ paddingHorizontal: 6, paddingVertical: 8 }} accessibilityLabel={`Open ${c.label}`}>
           <Ionicons name="chevron-down" size={14} color="rgba(255,255,255,0.5)" />
         </Pressable>
-        <Pressable onPress={() => onAdd(c.key)} hitSlop={10} style={{ padding: 8, marginLeft: 'auto' }} accessibilityLabel={`Add to ${c.label}`}>
-          <Ionicons name="add" size={22} color="rgba(255,255,255,0.8)" />
+        <Pressable onPress={() => (c.key === 'crm' ? setGroupsOpen(o => !o) : onAdd(c.key))} hitSlop={10} style={{ padding: 8, marginLeft: 'auto' }}
+          accessibilityLabel={c.key === 'crm' ? 'Show the CRM groups' : `Add to ${c.label}`}>
+          <Ionicons name={c.key === 'crm' && groupsOpen ? 'remove' : 'add'} size={22} color="rgba(255,255,255,0.8)" />
         </Pressable>
       </Pressable>)}
+      {/* The CRM's own groups — hidden until the CRM card's plus is tapped. Tap one to get that feed. */}
+      {groupsOpen && <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 6, marginTop: -6 }}>
+        {CRM_GROUPS.map(g => <Pressable key={g.key} hitSlop={8} onPress={() => { setGroupsOpen(false); onCrmGroup(g.key); }}>
+          <Text style={{ fontFamily: 'InterMedium', fontSize: 12.5, color: crmGroup === g.key ? ink : 'rgba(255,255,255,0.72)' }}>{g.label}</Text>
+        </Pressable>)}
+      </View>}
     </View>
   </Animated.View>;
 
