@@ -14,7 +14,7 @@
     "@livekit/react-native-expo-plugin": "1.0.2",
     "@livekit/react-native-krisp-noise-filter": "0.0.3",
     "@livekit/react-native-webrtc": "144.1.2",
-    "@reign/phone-engine": "file:vendor/reign-phone-engine-0.1.1.tgz",
+    "@reign/phone-engine": "file:vendor/reign-phone-engine-0.1.2.tgz",
     "@supabase/supabase-js": "2.112.3",
     "expo": "~54.0.0",
     "expo-contacts": "~15.0.11",
