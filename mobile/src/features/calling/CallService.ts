@@ -3,6 +3,8 @@ import { AudioPresets, Room, RoomEvent, Track, type VideoTrack } from 'livekit-c
 import { Alert, PermissionsAndroid, Platform } from 'react-native';
 import InCallManager from 'react-native-incall-manager';
 
+import { authenticatedRequest } from '../../services/api';
+import { cancelIncomingCallNotification, releaseIncomingCallLockScreen } from './IncomingCallNative';
 import { supabase } from '../../services/supabase';
 import { recordRecentCall, requestPhoneOpen } from '../phone/PhoneActivityStore';
 import { ensureCallableIdentity, getLocalCallableIdentity, normalizePhone } from './CallableIdentity';
@@ -60,8 +62,29 @@ class SpeakCallService {
     }
     this.set({ callId: call.call_id, remoteLabel, remotePhone: phoneE164, role: 'caller', status: 'ringing' });
     this.watchCallStatus(call.call_id);
+    this.notifyIncomingCall(call.call_id, identity.deviceId);
     InCallManager.start({ media: 'audio' });
     InCallManager.startRingback('_DEFAULT_');
+  }
+
+  private notifyIncomingCall(callId: string, deviceId: string, cancel = false) {
+    void authenticatedRequest(`/api/call-push/classic/${callId}`, {
+      method: 'POST',
+      body: JSON.stringify({ deviceId, cancel }),
+    }).catch(() => undefined);
+  }
+
+  async handleIncomingNotification(callId: string, action: 'answer' | 'decline') {
+    const identity = await getLocalCallableIdentity();
+    if (!identity) return false;
+    const { data } = await supabase.from('app_calls').select('id, caller_device_id, recipient_device_id, status')
+      .eq('id', callId).eq('recipient_device_id', identity.deviceId).eq('status', 'ringing').maybeSingle();
+    if (!data) return false;
+    if (this.state.status === 'idle') await this.receiveIncoming(data as AppCall, false);
+    if (this.state.callId !== callId || this.state.role !== 'recipient' || this.state.status !== 'ringing') return false;
+    if (action === 'decline') { await this.declineCall(); return false; }
+    await this.acceptCall();
+    return this.state.callId === callId;
   }
 
   startPolling() {
@@ -94,11 +117,14 @@ class SpeakCallService {
     return true;
   }
 
-  private async receiveIncoming(call: AppCall) {
+  private async receiveIncoming(call: AppCall, playRingtone = true) {
     await this.waitForCleanup();
     if (this.state.status !== 'idle' || call.status !== 'ringing') return;
-    InCallManager.start({ media: 'audio' });
-    InCallManager.startRingtone('_DEFAULT_');
+    cancelIncomingCallNotification(call.id);
+    if (playRingtone) {
+      InCallManager.start({ media: 'audio' });
+      InCallManager.startRingtone('_DEFAULT_');
+    }
     this.set({ callId: call.id, remoteLabel: '', remotePhone: '', role: 'recipient', status: 'ringing' });
     this.watchCallStatus(call.id);
     void this.loadRemoteProfile(call.id);
@@ -123,11 +149,16 @@ class SpeakCallService {
     if (!callId) return;
     const identity = await getLocalCallableIdentity();
     if (!identity) throw new Error('CALL PROFILE\nCalling setup is required.');
+    if (this.state.callId !== callId || this.state.status !== 'ringing') return;
+    this.set({ status: 'connecting' });
     const { data, error } = await supabase.rpc('answer_direct_app_call', {
       p_call_id: callId,
       p_recipient_device_id: identity.deviceId,
     });
-    if (error || data !== 'active') throw new Error(`CALL ANSWER\n${error?.message || 'The call could not be activated.'}`);
+    if (error || data !== 'active') {
+      await this.finish();
+      throw new Error(`CALL ANSWER\n${error?.message || 'The call could not be activated.'}`);
+    }
     try {
       await this.connectSpeakRoom(callId, 'recipient', this.state.remoteLabel);
     } catch (connectError) {
@@ -149,11 +180,13 @@ class SpeakCallService {
 
   async endCall() {
     const callId = this.state.callId;
+    const cancelPush = this.state.role === 'caller' && this.state.status === 'ringing';
     const identity = await getLocalCallableIdentity();
     const cleanup = this.finish();
     if (callId && identity) {
       const { error } = await supabase.rpc('finish_direct_app_call', { p_call_id: callId, p_device_id: identity.deviceId, p_final_status: 'ended' });
       if (error) throw new Error(`CALL END\n${error.message}`);
+      if (cancelPush) this.notifyIncomingCall(callId, identity.deviceId, true);
     }
     await cleanup;
   }
@@ -355,6 +388,8 @@ class SpeakCallService {
       phone: this.state.remotePhone,
     } : null;
     this.room = null;
+    if (this.state.callId && this.state.role === 'recipient') cancelIncomingCallNotification(this.state.callId);
+    releaseIncomingCallLockScreen();
     this.stopCallChannel();
     InCallManager.stopRingback();
     InCallManager.stopRingtone();

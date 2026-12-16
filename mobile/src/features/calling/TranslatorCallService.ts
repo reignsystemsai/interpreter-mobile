@@ -1,8 +1,9 @@
-import { AudioSession } from '@livekit/react-native';
-import { AudioPresets, Room, RoomEvent, Track, type RemoteTrackPublication } from 'livekit-client';
-import { Alert } from 'react-native';
+import { AndroidAudioTypePresets, AudioSession } from '@livekit/react-native';
+import { AudioPresets, Room, RoomEvent, Track, type RemoteParticipant, type RemoteTrackPublication } from 'livekit-client';
+import { Alert, Platform } from 'react-native';
 import InCallManager from 'react-native-incall-manager';
 
+import { cancelIncomingCallNotification, releaseIncomingCallLockScreen } from './IncomingCallNative';
 import { authenticatedRequest } from '../../services/api';
 import { supabase } from '../../services/supabase';
 import { recordRecentCall, requestPhoneOpen } from '../phone/PhoneActivityStore';
@@ -72,9 +73,25 @@ class TranslatorCallController {
     }
   }
 
-  private receiveIncoming(call: BackendCall) {
-    InCallManager.start({ media: 'audio' });
-    InCallManager.startRingtone('_DEFAULT_');
+  async handleIncomingNotification(callId: string, action: 'answer' | 'decline') {
+    const identity = await getLocalCallableIdentity();
+    if (!identity) return false;
+    const result = await authenticatedRequest<CallResponse>(`/api/translator-calls/${callId}?deviceId=${encodeURIComponent(identity.deviceId)}`).catch(() => null);
+    const call = result?.call;
+    if (!call || call.status !== 'ringing' || call.recipientIdentity !== identity.deviceId) return false;
+    if (this.state.status === 'idle') this.receiveIncoming(call, false);
+    if (this.state.callId !== callId || this.state.role !== 'recipient' || this.state.status !== 'ringing') return false;
+    if (action === 'decline') { await this.declineCall(); return false; }
+    await this.acceptCall();
+    return this.state.callId === callId;
+  }
+
+  private receiveIncoming(call: BackendCall, playRingtone = true) {
+    cancelIncomingCallNotification(call.id);
+    if (playRingtone) {
+      InCallManager.start({ media: 'audio' });
+      InCallManager.startRingtone('_DEFAULT_');
+    }
     this.set({ callId: call.id, remoteLabel: call.callerLabel, remotePhone: '', role: 'recipient', status: 'ringing' });
     this.watchStatus(call.id);
   }
@@ -83,6 +100,7 @@ class TranslatorCallController {
     const callId = this.state.callId;
     const identity = await getLocalCallableIdentity();
     if (!callId || !identity) throw new Error('Calling setup is required.');
+    if (this.state.callId !== callId || this.state.status !== 'ringing') return;
     this.set({ status: 'connecting' });
     try {
       const token = await authenticatedRequest<TokenResponse>(`/api/translator-calls/${callId}/answer`, { method: 'POST', body: JSON.stringify({ deviceId: identity.deviceId }) });
@@ -107,7 +125,8 @@ class TranslatorCallController {
   async toggleSpeaker() {
     if (this.state.status !== 'connected') return;
     const speakerEnabled = !this.state.speakerEnabled;
-    await AudioSession.selectAudioOutput(speakerEnabled ? 'force_speaker' : 'default');
+    const output = Platform.OS === 'android' ? (speakerEnabled ? 'speaker' : 'earpiece') : (speakerEnabled ? 'force_speaker' : 'default');
+    await AudioSession.selectAudioOutput(output);
     this.set({ speakerEnabled });
   }
 
@@ -124,11 +143,11 @@ class TranslatorCallController {
     const call = result?.call;
     if (!call || this.state.callId !== callId) return;
     if (['declined', 'ended', 'failed'].includes(call.status)) { await this.finish(); return; }
-    if (call.status !== 'active' || this.state.role !== 'caller' || this.room) return;
+    if (call.status !== 'active' || this.state.role !== 'caller' || this.state.status !== 'ringing' || this.room) return;
     this.set({ status: 'connecting' });
     try {
       const token = await authenticatedRequest<TokenResponse>(`/api/translator-calls/${callId}/token`, { method: 'POST', body: JSON.stringify({ deviceId: identity.deviceId }) });
-      await this.connectRoom(callId, 'caller', token);
+      if (this.state.callId === callId && this.getState().status === 'connecting') await this.connectRoom(callId, 'caller', token);
     } catch (error) {
       await this.endWithStatus('ended');
       Alert.alert('Unable to connect', error instanceof Error ? error.message : 'Translator Call could not connect.');
@@ -139,31 +158,49 @@ class TranslatorCallController {
     const room = new Room({ audioCaptureDefaults: AUDIO, publishDefaults: { audioPreset: AudioPresets.music, dtx: true, red: true } });
     this.room = room;
     InCallManager.stopRingback(); InCallManager.stopRingtone(); InCallManager.stop();
-    await AudioSession.configureAudio({ ios: { defaultOutput: 'earpiece' } });
+    await AudioSession.configureAudio({
+      android: { audioTypeOptions: AndroidAudioTypePresets.communication },
+      ios: { defaultOutput: 'earpiece' },
+    });
+    if (Platform.OS === 'ios') {
+      await AudioSession.setAppleAudioConfiguration({
+        audioCategory: 'playAndRecord',
+        audioMode: 'voiceChat',
+        audioCategoryOptions: ['allowBluetooth'],
+      });
+    }
     await AudioSession.startAudioSession();
-    await AudioSession.selectAudioOutput('default');
-    room.on(RoomEvent.TrackPublished, (publication) => this.subscribeTranslation(publication, role));
+    if (Platform.OS === 'ios') await AudioSession.selectAudioOutput('default');
+    const isTranslation = (publication: RemoteTrackPublication, participant: RemoteParticipant) =>
+      participant.identity === `translator:${callId}` &&
+      publication.kind === Track.Kind.Audio && publication.trackName === `translation-to-${role}`;
+    const subscribe = (publication: RemoteTrackPublication, participant: RemoteParticipant) =>
+      publication.setSubscribed(isTranslation(publication, participant));
+    room.on(RoomEvent.TrackPublished, subscribe);
+    room.on(RoomEvent.TrackSubscribed, (_track, publication, participant) => {
+      if (!isTranslation(publication, participant)) publication.setSubscribed(false);
+    });
     room.on(RoomEvent.Reconnecting, () => this.set({ status: 'reconnecting' }));
     room.on(RoomEvent.Reconnected, () => this.set({ status: 'connected' }));
     room.on(RoomEvent.Disconnected, () => { if (this.room === room) void this.endCall(); });
     await room.connect(token.serverUrl, token.participantToken, { autoSubscribe: false });
-    for (const participant of room.remoteParticipants.values()) for (const publication of participant.trackPublications.values()) this.subscribeTranslation(publication, role);
+    room.localParticipant.setTrackSubscriptionPermissions(false, [
+      { participantIdentity: `translator:${callId}`, allowAll: true },
+    ]);
+    for (const participant of room.remoteParticipants.values()) {
+      for (const publication of participant.trackPublications.values()) subscribe(publication, participant);
+    }
     await this.startMicrophone(room);
-    await this.waitForTranslation(room, role);
-    this.set({ connectedAt: Date.now(), status: 'connected' });
+    await this.waitForTranslation(room, isTranslation);
+    if (this.room === room) this.set({ connectedAt: Date.now(), status: 'connected' });
   }
 
-  private subscribeTranslation(publication: RemoteTrackPublication, role: Exclude<CallRole, null>) {
-    if (publication.kind === Track.Kind.Audio && publication.trackName === `translation-to-${role}`) publication.setSubscribed(true);
-  }
-
-  private async waitForTranslation(room: Room, role: Exclude<CallRole, null>) {
-    const name = `translation-to-${role}`;
-    const present = () => [...room.remoteParticipants.values()].some((participant) => [...participant.audioTrackPublications.values()].some((publication) => publication.trackName === name && publication.track));
+  private async waitForTranslation(room: Room, isTranslation: (publication: RemoteTrackPublication, participant: RemoteParticipant) => boolean) {
+    const present = () => [...room.remoteParticipants.values()].some((participant) => [...participant.audioTrackPublications.values()].some((publication) => publication.track && isTranslation(publication, participant)));
     if (present()) return;
     await new Promise<void>((resolve, reject) => {
-      const onSubscribed = (_track: unknown, publication: RemoteTrackPublication) => {
-        if (publication.trackName !== name) return;
+      const onSubscribed = (_track: unknown, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
+        if (!isTranslation(publication, participant)) return;
         clearTimeout(timeout); room.off(RoomEvent.TrackSubscribed, onSubscribed); resolve();
       };
       const timeout = setTimeout(() => { room.off(RoomEvent.TrackSubscribed, onSubscribed); reject(new Error('Translated audio was not received.')); }, 15_000);
@@ -190,6 +227,8 @@ class TranslatorCallController {
     if (this.cleanupPromise) return this.cleanupPromise;
     const room = this.room;
     const completed = this.state.callId ? { callId: this.state.callId, kind: this.state.role === 'caller' ? 'outgoing' as const : this.state.status === 'ringing' ? 'missed' as const : 'incoming' as const, label: `${this.state.remoteLabel || 'Call'} · Translator`, phone: this.state.remotePhone } : null;
+    if (this.state.callId && this.state.role === 'recipient') cancelIncomingCallNotification(this.state.callId);
+    releaseIncomingCallLockScreen();
     this.room = null; this.stopStatusPolling(); InCallManager.stopRingback(); InCallManager.stopRingtone(); InCallManager.stop(); this.set({ status: 'ended' });
     let cleanup: Promise<void>;
     cleanup = (async () => {
@@ -207,11 +246,12 @@ class TranslatorCallController {
 export async function requestTranslatorCall(
   callerIdentity: string, callerLabel: string, recipientIdentity: string, recipientLabel: string,
   callerLanguage: CallLanguage, recipientLanguage: CallLanguage, callerVoice: CallVoice, recipientVoice: CallVoice,
+  handoff = false,
 ) {
   const result = await authenticatedRequest<CallResponse>('/api/translator-calls', {
     method: 'POST',
     body: JSON.stringify({
-      callerIdentity, callerLabel, recipientIdentity, recipientLabel,
+      callerIdentity, callerLabel, recipientIdentity, recipientLabel, handoff,
       callerLanguage: CALL_LANGUAGE_CODES[callerLanguage], callerVoice,
       recipientLanguage: CALL_LANGUAGE_CODES[recipientLanguage], recipientVoice,
     }),

@@ -3,7 +3,7 @@
     "name": "interpreter",
     "slug": "interpreter-ai",
     "owner": "speakai",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "icon": "./assets/interpreter-mark-clean.png",
     "orientation": "portrait",
     "scheme": "interpreterai",
@@ -18,7 +18,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "ai.interpreter.mobile",
-      "buildNumber": "100",
+      "buildNumber": "101",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "UIUserInterfaceStyle": "Light",
@@ -33,8 +33,9 @@
     },
     "android": {
       "package": "ai.interpreter.mobile",
+      "googleServicesFile": "./google-services.json",
       "edgeToEdgeEnabled": true,
-      "versionCode": 20,
+      "versionCode": 21,
       "adaptiveIcon": {
         "foregroundImage": "./assets/interpreter-mark-clean.png",
         "backgroundColor": "#F8FBFF"
@@ -44,7 +45,8 @@
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.CAMERA",
         "android.permission.POST_NOTIFICATIONS",
-        "android.permission.READ_CONTACTS"
+        "android.permission.READ_CONTACTS",
+        "android.permission.USE_FULL_SCREEN_INTENT"
       ],
       "blockedPermissions": [
         "android.permission.WRITE_CONTACTS"
@@ -77,7 +79,8 @@
           }
         }
       ],
-      "@config-plugins/react-native-webrtc"
+      "@config-plugins/react-native-webrtc",
+      "./plugins/with-call-notifications.js"
     ],
     "splash": {
       "image": "./assets/interpreter-mark-clean.png",
