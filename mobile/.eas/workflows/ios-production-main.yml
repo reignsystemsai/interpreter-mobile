@@ -1,14 +1,11 @@
-name: iOS Production Main
+name: Interpreter Production Release
 
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch: {}
 
 jobs:
   build_android:
     name: Build Android Production APK
-    if: ${{ contains(github.commit_message, '[android-production-apk]') }}
     type: build
     params:
       platform: android
@@ -25,6 +22,7 @@ jobs:
     name: Submit iOS to TestFlight
     needs:
       - build_ios
+      - build_android
     type: submit
     params:
       platform: ios

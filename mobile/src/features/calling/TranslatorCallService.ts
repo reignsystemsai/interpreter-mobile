@@ -162,13 +162,6 @@ class TranslatorCallController {
       android: { audioTypeOptions: AndroidAudioTypePresets.communication },
       ios: { defaultOutput: 'earpiece' },
     });
-    if (Platform.OS === 'ios') {
-      await AudioSession.setAppleAudioConfiguration({
-        audioCategory: 'playAndRecord',
-        audioMode: 'voiceChat',
-        audioCategoryOptions: ['allowBluetooth'],
-      });
-    }
     await AudioSession.startAudioSession();
     if (Platform.OS === 'ios') await AudioSession.selectAudioOutput('default');
     const isTranslation = (publication: RemoteTrackPublication, participant: RemoteParticipant) =>
