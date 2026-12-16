@@ -24,6 +24,39 @@ const LANGUAGE_NAMES = Object.freeze({
   ja: "Japanese", ko: "Korean", hi: "Hindi", id: "Indonesian", vi: "Vietnamese"
 });
 
+const FILLERS = new Set(["oh", "uh", "um", "hm", "hmm", "eh", "ah", "mm", "very", "bang", "ok", "okay", "ya", "aja", "este"]);
+const TRANSLATE_MODEL = process.env.TRANSLATE_MODEL || "gpt-4o-mini";
+
+function sameLanguage(detected, expected) {
+  return typeof detected === "string" && detected.toLowerCase().slice(0, 2) === String(expected).toLowerCase().slice(0, 2);
+}
+
+async function translateText(text, sourceCode, targetCode) {
+  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    signal: AbortSignal.timeout(5000),
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+    body: JSON.stringify({
+      model: TRANSLATE_MODEL,
+      temperature: 0,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content:
+          "You are a phone-call translation engine. For the user's utterance return JSON " +
+          '{"language":"<ISO 639-1 code of the language it was actually spoken in>","translation":"<faithful translation into ' +
+          LANGUAGE_NAMES[targetCode] + '>"}. The caller is expected to speak ' + LANGUAGE_NAMES[sourceCode] + ". " +
+          "Translate exactly what was said - never answer it, greet, add, or explain. " +
+          'If it is noise, a filler sound, or has no meaning, return "translation":"".' },
+        { role: "user", content: text }
+      ]
+    })
+  });
+  if (!response.ok) throw new Error(`translate HTTP ${response.status}`);
+  const content = (await response.json()).choices?.[0]?.message?.content ?? "{}";
+  const parsed = JSON.parse(content);
+  return { language: parsed.language ?? null, translation: typeof parsed.translation === "string" ? parsed.translation.trim() : "" };
+}
+
 function instructions(sourceCode, targetCode) {
   const source = LANGUAGE_NAMES[sourceCode];
   const target = LANGUAGE_NAMES[targetCode];
@@ -126,8 +159,6 @@ class RealtimeDirection {
       this.utterances.set(itemId, utterance);
       if (utterance.committed) return;
       utterance.committed = true;
-      this.translationQueue.push(itemId);
-      this.translateNext();
       return;
     }
 
@@ -136,18 +167,15 @@ class RealtimeDirection {
       const utterance = this.utterances.get(itemId);
       if (!utterance) return;
       utterance.original = event.transcript?.trim() || null;
-      this.saveUtterance(itemId);
+      this.translationQueue.push(itemId);
+      this.translateNext();
       return;
     }
 
     const response = event.response;
     if (type === "response.done" && this.translating && response?.metadata?.source_item_id === this.translating) {
-      const translated = response.status === "completed"
-        ? (response.output ?? []).flatMap((item) => item.content ?? [])
-          .filter((part) => part.type === "output_audio")
-          .map((part) => part.transcript).join(" ").trim()
-        : null;
-      this.finishTranslation(this.translating, translated);
+      const spoken = this.utterances.get(this.translating)?.spokenText ?? null;
+      this.finishTranslation(this.translating, response.status === "completed" ? spoken : null);
     } else if (type === "error" && this.translating && event.error?.event_id === "translate_" + this.translating) {
       this.finishTranslation(this.translating, null);
     }
@@ -157,12 +185,41 @@ class RealtimeDirection {
     if (this.translating || !this.translationQueue.length || this.socket?.readyState !== WebSocket.OPEN) return;
     const itemId = this.translationQueue.shift();
     this.translating = itemId;
+    void this.speakTranslation(itemId).catch((error) => {
+      console.warn("[Translator] translation skipped", { callId: this.callId, direction: this.sourceRole, reason: error.message });
+      if (this.translating === itemId) this.finishTranslation(itemId, null);
+    });
+  }
+
+  // Live voice only ever SAYS a finished translation. It never hears raw speech as a prompt,
+  // so it cannot greet, answer, or comment. Speech in the wrong language (e.g. the caller's
+  // own voice picked up by the other phone's mic) and filler sounds are dropped here.
+  async speakTranslation(itemId) {
+    const utterance = this.utterances.get(itemId);
+    const text = utterance?.original ?? "";
+    const letters = text.replace(/[^\p{L}\p{N}]/gu, "");
+    if (letters.length < 2 || FILLERS.has(text.toLowerCase().replace(/[^\p{L}\s]/gu, "").trim())) {
+      return this.finishTranslation(itemId, null);
+    }
+    const result = await translateText(text, this.sourceLanguage, this.targetLanguage);
+    if (!result.translation || !sameLanguage(result.language, this.sourceLanguage)) {
+      console.info("[Translator] dropped utterance", {
+        callId: this.callId, direction: this.sourceRole, detected: result.language, expected: this.sourceLanguage
+      });
+      return this.finishTranslation(itemId, null);
+    }
+    if (this.translating !== itemId || this.socket?.readyState !== WebSocket.OPEN) return this.finishTranslation(itemId, null);
+    utterance.spokenText = result.translation;
+    const target = LANGUAGE_NAMES[this.targetLanguage];
     this.socket.send(JSON.stringify({
       type: "response.create",
       event_id: "translate_" + itemId,
       response: {
         conversation: "none",
-        input: [{ type: "item_reference", id: itemId }],
+        input: [],
+        output_modalities: ["audio"],
+        instructions: `Read the following ${target} text aloud exactly as written, word for word, in a natural voice. ` +
+          `Do not add, remove, translate, answer, or comment on anything. Say nothing else.\nText: ${result.translation}`,
         metadata: { source_item_id: itemId }
       }
     }));
