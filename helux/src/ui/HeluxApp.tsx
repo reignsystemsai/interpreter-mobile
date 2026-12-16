@@ -44,7 +44,9 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { askHeluxCrm, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies } from './workspace/helixCore';
+import { askHelixWorld, askHeluxCrm, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies } from './workspace/helixCore';
+import * as Location from 'expo-location';
+import { PlacesGlass, type Places } from './voice/PlacesGlass';
 
 const DEMO_CONTACTS = ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 'Taylor Brooks', 'Chris Morgan', 'Jamie Cole', 'Riley Hart', 'Morgan Diaz']
   .map((name, i) => ({ name, phone: `(305) 555-01${String(10 + i * 7).padStart(2, '0')}` }));
@@ -616,7 +618,44 @@ function HeluxWorkspace({ preferences, update }: {
       return () => clearTimeout(timer);
     }
   }, [callOpen]);
+  // Two brains: PREPHUB (leads, Daisy, transcripts, dialing) and the world (anything you'd ask Google or ChatGPT —
+  // restaurants, mechanics, hairstylists, directions, hours, weather). The world answers float up as boxes over Helux.
+  const CRM = /\b(leads?|dpa|prep ?hub|daisy|transcripts?|customers?|clients?|pipeline|nurture|power ?dial|start calling|call (?:them|all|those))\b/i;
+  const [places, setPlacesState] = useState<Places | null>(null);
+  const placesRef = useRef<Places | null>(null);
+  const setPlaces = (p: Places | null | ((c: Places | null) => Places | null)) => {
+    const v = typeof p === 'function' ? p(placesRef.current) : p; placesRef.current = v; setPlacesState(v);
+  };
+  const worldState = useRef<unknown>(undefined);
+  const where = async () => {
+    try {
+      const { status } = await Location.getForegroundPermissionsAsync();
+      if (status !== 'granted' && (await Location.requestForegroundPermissionsAsync()).status !== 'granted') return undefined;
+      const pos = await Location.getLastKnownPositionAsync() ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      return pos ? { lat: pos.coords.latitude, lon: pos.coords.longitude } : undefined;
+    } catch { return undefined; }
+  };
+  const askWorld = async (question: string) => {
+    if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
+    try {
+      const reply = await askHelixWorld(question, worldState.current, await where());
+      worldState.current = reply.state;
+      if (reply.cards.length) {
+        if (flowRef.current) closeFlow();
+        navigate('home');
+        setPlaces(p => ({ question: p && !/^(?:find|show|search|look)/i.test(question) ? p.question : question, speech: reply.speech, cards: reply.cards }));
+      } else setPlaces(p => p ? { ...p, busy: false, live: undefined, speech: reply.speech } : p);
+      await say(reply.speech);
+    } catch (problem) {
+      setPlaces(p => p ? { ...p, busy: false, live: undefined } : p);
+      await say(problem instanceof Error && /sign in/i.test(problem.message) ? 'Sign in to Helix Core in Settings so I can look things up.' : "I couldn't look that up just now.");
+    } finally {
+      followUntil.current = Date.now() + 25000;
+    }
+  };
   const askHelux = async (question: string) => {
+    if (placesRef.current && /^(close|done|that's all|never ?mind|go back)\b/i.test(question.trim())) { setPlaces(null); return; }
+    if (placesRef.current || !CRM.test(question)) { await askWorld(question); return; }
     if (/^(stop|stop calling|stop dialing|cancel the calls)$/i.test(question)) { dialQueue.current = []; reading.current++; voiceOutput.stop(); return; }
     crmHistory.current = [...crmHistory.current, { role: 'doug' as const, text: question }].slice(-6);
     try {
@@ -693,7 +732,7 @@ function HeluxWorkspace({ preferences, update }: {
         reading.current++; dialQueue.current = []; voiceOutput.stop(); return;
       case 'slower': setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed <= 1 ? 1 : (f.speed - 1) as 1 | 2 } : f); return;
       case 'faster': setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed >= 3 ? 3 : (f.speed + 1) as 2 | 3 } : f); return;
-      case 'home': tourRun.current++; askingTour.current = false; voiceOutput.stop(); closeFlow(); navigate('home'); return;
+      case 'home': setPlaces(null); tourRun.current++; askingTour.current = false; voiceOutput.stop(); closeFlow(); navigate('home'); return;
       case 'answer': if (incoming) run(() => controller.acceptCall()); return;
       case 'decline': if (incoming) run(() => controller.declineCall()); return;
       default: closeFlow(); navigate(command);
@@ -810,6 +849,7 @@ function HeluxWorkspace({ preferences, update }: {
   return <View style={{ flex: 1 }}>
     {screen}
     {!callOpen && !(flow?.kind === 'contacts' && (flow.adding || flow.picked)) && <HeluxPlus onPress={openMenu} />}
+    {places && !callOpen && <PlacesGlass places={places} onClose={() => setPlaces(null)} />}
     {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
       onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={closeHelp} />}
     {searching && profile && <SearchGlass profile={profile} nameFor={phone => rowForPhone(phone)?.name}

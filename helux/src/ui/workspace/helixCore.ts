@@ -129,3 +129,26 @@ export async function suggestReplies(conversation: string, avoid: string[], guid
     return ((await response.json()) as { drafts?: string[] }).drafts ?? [];
   } catch { return []; }
 }
+
+export type PlaceCard = { title: string; details: string[]; place: string; url: string };
+export type WorldReply = { speech: string; cards: PlaceCard[]; state: unknown };
+
+/**
+ * Anything you'd ask Google or ChatGPT — restaurants, mechanics, hairstylists, directions, hours, weather, news.
+ * Goes to Helix Core's brain (live web search + Google Maps links, same brain Speak Telly used). It keeps the
+ * conversation in `state`, so "only four stars and up" or "directions to the first one" follow on naturally.
+ */
+export async function askHelixWorld(question: string, state: unknown, location?: { lat: number; lon: number }): Promise<WorldReply> {
+  const token = await ownerAuth();
+  const local_time = new Date().toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' });
+  const response = await fetch(url + '/functions/v1/helix-core', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ action: 'ask', text: question, state, location, local_time }),
+  });
+  if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can look things up.');
+  if (!response.ok) throw new Error('Helux could not look that up right now.');
+  const data = await response.json() as { speech?: string; cards?: PlaceCard[]; state?: unknown };
+  const cards = (data.cards ?? []).filter(c => c && c.title).slice(0, 4);
+  return { speech: data.speech || (cards.length ? 'Here’s what I found.' : 'I couldn’t find that.'), cards, state: data.state ?? state };
+}
