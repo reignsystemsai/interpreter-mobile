@@ -311,6 +311,21 @@ function HeluxWorkspace({ preferences, update }: {
 
   const closeFlow = () => setFlow(null);
   const chatRef = useRef<GlassChatHandle>(null);
+  // Voice-to-text mode: Helux reads their bubbles out loud; you answer by voice and it's sent as a text.
+  const [voiceMode, setVoiceMode] = useState(false);
+  const voiceModeRef = useRef(false);
+  voiceModeRef.current = voiceMode;
+  const [recordingMemo, setRecordingMemo] = useState(false);
+  const autoSend = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const toggleVoiceMode = () => {
+    const on = !voiceModeRef.current;
+    setVoiceMode(on);
+    if (on && flowRef.current?.kind === 'text') void (async () => {
+      await say("Voice mode's on. I'll read their texts to you, and you just talk back.");
+      setFlow(f => f?.kind === 'text' ? { ...f, step: f.to ? 'body' : 'to', live: '' } : f);
+    })();
+    else if (!on) void say('Voice mode off.');
+  };
   const contactPhone = (spoken: string) => {
     const contact = findContact(contacts.contacts, spoken);
     if (contact?.phoneNumbers[0]) return { name: contact.displayName, phone: contact.phoneNumbers[0].value };
@@ -356,6 +371,13 @@ function HeluxWorkspace({ preferences, update }: {
         setFlow({ ...current, to, step: 'body', live: '' });
         await say('What do you want to say?');
       } else if (current.step === 'body') {
+        if (voiceModeRef.current) {
+          // Voice-to-text: no "send it?" — it goes in a moment unless you say cancel.
+          setFlow({ ...current, body: words, step: 'confirm', live: '', status: 'Sending… say "cancel" to stop' });
+          clearTimeout(autoSend.current);
+          autoSend.current = setTimeout(() => { void sendFlow(); }, 1600);
+          return;
+        }
         setFlow({ ...current, body: words, step: 'confirm', live: '' });
         await say('Send it?');
       }
@@ -540,7 +562,8 @@ function HeluxWorkspace({ preferences, update }: {
     }
     switch (command) {
       case 'send': void sendFlow(); return;
-      case 'cancel': tourRun.current++; if (flowRef.current) { closeFlow(); void say('Okay, cancelled.'); } return;
+      case 'voiceMode': toggleVoiceMode(); return;
+      case 'cancel': clearTimeout(autoSend.current); tourRun.current++; if (flowRef.current) { closeFlow(); void say('Okay, cancelled.'); } return;
       case 'phone': void startPhone(); return;
       case 'compose': void startText(); return;
       case 'email': void startEmail(); return;
@@ -560,7 +583,7 @@ function HeluxWorkspace({ preferences, update }: {
   // Helux listens hands-free on every screen. He pauses while he's talking (so he doesn't hear himself)
   // and during calls (the call owns the mic). While a text/email/call is being spoken, he takes dictation.
   const voice = useVoiceCommands(incoming ? (preferences.voiceCommands ? 'incoming' : null)
-    : callOpen || voiceOutput.speaking ? null
+    : callOpen || voiceOutput.speaking || recordingMemo ? null
     : preferences.voiceCommands ? (dictating ? 'dictate' : 'always') : speechMenu ? 'menu' : null,
     heard, () => setSpeechMenu(false));
 
@@ -671,7 +694,16 @@ function HeluxWorkspace({ preferences, update }: {
       onDraft={text => setFlow(f => f?.kind === 'text' ? { ...f, body: text, step: f.step === 'to' ? 'to' : 'chat', live: '' } : f)}
       onSent={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'chat', body: '', live: '' } : f)}
       onListen={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '' } : f)}
-      onClose={() => { tourRun.current++; closeFlow(); }} />}
+      voiceMode={voiceMode} onVoiceMode={toggleVoiceMode} onRecording={setRecordingMemo}
+      onIncoming={texts => {
+        if (!voiceModeRef.current) return;
+        const who = flowRef.current?.kind === 'text' ? flowRef.current.to?.name.split(' ')[0] ?? 'They' : 'They';
+        void (async () => {
+          await say(`${who} says: ${texts.join(' ')}`);
+          setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '', status: undefined } : f);
+        })();
+      }}
+      onClose={() => { tourRun.current++; clearTimeout(autoSend.current); setVoiceMode(false); closeFlow(); }} />}
     {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'contacts' && <ContactsReel speed={flow.adding || flow.picked ? 0 : flow.speed} category={flow.category}

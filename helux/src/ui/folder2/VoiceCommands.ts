@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import type { ExpoSpeechRecognitionModule as Speech } from 'expo-speech-recognition';
 
 export type Command = 'answer' | 'decline' | 'yes' | 'no' | 'home' | 'phone' | 'compose' | 'email' | 'contacts'
-  | 'stop' | 'slower' | 'faster' | 'send' | 'cancel' | 'addContact' | 'recents' | 'keypad' | 'settings' | 'agents';
+  | 'stop' | 'slower' | 'faster' | 'send' | 'cancel' | 'addContact' | 'voiceMode' | 'recents' | 'keypad' | 'settings' | 'agents';
 
 function speechModule(): typeof Speech | undefined {
   if (!requireOptionalNativeModule('ExpoSpeechRecognition')) return;
@@ -114,6 +114,7 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
             [/^(send|send it)$/, 'send'],
             [/^(cancel|never ?mind|forget it)$/, 'cancel'],
             [/^(add|new) (a )?(new )?contact$|^add (a )?contact$/, 'addContact'],
+            [/^(voice|talk|voice to text|hands free) mode( on| off)?$|^read (them|my texts) to me$/, 'voiceMode'],
           ];
           const hit = spoken.find(([pattern]) => pattern.test(text));
           if (hit) { handled = true; speech.abort(); command.current(hit[1]); return; }

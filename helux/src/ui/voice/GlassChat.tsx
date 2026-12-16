@@ -1,6 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { type CallingProfile } from '@reign/phone-engine';
 import { phoneRpc } from '@reign/phone-engine/src/services/supabase';
+import { createAudioPlayer, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, type AudioPlayer } from 'expo-audio';
 import { BlurView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
 import { randomUUID } from 'expo-crypto';
@@ -9,13 +10,14 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
-  Animated, AppState, Easing, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  Animated, AppState, Easing, Image, Keyboard, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHeluxTheme } from '../theme';
 import { rewriteText, sendPlainText } from '../workspace/helixCore';
 import { loadThread, saveThread } from './threadStore';
+import { FILE, MEMO, mediaIn, PHOTO, uploadMedia } from './media';
 
 /*
  * HELUX texting lives on one floating, borderless frosted-glass panel (Helux shrinks to the top-left once and
@@ -35,6 +37,7 @@ export type GlassChatHandle = { send: () => Promise<boolean> };
 
 /** "Hey! Are you coming? I'll be there at 6." → three bubbles, the way people pause when they type. */
 function sentences(id: string, body: string, mine: boolean, at: string): Bubble[] {
+  if (mediaIn(body)) return [{ id: `${id}:0`, text: body, mine, at }];
   const parts = body.match(/[^.!?\n]+[.!?]*|\n/g)?.map(p => p.trim()).filter(Boolean) ?? [body];
   return parts.map((text, i) => ({ id: `${id}:${i}`, text, mine, at }));
 }
@@ -50,7 +53,10 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   profile: CallingProfile; to?: { name: string; phone: string }; draft: string; live: string; hint?: string; status?: string;
   normalize: (raw: string) => string; onDraft: (text: string) => void; onSent: () => void; onClose: () => void;
   onListen: () => void;
-}>(function GlassChat({ profile, to, draft, live, hint, status: outside, normalize, onDraft, onSent, onClose, onListen }, ref) {
+  /** Voice-to-text mode: Helux reads their bubbles out loud and you answer by voice. */
+  voiceMode: boolean; onVoiceMode: () => void; onIncoming: (texts: string[]) => void; onRecording: (on: boolean) => void;
+}>(function GlassChat({ profile, to, draft, live, hint, status: outside, normalize, onDraft, onSent, onClose, onListen,
+  voiceMode, onVoiceMode, onIncoming, onRecording }, ref) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -62,7 +68,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const [drawer, setDrawer] = useState<null | 'tools' | 'emoji' | 'translate'>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
-  const [attach, setAttach] = useState<{ uri: string; label: string } | null>(null);
+  const [attach, setAttach] = useState<{ uri: string; label: string; type: string; image: boolean } | null>(null);
   const [keyboard, setKeyboard] = useState(0);
   const input = useRef<TextInput>(null);
   const scroller = useRef<ScrollView>(null);
@@ -115,6 +121,8 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     fresh.forEach(m => seen.current.add(m.id));
     if (first.current) { first.current = false; setShown(bubbles.slice(-3)); return; }
     for (const m of fresh) queue.current.push(...sentences(m.id, m.body, m.mine, m.at));
+    const theirs = fresh.filter(m => !m.mine).map(m => mediaIn(m.body) ? `${mediaIn(m.body)!.label} from ${to?.name ?? 'them'}.` : m.body);
+    if (theirs.length) onIncoming(theirs);
   }, [destination, peer, profile.deviceId]);
   useEffect(() => {
     void refresh();
@@ -140,32 +148,71 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     await refresh();
   }
   const send = async () => {
-    const body = [draft.trim(), attach ? `📎 ${attach.label}` : ''].filter(Boolean).join('\n');
-    if (!body || busy) return false;
+    if ((!draft.trim() && !attach) || busy) return false;
     setBusy(true); setStatus('');
-    try { await deliver(body); onDraft(''); setAttach(null); onSent(); return true; }
+    try {
+      if (attach) {
+        setStatus('Uploading…');
+        const ext = attach.label.split('.').pop() ?? (attach.image ? 'jpg' : 'bin');
+        const url = await uploadMedia(attach.uri, attach.type, ext);
+        await deliver(attach.image ? `${PHOTO} ${url}` : `${FILE} ${attach.label} ${url}`);
+        setAttach(null); setStatus('');
+      }
+      if (draft.trim()) await deliver(draft.trim());
+      onDraft(''); onSent(); return true;
+    }
     catch (problem) { setStatus(problem instanceof Error ? problem.message : 'Not sent. Try again.'); return false; }
     finally { setBusy(false); }
   };
   useImperativeHandle(ref, () => ({ send }));
 
   const add = (text: string) => onDraft(draft ? `${draft} ${text}` : text);
+
+  // Voice memo: hold the mic to record, let go to send.
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const [recording, setRecording] = useState(false);
+  const startMemo = async () => {
+    if (!(await requestRecordingPermissionsAsync()).granted) { setStatus('Allow the microphone to record a voice memo.'); return; }
+    onRecording(true);
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+    await recorder.prepareToRecordAsync();
+    recorder.record();
+    setRecording(true); setStatus('Recording… let go to send');
+  };
+  const stopMemo = async () => {
+    if (!recording) return;
+    setRecording(false);
+    await recorder.stop();
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    onRecording(false);
+    const uri = recorder.uri;
+    if (!uri) { setStatus(''); return; }
+    setStatus('Sending voice memo…');
+    try { await deliver(`${MEMO} ${await uploadMedia(uri, 'audio/m4a', 'm4a')}`); setStatus(''); }
+    catch (problem) { setStatus(problem instanceof Error ? problem.message : 'Voice memo not sent.'); }
+  };
+  const playing = useRef<AudioPlayer | null>(null);
+  const play = (url: string) => {
+    playing.current?.remove();
+    void setAudioModeAsync({ playsInSilentMode: true }).then(() => { playing.current = createAudioPlayer({ uri: url }); playing.current.play(); });
+  };
+  useEffect(() => () => { playing.current?.remove(); }, []);
   const pickImage = async () => {
     setDrawer(null);
     if (!(await ImagePicker.requestMediaLibraryPermissionsAsync()).granted) return;
     const r = await ImagePicker.launchImageLibraryAsync({ quality: .8, mediaTypes: ['images', 'videos'] });
-    if (!r.canceled && r.assets[0]) setAttach({ uri: r.assets[0].uri, label: r.assets[0].fileName ?? 'Photo' });
+    if (!r.canceled && r.assets[0]) setAttach({ uri: r.assets[0].uri, label: r.assets[0].fileName ?? 'photo.jpg', type: r.assets[0].mimeType ?? 'image/jpeg', image: r.assets[0].type !== 'video' });
   };
   const takePhoto = async () => {
     setDrawer(null);
     if (!(await ImagePicker.requestCameraPermissionsAsync()).granted) return;
     const r = await ImagePicker.launchCameraAsync({ quality: .8 });
-    if (!r.canceled && r.assets[0]) setAttach({ uri: r.assets[0].uri, label: 'Photo' });
+    if (!r.canceled && r.assets[0]) setAttach({ uri: r.assets[0].uri, label: 'photo.jpg', type: r.assets[0].mimeType ?? 'image/jpeg', image: true });
   };
   const pickFile = async () => {
     setDrawer(null);
     const r = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
-    if (!r.canceled && r.assets[0]) setAttach({ uri: r.assets[0].uri, label: r.assets[0].name });
+    if (!r.canceled && r.assets[0]) setAttach({ uri: r.assets[0].uri, label: r.assets[0].name, type: r.assets[0].mimeType ?? 'application/octet-stream', image: false });
   };
   const location = async () => {
     setDrawer(null);
@@ -198,6 +245,12 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
     <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.06)' }]} />
     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 4, paddingTop: 8, paddingHorizontal: 8 }}>
+      <Pressable onPress={onVoiceMode} hitSlop={10} accessibilityLabel={voiceMode ? 'Turn off voice-to-text' : 'Voice-to-text: Helux reads, you talk'}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, height: 28, borderRadius: 14, marginRight: 'auto',
+          backgroundColor: voiceMode ? `rgba(${theme.rgb},0.55)` : 'rgba(255,255,255,0.08)' }}>
+        <Ionicons name={voiceMode ? 'headset' : 'headset-outline'} size={15} color={ink} />
+        <Text style={{ color: ink, fontSize: 12, fontFamily: 'InterSemibold' }}>{voiceMode ? 'Voice on' : 'Voice'}</Text>
+      </Pressable>
       <Pressable onPress={() => setExpanded(e => !e)} hitSlop={10} style={{ padding: 4 }} accessibilityLabel={expanded ? 'Show less' : 'Show the whole conversation'}>
         <Ionicons name={expanded ? 'chevron-down' : 'chevron-up'} size={22} color={soft} />
       </Pressable>
@@ -212,7 +265,15 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       {bubbles.map(b => <Rise key={b.id} mine={b.mine}>
         <View style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, borderBottomRightRadius: b.mine ? 6 : 18,
           borderBottomLeftRadius: b.mine ? 18 : 6, backgroundColor: b.mine ? `rgba(${theme.rgb},0.85)` : 'rgba(255,255,255,0.14)' }}>
-          <Text style={{ color: ink, fontSize: 16, lineHeight: 21, fontFamily: 'InterRegular' }}>{b.text}</Text>
+          {(() => {
+            const m = mediaIn(b.text);
+            if (!m) return <Text style={{ color: ink, fontSize: 16, lineHeight: 21, fontFamily: 'InterRegular' }}>{b.text}</Text>;
+            if (m.kind === 'photo') return <Pressable onPress={() => { void Linking.openURL(m.url); }}><Image source={{ uri: m.url }} style={{ width: 180, height: 180, borderRadius: 12 }} /></Pressable>;
+            if (m.kind === 'memo') return <Pressable onPress={() => play(m.url)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="play-circle" size={28} color={ink} /><Text style={{ color: ink, fontSize: 15 }}>Voice memo</Text></Pressable>;
+            return <Pressable onPress={() => { void Linking.openURL(m.url); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="document" size={22} color={ink} /><Text style={{ color: ink, fontSize: 15 }} numberOfLines={1}>{m.label}</Text></Pressable>;
+          })()}
         </View>
       </Rise>)}
     </ScrollView>
@@ -237,7 +298,9 @@ export const GlassChat = forwardRef<GlassChatHandle, {
       {draft.trim() || attach
         ? <Pressable onPress={() => { void send(); }} disabled={busy} style={[g.round, { backgroundColor: theme.accent, opacity: busy ? .5 : 1 }]} accessibilityLabel="Send">
           <Ionicons name="arrow-up" size={20} color={ink} /></Pressable>
-        : <Pressable onPress={onListen} style={g.round} accessibilityLabel="Speak your message"><Ionicons name="mic" size={19} color={ink} /></Pressable>}
+        : <Pressable onPress={onListen} onLongPress={() => { void startMemo(); }} onPressOut={() => { void stopMemo(); }} delayLongPress={280}
+          style={[g.round, recording && { backgroundColor: '#D22630', transform: [{ scale: 1.15 }] }]}
+          accessibilityLabel="Tap to talk your message, hold to record a voice memo"><Ionicons name={recording ? 'radio-button-on' : 'mic'} size={19} color={ink} /></Pressable>}
     </View>}
     {drawer === 'tools' && <View style={g.tools}>
       {TOOLS.map(([icon, label, fn]) => <Pressable key={label} onPress={fn} style={{ width: '25%', alignItems: 'center', paddingVertical: 8, gap: 5 }}>
