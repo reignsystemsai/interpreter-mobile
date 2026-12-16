@@ -135,13 +135,18 @@ export async function dismissPhoneNumberPrompt() {
   await SecureStore.setItemAsync(PHONE_PROMPTED_KEY, '1');
 }
 
-export async function lookupDeviceByPhone(phoneNumber: string, defaultRegion = deviceDefaultPhoneRegion()) {
+export async function lookupDeviceByPhone(
+  phoneNumber: string,
+  defaultRegion = deviceDefaultPhoneRegion(),
+  signal?: AbortSignal,
+) {
   const normalized = normalizeE164(phoneNumber, defaultRegion);
   if (!normalized) throw new Error('This contact does not have a valid phone number.');
   const response = await fetch(`${API_BASE_URL}/api/v1/devices/lookup`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({ defaultRegion, phoneNumber: normalized }),
+    signal,
   });
   const payload = (await response.json().catch(() => ({}))) as {
     deviceId?: string;
