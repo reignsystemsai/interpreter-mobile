@@ -236,8 +236,9 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const takePhoto = async () => {
     setDrawer(null);
     if (!(await ImagePicker.requestCameraPermissionsAsync()).granted) return;
-    const r = await ImagePicker.launchCameraAsync({ quality: .8 });
-    if (!r.canceled && r.assets[0]) setAttach({ uri: r.assets[0].uri, label: 'photo.jpg', type: r.assets[0].mimeType ?? 'image/jpeg', image: true });
+    const r = await ImagePicker.launchCameraAsync({ quality: .8, mediaTypes: ['images', 'videos'], videoMaxDuration: 120 });
+    const a = r.canceled ? undefined : r.assets[0];
+    if (a) setAttach({ uri: a.uri, label: a.type === 'video' ? 'video.mov' : 'photo.jpg', type: a.mimeType ?? (a.type === 'video' ? 'video/quicktime' : 'image/jpeg'), image: a.type !== 'video' });
   };
   const pickFile = async () => {
     setDrawer(null);
@@ -341,6 +342,9 @@ export const GlassChat = forwardRef<GlassChatHandle, {
         </Pressable>
         <Pressable onPress={() => toggle('emoji')} style={{ padding: 7 }} accessibilityLabel="Emoji">
           <Ionicons name={drawer === 'emoji' ? 'text' : 'happy-outline'} size={21} color={soft} />
+        </Pressable>
+        <Pressable onPress={() => { void takePhoto(); }} style={{ padding: 7, paddingLeft: 2 }} accessibilityLabel="Camera — photo or video">
+          <Ionicons name="camera-outline" size={22} color={soft} />
         </Pressable>
       </View>
       {draft.trim() || attach
