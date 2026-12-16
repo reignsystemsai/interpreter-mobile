@@ -7,7 +7,8 @@ function serviceKeyFetch(projectUrl, secretKey) {
   const serviceKeyPaths = new Set([
     "/rest/v1/rpc/issue_translator_livekit_token",
     "/rest/v1/rpc/phone_reserve_test_installation",
-    "/rest/v1/app_calls",
+    "/rest/v1/rpc/start_translator_capture_call",
+    "/rest/v1/rpc/finish_translator_capture_call",
     "/rest/v1/call_transcripts",
     "/rest/v1/call_recordings"
   ]);

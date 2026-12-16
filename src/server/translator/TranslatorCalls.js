@@ -52,19 +52,15 @@ function participant(call, deviceId) {
 
 async function startCapture(call, admin) {
   try {
-    await writeWithRetry(() => admin.from("app_calls").insert({
-      id: call.id,
-      app_id: "interpreter",
-      caller_device_id: call.callerIdentity,
-      recipient_device_id: call.recipientIdentity,
-      translation_enabled: true,
-      caller_language_code: call.callerLanguage,
-      recipient_language_code: call.recipientLanguage,
-      caller_voice: call.callerVoice,
-      recipient_voice: call.recipientVoice,
-      status: "active",
-      created_at: new Date(call.createdAt).toISOString(),
-      answered_at: new Date().toISOString()
+    await writeWithRetry(() => admin.rpc("start_translator_capture_call", {
+      p_call_id: call.id,
+      p_caller_device_id: call.callerIdentity,
+      p_recipient_device_id: call.recipientIdentity,
+      p_caller_language: call.callerLanguage,
+      p_recipient_language: call.recipientLanguage,
+      p_caller_voice: call.callerVoice,
+      p_recipient_voice: call.recipientVoice,
+      p_created_at: new Date(call.createdAt).toISOString()
     }));
     call.captureAdmin = admin;
   } catch {
@@ -84,10 +80,13 @@ async function closeCall(call) {
   const bridgeClosed = call.bridge?.stop();
   if (admin) {
     try {
-      await writeWithRetry(() => admin.from("app_calls").update({
-        status: call.status === "declined" ? "declined" : "ended",
-        ended_at: new Date(call.endedAt).toISOString()
-      }).eq("id", call.id));
+      await writeWithRetry(() => admin.rpc("finish_translator_capture_call", {
+        p_call_id: call.id,
+        p_caller_device_id: call.callerIdentity,
+        p_recipient_device_id: call.recipientIdentity,
+        p_status: call.status === "declined" ? "declined" : "ended",
+        p_ended_at: new Date(call.endedAt).toISOString()
+      }));
     } catch {
       console.error("[Translator] unable to mark captured call ended", { callId: call.id });
     }

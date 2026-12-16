@@ -26,10 +26,6 @@ async function saveRecording(admin, egress) {
     console.warn("[Translator] recording completed without the expected audio file", { callId });
     return;
   }
-  const { data: call, error } = await admin.from("app_calls").select("id")
-    .eq("id", callId).eq("translation_enabled", true).eq("app_id", "interpreter").maybeSingle();
-  if (error) throw new Error(error.code || "call lookup failed");
-  if (!call) return;
   // FileInfo.duration is expressed in nanoseconds.
   await writeWithRetry(() => admin.from("call_recordings").upsert({
     call_id: callId,

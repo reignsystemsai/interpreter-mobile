@@ -87,10 +87,6 @@ test("requires a signed Egress webhook and records the completed private object"
 
   const rows = [];
   const admin = { from(table) {
-    if (table === "app_calls") return {
-      select() { return this; }, eq() { return this; },
-      async maybeSingle() { return { data: { id: callId } }; }
-    };
     assert.equal(table, "call_recordings");
     return { upsert: async (row) => { rows.push(row); return {}; } };
   } };
