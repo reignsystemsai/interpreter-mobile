@@ -364,6 +364,17 @@ function HeluxWorkspace({ preferences, update }: {
     void say("Got it. Say send when you're ready.");
   };
   const autoSend = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // On the text and contacts screens Helux waits tiny at the top. When he's called on (text mode, talking,
+  // drafting replies) he makes his sound and grows to help.
+  const heluxWaiting = (flow?.kind === 'text' || flow?.kind === 'contacts') && !voiceMode && !voiceOutput.speaking && !draftsLoading && !drafts.length;
+  const wasWaiting = useRef(false);
+  useEffect(() => {
+    if (wasWaiting.current && !heluxWaiting && (flow?.kind === 'text' || flow?.kind === 'contacts')) {
+      const { openingSound, haptics } = soundPrefs.current;
+      if (openingSound || haptics) void playOpening(openingSound, haptics);
+    }
+    wasWaiting.current = heluxWaiting;
+  }, [heluxWaiting, flow?.kind]);
   const toggleVoiceMode = () => {
     const on = !voiceModeRef.current;
     setVoiceMode(on);
@@ -703,7 +714,7 @@ function HeluxWorkspace({ preferences, update }: {
   } else if (tab === 'home') {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
       onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
-      small={(flow?.kind === 'text' || flow?.kind === 'contacts') && !voiceMode && !voiceOutput.speaking && !draftsLoading && !drafts.length}
+      small={heluxWaiting}
       intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
