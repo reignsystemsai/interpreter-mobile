@@ -17,6 +17,19 @@ create table phone_private.apps (
 );
 insert into phone_private.apps (id) values ('helux');
 
+-- These are private test enrollments. Phone and email are provided by the
+-- tester for matching against the roster and are not verified by this flow.
+create table phone_private.test_enrollments (
+  app_id text not null references phone_private.apps (id),
+  phone_e164 text not null check (phone_e164 ~ '^\+[1-9][0-9]{6,14}$'),
+  email text not null check (email = lower(btrim(email)) and length(email) between 3 and 254),
+  enabled boolean not null default true,
+  claimed_by uuid references auth.users (id) on delete set null,
+  primary key (app_id, phone_e164),
+  unique (app_id, email),
+  unique (app_id, claimed_by)
+);
+
 create table phone_private.profiles (
   app_id text not null references phone_private.apps (id),
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -25,7 +38,8 @@ create table phone_private.profiles (
   display_name text not null check (length(display_name) between 1 and 120),
   primary key (app_id, device_id),
   unique (app_id, user_id),
-  unique (app_id, phone_e164)
+  unique (app_id, phone_e164),
+  foreign key (app_id, phone_e164) references phone_private.test_enrollments (app_id, phone_e164)
 );
 
 create table public.phone_app_calls (
@@ -64,11 +78,11 @@ returns boolean language sql stable security definer set search_path = '' as $$
     select 1
     from phone_private.profiles as profile
     join phone_private.apps on apps.id = profile.app_id
-    join auth.users on users.id = profile.user_id
-    where profile.app_id = app and profile.device_id = device
-      and apps.enabled and users.id = (select auth.uid())
-      and users.phone_confirmed_at is not null
-      and '+' || ltrim(users.phone, '+') = profile.phone_e164
+    join phone_private.test_enrollments as enrollment
+      on enrollment.app_id = profile.app_id and enrollment.phone_e164 = profile.phone_e164
+    where profile.app_id = app and profile.device_id = device and apps.enabled
+      and enrollment.enabled and enrollment.claimed_by = profile.user_id
+      and profile.user_id = (select auth.uid())
   );
 $$;
 
@@ -81,36 +95,47 @@ create policy phone_call_participants_read on public.phone_app_calls for select 
       or phone_private.owns_device(app_id, recipient_device_id));
 alter publication supabase_realtime add table public.phone_app_calls;
 
-create function phone_private.register_device(app text, first_name text, last_name text, phone text)
+create function phone_private.register_device(app text, first_name text, last_name text, phone text, email_address text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  user_id uuid := auth.uid();
-  verified_phone text;
+  owner_id uuid := auth.uid();
+  matched_phone text;
   device uuid;
 begin
-  select '+' || ltrim(users.phone, '+') into verified_phone
-    from auth.users where id = user_id and phone_confirmed_at is not null;
-  if verified_phone is null or verified_phone is distinct from phone
+  if owner_id is null
      or nullif(btrim(first_name), '') is null or nullif(btrim(last_name), '') is null
+     or length(btrim(first_name) || ' ' || btrim(last_name)) > 120
      or not exists (select 1 from phone_private.apps where id = app and enabled) then
-    raise exception 'Phone registration is unavailable.' using errcode = '42501';
+    raise exception 'Registration is unavailable.' using errcode = '42501';
   end if;
+
+  update phone_private.test_enrollments as enrollment set claimed_by = owner_id
+    where enrollment.app_id = app and enrollment.phone_e164 = phone
+      and enrollment.email = lower(btrim(email_address)) and enrollment.enabled
+      and (enrollment.claimed_by is null or enrollment.claimed_by = owner_id)
+    returning enrollment.phone_e164 into matched_phone;
+  if matched_phone is null then
+    raise exception 'Registration is unavailable.' using errcode = '42501';
+  end if;
+
   insert into phone_private.profiles (app_id, user_id, phone_e164, display_name)
-    values (app, user_id, verified_phone, btrim(first_name) || ' ' || btrim(last_name))
+    values (app, owner_id, matched_phone, btrim(first_name) || ' ' || btrim(last_name))
     on conflict on constraint profiles_app_id_user_id_key do update
-      set phone_e164 = excluded.phone_e164, display_name = excluded.display_name
+      set display_name = excluded.display_name
     returning device_id into device;
   return jsonb_build_object('app_id', app, 'device_id', device);
+exception when unique_violation then
+  raise exception 'Registration is unavailable.' using errcode = '42501';
 end;
 $$;
 
 create function phone_private.resolve_device(app text, phone text)
 returns uuid language sql stable security definer set search_path = '' as $$
   select recipient.device_id from phone_private.profiles as recipient
-  join auth.users on users.id = recipient.user_id
+  join phone_private.test_enrollments as enrollment
+    on enrollment.app_id = recipient.app_id and enrollment.phone_e164 = recipient.phone_e164
   where recipient.app_id = $1 and recipient.phone_e164 = $2
-    and users.phone_confirmed_at is not null
-    and '+' || ltrim(users.phone, '+') = recipient.phone_e164
+    and enrollment.enabled and enrollment.claimed_by = recipient.user_id
     and exists (select 1 from phone_private.profiles as caller
       where caller.app_id = app and caller.user_id = auth.uid()
         and phone_private.owns_device(app, caller.device_id));
@@ -328,10 +353,10 @@ $function$;
 revoke execute on all functions in schema phone_private from public, anon, authenticated, service_role;
 grant execute on function phone_private.owns_device(text, uuid) to authenticated;
 
-grant execute on function phone_private.register_device(text, text, text, text) to authenticated;
+grant execute on function phone_private.register_device(text, text, text, text, text) to authenticated;
 create function public.phone_register_calling_profile(p_app_id text, p_first_name text, p_last_name text, p_phone_e164 text, p_email text)
 returns jsonb language sql set search_path = '' as $$
-  select phone_private.register_device(p_app_id, p_first_name, p_last_name, p_phone_e164);
+  select phone_private.register_device(p_app_id, p_first_name, p_last_name, p_phone_e164, p_email);
 $$;
 revoke all on function public.phone_register_calling_profile(text, text, text, text, text) from public, anon, authenticated, service_role;
 grant execute on function public.phone_register_calling_profile(text, text, text, text, text) to authenticated;
