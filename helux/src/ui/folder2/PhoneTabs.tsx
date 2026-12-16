@@ -21,6 +21,8 @@ export type Preferences = {
   hour24: boolean;
   /** Home: date / time / weather tucked away. */
   glanceHidden: boolean;
+  /** Contacts open only after Face ID / fingerprint. */
+  contactsLocked: boolean;
 };
 
 type TabProps = { openMenu: () => void; listening: boolean };
@@ -185,6 +187,10 @@ export function SettingsScreen({ openMenu, listening, profile, preferences, upda
           trackColor={{ true: theme.accent }} onValueChange={openingSound => update({ openingSound })} /></Setting>
         <Setting label="Haptics"><Switch accessibilityLabel="Haptics" value={preferences.haptics}
           trackColor={{ true: theme.accent }} onValueChange={haptics => update({ haptics })} /></Setting>
+      </Group>
+      <Group label="PRIVACY">
+        <Setting label="Lock contacts" detail="Face ID or fingerprint to open"><Switch accessibilityLabel="Lock contacts with Face ID or fingerprint"
+          value={preferences.contactsLocked} trackColor={{ true: theme.accent }} onValueChange={contactsLocked => update({ contactsLocked })} /></Setting>
       </Group>
       <Group label="CLOCK">
         <Setting label="Time zone & alarms" value="Set" onPress={onClock} />

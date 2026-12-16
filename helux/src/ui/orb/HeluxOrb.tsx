@@ -36,11 +36,13 @@ export type HeluxOrbProps = {
   intro?: boolean;
   /** Shrink fast and float small at the top-left (above a text/email on the glass); false grows him back. */
   dock?: boolean;
+  /** Push the orb down (px) from the centre — the home screen sits him a little lower. */
+  offsetY?: number;
   style?: ViewStyle;
 };
 
 export function HeluxOrb(props: HeluxOrbProps) {
-  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, style } = props;
+  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, style } = props;
   const web = useRef<WebView>(null);
   const ready = useRef(false);
 
@@ -48,8 +50,8 @@ export function HeluxOrb(props: HeluxOrbProps) {
   // `intro` only matters the first time the orb appears, so it is read once and never remounts the orb
   // (remounting when intro switched off was the black blink right after Helux grew in).
   const firstIntro = useRef(intro).current;
-  const opts = useMemo(() => ({ orb, big, topPx, label, fontPx, square, color, intro: firstIntro }), [orb, big, topPx, label, fontPx, square, color, firstIntro]);
-  const key = JSON.stringify({ orb, big, topPx, label, fontPx, square, color });
+  const opts = useMemo(() => ({ orb, big, topPx, label, fontPx, square, color, offsetY, intro: firstIntro }), [orb, big, topPx, label, fontPx, square, color, offsetY, firstIntro]);
+  const key = JSON.stringify({ orb, big, topPx, label, fontPx, square, color, offsetY });
   // Stay invisible until the orb has drawn, then fade in: no blank or white frame on any device.
   const shown = useRef(new Animated.Value(0)).current;
   const boot = `(function(){var go=function(){if(window.__orb)return;window.__orb=window.HelixOrb.mount(document.getElementById('cv'),${JSON.stringify(opts)});window.__orb.setMode(${JSON.stringify(mode)});window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('ready')};(document.fonts&&document.fonts.load?document.fonts.load('700 100px "Space Grotesk"').then(go,go):go())})();true;`;

@@ -46,12 +46,10 @@ export function HomeGlance({ timeZone = 'auto', hour24 = false, hidden = false, 
     accessibilityLabel={hidden ? 'Show date, time and weather' : 'Hide date, time and weather'}>
     <Ionicons name={hidden ? 'chevron-down' : 'chevron-up'} size={16} color="rgba(255,255,255,0.6)" />
   </Pressable>;
-  if (hidden) return <View style={{ position: 'absolute', top: top(70), left: 0, right: 0, alignItems: 'center' }}>{toggle}</View>;
-  return <View pointerEvents="box-none" style={{ position: 'absolute', top: top(70), left: 0, right: 0, alignItems: 'center' }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-      <Text style={{ fontFamily: 'InterSemibold', fontSize: 16, color: 'rgba(255,255,255,0.82)' }}>{date}</Text>
-      {toggle}
-    </View>
+  if (hidden) return <View style={{ position: 'absolute', top: top(56), left: 0, right: 0, alignItems: 'center' }}>{toggle}</View>;
+  return <View pointerEvents="box-none" style={{ position: 'absolute', top: top(56), left: 0, right: 0, alignItems: 'center' }}>
+    {toggle}
+    <Text style={{ fontFamily: 'InterSemibold', fontSize: 16, color: 'rgba(255,255,255,0.82)', marginTop: 2 }}>{date}</Text>
     <Text style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: 78, lineHeight: 86, color: '#FFFFFF', letterSpacing: -1 }}>{time}</Text>
     {weather && <Text style={{ fontFamily: 'InterRegular', fontSize: 15, color: 'rgba(255,255,255,0.72)' }}>
       {weather.icon}  {weather.temp}°  {weather.label}

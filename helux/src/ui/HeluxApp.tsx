@@ -29,6 +29,7 @@ import { addOwn, loadBook, place, spokenCategory, type Book, type Category } fro
 import { type ContactRow } from './voice/Touchless';
 import { GlassChat, type GlassChatHandle } from './voice/GlassChat';
 import { HeluxPlus } from './voice/HeluxPlus';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { addAlarm, loadAlarms, removeAlarm, toggleAlarm, ZONES, type Alarm } from './voice/alarms';
 import { Messages } from './voice/Messages';
 import { threadKey } from './voice/threadStore';
@@ -274,10 +275,18 @@ function HeluxWorkspace({ preferences, update }: {
   const [customers, setCustomers] = useState<{ id: string; name: string; phone: string; ready: boolean }[]>([]);
   const openContacts = (category: Category = 'favorites', adding = false) => {
     tourRun.current++;
+    if (preferences.contactsLocked) {
+      void LocalAuthentication.authenticateAsync({ promptMessage: 'Unlock your contacts' }).then(result => {
+        if (!result.success) return;
+        setFlow({ kind: 'contacts', speed: 2, category, adding });
+        void fetchPrephubCustomers().then(list => { if (list.length) setCustomers(list); });
+      });
+      return;
+    }
     setFlow({ kind: 'contacts', speed: 2, category, adding });
     void fetchPrephubCustomers().then(list => { if (list.length) setCustomers(list); });
   };
-  const categoryOf = (contactId: string): Category => book.tags[contactId] ?? 'personal';
+  const categoryOf = (contactId: string): Category | undefined => book.tags[contactId];
   const contactRows = (category: Category): ContactRow[] => {
     const device = contacts.contacts.filter(c => c.phoneNumbers[0] && categoryOf(c.id) === category)
       .map(c => ({ id: c.id, name: c.displayName, phone: c.phoneNumbers[0]!.value, photo: photos[c.id] }));
@@ -726,6 +735,12 @@ function HeluxWorkspace({ preferences, update }: {
       onPick={row => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: row } : f)}
       onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'contacts' && flow.adding && <AddContactGlass initial={flow.category}
+      phoneContacts={contacts.contacts.filter(c => c.phoneNumbers[0]).map(c => ({ id: c.id, name: c.displayName, phone: c.phoneNumbers[0]!.value }))}
+      onPlace={(row, category) => {
+        try { setBook(current => place(current, row.id, category)); } catch (problem) { report(problem); }
+        setFlow(f => f?.kind === 'contacts' ? { ...f, adding: false, category } : f);
+        tap();
+      }}
       onClose={() => setFlow(f => f?.kind === 'contacts' ? { ...f, adding: false } : f)}
       onSave={entry => {
         try { setBook(current => addOwn(current, { name: entry.name, phone: entry.phone, email: entry.email || undefined, category: entry.category })); }
@@ -735,7 +750,7 @@ function HeluxWorkspace({ preferences, update }: {
       }} />}
     {!callOpen && flow?.kind === 'contacts' && flow.picked && <ContactCard row={flow.picked}
       category={flow.picked.id.startsWith('prephub-') ? 'customers' : flow.picked.id.startsWith('helux-')
-        ? book.own.find(c => c.id === flow.picked!.id)?.category ?? 'personal' : categoryOf(flow.picked.id)}
+        ? book.own.find(c => c.id === flow.picked!.id)?.category ?? 'personal' : categoryOf(flow.picked.id) ?? flow.category}
       onClose={() => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: undefined } : f)}
       onCall={() => { const row = flow.picked!; closeFlow(); dial(row.phone, 'voice', row.name); }}
       onText={() => { const row = flow.picked!; setFlow({ kind: 'text', step: 'chat', to: { name: row.name, phone: row.phone }, body: '', live: '' }); }}
@@ -759,7 +774,8 @@ function HeluxWorkspace({ preferences, update }: {
       <Action onPress={() => navigate('recents')}>Recents</Action>
       <Action onPress={() => navigate('keypad')}>Keypad</Action>
       <Action onPress={() => navigate('settings')}>Settings</Action>
-      <Action onPress={() => setPane('contacts')}>Contacts</Action>
+      <Action onPress={() => { close(); openContacts('favorites'); }}>Contacts</Action>
+      <Action onPress={() => { close(); openContacts(flowRef.current?.kind === 'contacts' ? flowRef.current.category : 'favorites', true); }}>Add contact</Action>
       <Action disabled={!canCall || !keypad.number} onPress={() => setPane('dial')}>Video or translator call</Action>
       <Action onPress={listen}>Speak a command</Action>
       <Action onPress={() => setPane('sounds')}>Sounds</Action>

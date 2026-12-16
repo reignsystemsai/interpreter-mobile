@@ -17,7 +17,7 @@ export function HomeScreen({ glance, docked, intro, mic, speaking, level, onList
   const red = theme.accent === '#D22630';
   return <Backdrop orb={{
     big: 1.8, label: red ? 'HELUX' : 'H', fontPx: red ? 205 : 560, square: !red,
-    intro, talking: mic || speaking, level, dock: docked,
+    intro, talking: mic || speaking, level, dock: docked, offsetY: 46,
   }}>
     {!docked && <HomeGlance timeZone={glance?.timeZone} hour24={glance?.hour24} hidden={glance?.hidden} onHidden={glance?.onHidden} />}
   </Backdrop>;

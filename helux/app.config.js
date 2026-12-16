@@ -38,6 +38,7 @@ module.exports = {
       microphonePermission: 'Allow the microphone for Helux voice commands.',
       speechRecognitionPermission: 'Allow Helux to recognize voice commands on this device.',
     }],
+    ['expo-local-authentication', { faceIDPermission: 'Helux uses Face ID to unlock your contacts.' }],
     ['expo-location', { locationWhenInUsePermission: 'Helux uses your location to show the weather on the home screen.' }],
     ['expo-contacts', { contactsPermission: 'Allow access to contacts so you can call them from this app.' }],
     ['expo-notifications', { color: phone.colors.accent }],

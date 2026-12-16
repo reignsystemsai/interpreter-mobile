@@ -135,9 +135,6 @@ export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick,
     <BlurView intensity={42} tint="dark" style={StyleSheet.absoluteFill} />
     <View style={{ marginTop: 62, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center' }}>
       <Text style={{ flex: 1, fontFamily: 'SpaceGroteskSemibold', fontSize: 34, color: ink }}>Contacts</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Add contact" onPress={onAdd} hitSlop={10} style={{ padding: 6 }}>
-        <Ionicons name="add" size={30} color={ink} />
-      </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel="Close contacts" onPress={onClose} hitSlop={10} style={{ padding: 6, marginLeft: 4 }}>
         <Ionicons name="close" size={26} color="rgba(255,255,255,0.7)" />
       </Pressable>
@@ -155,7 +152,7 @@ export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick,
     </View>
     <ScrollView ref={scroller} scrollEnabled={!roll || !speed} showsVerticalScrollIndicator={false} style={{ flex: 1 }}
       contentContainerStyle={{ paddingBottom: 110 }}>
-      {!sorted.length && <Text style={[g.say, { marginTop: 40 }]}>No one here yet — tap + to add someone.</Text>}
+      {!sorted.length && <Text style={[g.say, { marginTop: 40 }]}>No one in {CATEGORIES.find(c => c.key === category)?.label} yet.{'\n'}Say “add a contact”, or use the plus.</Text>}
       {list.map((row, i) => <Pressable key={i} onPress={() => onPick(row)}
         style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 14 }}>
         {row.photo
@@ -174,8 +171,11 @@ export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick,
 }
 
 /** Add someone you just met — pick where they go first, then name and number. */
-export function AddContactGlass({ initial, onSave, onClose }: {
-  initial: Category; onSave: (entry: { name: string; phone: string; email: string; category: Category }) => void; onClose: () => void;
+export function AddContactGlass({ initial, phoneContacts, onSave, onPlace, onClose }: {
+  initial: Category; phoneContacts: ContactRow[];
+  onSave: (entry: { name: string; phone: string; email: string; category: Category }) => void;
+  /** Someone already in the phone's contacts → just place them in the category. */
+  onPlace: (row: ContactRow, category: Category) => void; onClose: () => void;
 }) {
   const theme = useHeluxTheme();
   const [category, setCategory] = useState<Category>(initial);
@@ -194,7 +194,13 @@ export function AddContactGlass({ initial, onSave, onClose }: {
         </Pressable>;
       })}
     </View>
-    <TextInput value={name} onChangeText={setName} placeholder="Name" placeholderTextColor={faint} style={input} autoFocus />
+    <TextInput value={name} onChangeText={setName} placeholder="Name — or search your phone contacts" placeholderTextColor={faint} style={input} autoFocus />
+    {name.trim().length > 1 && phoneContacts.filter(r => r.name.toLowerCase().includes(name.trim().toLowerCase())).slice(0, 4).map(r =>
+      <Pressable key={r.id} onPress={() => onPlace(r, category)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 }}>
+        <Ionicons name="person-add" size={18} color={theme.light} />
+        <Text style={{ color: ink, fontFamily: 'InterSemibold', fontSize: 15, flex: 1 }} numberOfLines={1}>{r.name}</Text>
+        <Text style={{ color: soft, fontSize: 13 }}>{r.phone}</Text>
+      </Pressable>)}
     <TextInput value={phone} onChangeText={setPhone} placeholder="Phone" placeholderTextColor={faint} keyboardType="phone-pad" style={input} />
     <TextInput value={email} onChangeText={setEmail} placeholder="Email (optional)" placeholderTextColor={faint} keyboardType="email-address" autoCapitalize="none" style={input} />
     <Pressable disabled={!name.trim() || !phone.trim()} onPress={() => onSave({ name: name.trim(), phone: phone.trim(), email: email.trim(), category })}

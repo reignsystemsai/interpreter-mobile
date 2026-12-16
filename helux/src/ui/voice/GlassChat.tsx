@@ -139,7 +139,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     setHistory(bubbles);
     const fresh = all.filter(m => !seen.current.has(m.id));
     fresh.forEach(m => seen.current.add(m.id));
-    if (first.current) { first.current = false; setShown(bubbles.slice(-3)); return; }
+    if (first.current) { first.current = false; setShown(bubbles.slice(-5)); return; }
     for (const m of fresh) queue.current.push(...sentences(m.id, m.body, m.mine, m.at));
     const theirs = fresh.filter(m => !m.mine).map(m => mediaIn(m.body) ? `${mediaIn(m.body)!.label} from ${to?.name ?? 'them'}.` : m.body);
     if (theirs.length) onIncoming(theirs);
@@ -152,7 +152,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   useEffect(() => {
     const t = setInterval(() => {
       const next = queue.current.shift();
-      if (next) setShown(s => [...s, next].slice(-4));
+      if (next) setShown(s => [...s, next].slice(-6));
     }, 650);
     return () => clearInterval(t);
   }, []);
@@ -287,7 +287,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
         <Ionicons name="close" size={22} color={soft} />
       </Pressable>
     </View>
-    <ScrollView ref={scroller} style={expanded ? { flex: 1 } : { maxHeight: Math.min(220, height * .26) }}
+    <ScrollView ref={scroller} style={expanded ? { flex: 1 } : { maxHeight: Math.min(320, height * .36) }}
       contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 6, gap: 6 }}
       onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}>
       {!to && <Text style={g.prompt}>{live || hint || 'Who is it to?'}</Text>}
