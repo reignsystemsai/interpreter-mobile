@@ -1,0 +1,54 @@
+name: Helux phone builds
+
+# Starts the Helux iPhone build (EAS profile ios-review, install by link) and Android APK (profile android-apk)
+# when the Helux app changes on helux/app-review — i.e. every time Reign says "final" and the work is merged.
+# Only the helux/ folder; no other apps. Uses the repo's existing EXPO_TOKEN secret. Doesn't wait for the builds.
+on:
+  push:
+    branches:
+      - helux/app-review
+    paths:
+      - 'helux/**'
+      - '.github/workflows/helux-phone-builds.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: helux-phone-builds
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Start iPhone + Android builds
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Require Expo token
+        shell: bash
+        run: |
+          if [ -z "${{ secrets.EXPO_TOKEN }}" ]; then
+            echo "Add EXPO_TOKEN in GitHub Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: helux/package-lock.json
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Install
+        working-directory: helux
+        run: npm ci
+      - name: Type check
+        working-directory: helux
+        run: npm run typecheck
+      - name: Start iPhone build
+        working-directory: helux
+        run: eas build --platform ios --profile ios-review --non-interactive --no-wait --message "helux/app-review@${GITHUB_SHA::7}"
+      - name: Start Android APK build
+        working-directory: helux
+        run: eas build --platform android --profile android-apk --non-interactive --no-wait --message "helux/app-review@${GITHUB_SHA::7}"
