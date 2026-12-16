@@ -6,6 +6,14 @@ on:
       - main
 
 jobs:
+  build_android:
+    name: Build Android Production APK
+    if: ${{ contains(github.commit_message, '[android-production-apk]') }}
+    type: build
+    params:
+      platform: android
+      profile: android-production-apk
+
   build_ios:
     name: Build iOS Production
     type: build
