@@ -6,6 +6,8 @@ module.exports = {
   owner: phone.expo.owner || undefined,
   scheme: phone.appId,
   version: '1.0.0',
+  runtimeVersion: { policy: 'fingerprint' },
+  updates: { url: `https://u.expo.dev/${phone.expo.projectId}` },
   icon: phone.artwork.icon,
   ios: {
     bundleIdentifier: phone.bundleId,
