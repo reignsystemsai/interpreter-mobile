@@ -4,7 +4,9 @@ import { VideoView } from '@livekit/react-native';
 import Svg, { Circle, Line, Path, Polyline, Rect } from 'react-native-svg';
 
 import { CallService, type CallMessage, type CallState } from './CallService';
+import { ClassicTranslationSwitch } from './ClassicTranslationSwitch';
 import { TranslatorCallService } from './TranslatorCallService';
+import { TranslationSwitchConsent, TranslationSwitchPanel } from './TranslationSwitchPanel';
 
 const LABELS: Record<Exclude<CallState['status'], 'idle'>, string> = {
   ringing: 'Ringing...',
@@ -14,12 +16,13 @@ const LABELS: Record<Exclude<CallState['status'], 'idle'>, string> = {
   ended: 'Call ended',
 };
 
-type ControlName = 'flip' | 'message' | 'microphone' | 'speaker' | 'video';
+type ControlName = 'flip' | 'message' | 'microphone' | 'speaker' | 'translate' | 'video';
 
 function ControlIcon({ name }: { name: ControlName }) {
   if (name === 'flip') return <Svg height={27} viewBox="0 0 24 24" width={27}><Path d="M7 7h10l2 3v7H5v-7l2-3Z" fill="none" stroke="#FFFFFF" strokeLinejoin="round" strokeWidth={1.8} /><Circle cx={12} cy={13} fill="none" r={2.7} stroke="#FFFFFF" strokeWidth={1.8} /><Path d="M8 3.5h7M15 3.5l-2-2M15 3.5l-2 2" fill="none" stroke="#FFFFFF" strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} /></Svg>;
   if (name === 'microphone') return <Svg height={27} viewBox="0 0 24 24" width={27}><Rect fill="none" height={11} rx={4} stroke="#FFFFFF" strokeWidth={1.8} width={7} x={8.5} y={2.5} /><Path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7" fill="none" stroke="#FFFFFF" strokeLinecap="round" strokeWidth={1.8} /></Svg>;
   if (name === 'speaker') return <Svg height={27} viewBox="0 0 24 24" width={27}><Path d="M4 10v4h4l5 4V6l-5 4H4Z" fill="none" stroke="#FFFFFF" strokeLinejoin="round" strokeWidth={1.8} /><Path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="#FFFFFF" strokeLinecap="round" strokeWidth={1.8} /></Svg>;
+  if (name === 'translate') return <Svg height={27} viewBox="0 0 24 24" width={27}><Path d="M3 5h11M8.5 3v2M5 8c1 3 3 5 6 7M12 6c-1 5-4 8-8 10m10 4 4-10 4 10m-6.5-3h5" fill="none" stroke="#FFFFFF" strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} /></Svg>;
   if (name === 'video') return <Svg height={27} viewBox="0 0 24 24" width={27}><Rect fill="none" height={12} rx={3} stroke="#FFFFFF" strokeWidth={1.8} width={13} x={2.5} y={6} /><Path d="m15.5 10 4-2.3c.8-.4 1.7.1 1.7 1v6.6c0 .9-.9 1.4-1.7 1l-4-2.3v-4Z" fill="none" stroke="#FFFFFF" strokeLinejoin="round" strokeWidth={1.8} /></Svg>;
   return <Svg height={27} viewBox="0 0 24 24" width={27}><Path d="M4 4.5h16v11H9l-5 4v-15Z" fill="none" stroke="#FFFFFF" strokeLinejoin="round" strokeWidth={1.8} /><Line stroke="#FFFFFF" strokeLinecap="round" strokeWidth={1.8} x1="8" x2="16" y1="9" y2="9" /><Line stroke="#FFFFFF" strokeLinecap="round" strokeWidth={1.8} x1="8" x2="13" y1="12" y2="12" /></Svg>;
 }
@@ -29,7 +32,7 @@ function PhoneIcon({ answered = false }: { answered?: boolean }) {
 }
 
 function Control({ disabled = false, icon, label, onPress, selected = false }: { disabled?: boolean; icon: ControlName; label: string; onPress: () => void; selected?: boolean }) {
-  return <View style={styles.controlItem}><Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.control, selected && styles.controlSelected, disabled && styles.previewDisabled, pressed && styles.pressed]}><ControlIcon name={icon} /></Pressable><Text style={styles.controlText}>{label}</Text></View>;
+  return <View style={styles.controlItem}><Pressable accessibilityLabel={label} accessibilityRole="button" disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.control, selected && styles.controlSelected, disabled && styles.previewDisabled, pressed && styles.pressed]}><ControlIcon name={icon} /></Pressable><Text style={styles.controlText}>{label}</Text></View>;
 }
 
 function CallAction({ answered = false, disabled = false, label, onPress, tone }: { answered?: boolean; disabled?: boolean; label: string; onPress: () => void; tone: 'green' | 'red' }) {
@@ -38,7 +41,16 @@ function CallAction({ answered = false, disabled = false, label, onPress, tone }
 
 type CallController = Pick<typeof CallService, 'acceptCall' | 'declineCall' | 'endCall' | 'toggleMute' | 'toggleSpeaker'> & Partial<Pick<typeof CallService, 'flipCamera' | 'listMessages' | 'sendMessage' | 'toggleCamera'>>;
 
-export function CallScreen({ allowMessages = true, allowVideo = true, controller = CallService, preview = false, state }: { allowMessages?: boolean; allowVideo?: boolean; controller?: CallController; preview?: boolean; state: CallState }) {
+export function CallScreen({ allowMessages = true, allowVideo = true, controller = CallService, preview = false, state, onTranslate, onEnd, switchStatus }: {
+  allowMessages?: boolean;
+  allowVideo?: boolean;
+  controller?: CallController;
+  preview?: boolean;
+  state: CallState;
+  onTranslate?: () => void;
+  onEnd?: () => void;
+  switchStatus?: string;
+}) {
   const [draft, setDraft] = useState('');
   const [messages, setMessages] = useState<CallMessage[]>([]);
   const [messagesOpen, setMessagesOpen] = useState(false);
@@ -83,8 +95,13 @@ export function CallScreen({ allowMessages = true, allowVideo = true, controller
                 {allowVideo && controller.toggleCamera ? <Control disabled={preview || !roomConnected} icon="video" label={state.cameraEnabled ? 'Video Off' : 'Video'} onPress={action(() => void controller.toggleCamera!().catch((error) => Alert.alert('Video unavailable', error instanceof Error ? error.message : 'Unable to change video.')))} selected={state.cameraEnabled} /> : null}
                 {allowVideo && controller.flipCamera ? <Control disabled={preview || !roomConnected || !state.cameraEnabled} icon="flip" label="Flip" onPress={action(() => void controller.flipCamera!().catch((error) => Alert.alert('Camera unavailable', error instanceof Error ? error.message : 'Unable to switch camera.')))} /> : null}
                 {allowMessages && controller.listMessages && controller.sendMessage ? <Control disabled={preview || !state.callId} icon="message" label="Message" onPress={action(() => setMessagesOpen(true))} /> : null}
+                {onTranslate ? <Control disabled={!roomConnected || preview} icon="translate" label="Translate" onPress={onTranslate} /> : null}
               </View>
-              <CallAction disabled={preview} label="End" onPress={action(() => void controller.endCall().catch((error) => Alert.alert('Unable to end call', error instanceof Error ? error.message : 'Please try again.')))} tone="red" />
+              {switchStatus ? <Text accessibilityLiveRegion="polite" style={styles.switchStatus}>{switchStatus}</Text> : null}
+              <CallAction disabled={preview} label="End" onPress={action(() => {
+                onEnd?.();
+                void controller.endCall().catch((error) => Alert.alert('Unable to end call', error instanceof Error ? error.message : 'Please try again.'));
+              })} tone="red" />
             </View>
           )}
           <Modal animationType="slide" onRequestClose={() => setMessagesOpen(false)} presentationStyle="fullScreen" visible={messagesOpen}>
@@ -119,6 +136,7 @@ export function CallScreen({ allowMessages = true, allowVideo = true, controller
 }
 
 export function CallOverlay() {
+  const [translatePanel, setTranslatePanel] = useState(false);
   const classicState = useSyncExternalStore(
     (listener) => CallService.subscribe(listener),
     () => CallService.getState(),
@@ -129,23 +147,58 @@ export function CallOverlay() {
     () => TranslatorCallService.getState(),
     () => TranslatorCallService.getState(),
   );
+  const switchStage = useSyncExternalStore(ClassicTranslationSwitch.subscribe, ClassicTranslationSwitch.getStage);
+  const switchNotice = useSyncExternalStore(ClassicTranslationSwitch.subscribe, ClassicTranslationSwitch.getNotice);
+  const classicRoom = CallService.getTranslationHandoffRoom(classicState.callId);
+  const classicCallId = classicState.callId;
   useEffect(() => {
     const stopClassic = CallService.startPolling();
-    const stopTranslator = TranslatorCallService.startPolling();
+    const stopTranslator = TranslatorCallService.startPolling(ClassicTranslationSwitch.isPreparing);
     return () => { stopClassic(); stopTranslator(); };
   }, []);
+  useEffect(() => {
+    if (classicRoom && classicCallId) return ClassicTranslationSwitch.bind(classicRoom, classicCallId);
+  }, [classicRoom, classicCallId]);
+  useEffect(() => {
+    if (switchStage !== 'idle' || !classicRoom) setTranslatePanel(false);
+  }, [classicRoom, switchStage]);
 
   if (translatorState.status !== 'idle') return <View style={styles.overlay}><CallScreen allowMessages={false} allowVideo={false} controller={TranslatorCallService} state={translatorState} /></View>;
+  if (switchStage === 'connecting' && classicState.status === 'idle') {
+    return <View style={[styles.overlay, styles.switching]}><Text style={styles.status}>Switching to translated call…</Text></View>;
+  }
   if (classicState.status === 'idle') return null;
+  const switchStatus = switchStage === 'outgoing' ? 'Waiting for the other phone to accept…'
+    : switchStage === 'connecting' ? 'Switching to translated call…' : switchNotice;
   return (
     <View style={styles.overlay}>
-      <CallScreen state={classicState} />
+      <CallScreen
+        onEnd={() => ClassicTranslationSwitch.cancel()}
+        onTranslate={classicRoom && switchStage === 'idle' ? () => setTranslatePanel(true) : undefined}
+        state={classicState}
+        switchStatus={switchStatus}
+      />
+      {translatePanel && classicRoom && switchStage === 'idle' ? (
+        <TranslationSwitchPanel onClose={() => setTranslatePanel(false)} onSwitch={(choices) => {
+          setTranslatePanel(false);
+          void ClassicTranslationSwitch.offer(choices);
+        }} />
+      ) : null}
+      {switchStage === 'incoming' && classicRoom ? (
+        <TranslationSwitchConsent
+          onAccept={() => void ClassicTranslationSwitch.accept()}
+          onDecline={() => ClassicTranslationSwitch.decline()}
+          remoteLabel={classicState.remoteLabel}
+        />
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   overlay: { ...StyleSheet.absoluteFillObject, elevation: 1000, zIndex: 1000 },
+  switching: { alignItems: 'center', backgroundColor: '#FFFFFF', justifyContent: 'center' },
+  switchStatus: { color: '#344054', fontSize: 14, marginBottom: 12, textAlign: 'center' },
   messagePanel: { backgroundColor: '#FFFFFF', flex: 1, paddingHorizontal: 16, paddingTop: 8 },
   messageHeader: { alignItems: 'center', borderBottomColor: '#E8EDF5', borderBottomWidth: 1, flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10, minHeight: 48 },
   messageTitle: { color: '#101828', fontSize: 20, fontWeight: '700' },
