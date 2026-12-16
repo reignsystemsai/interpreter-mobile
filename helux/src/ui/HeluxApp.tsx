@@ -33,6 +33,8 @@ import { HeluxPlus } from './voice/HeluxPlus';
 import { SearchGlass } from './voice/SearchGlass';
 import { HelpGlass, type Helping } from './voice/HelpGlass';
 import { CommandsGlass } from './voice/CommandsGlass';
+import { AiCallStrip, CallNotesGlass } from './voice/AiCallGlass';
+import { loadNotes, pollLive, startListening, stopListening, type CallNotes, type Live } from './voice/aiCall';
 import { COMMANDS } from './voice/commands';
 import { AI_NOTICE } from './voice/aiNotice';
 import * as LocalAuthentication from 'expo-local-authentication';
@@ -134,6 +136,12 @@ function HeluxWorkspace({ preferences, update }: {
   const controller = translated ? TranslatorCallService : CallService;
   const incoming = callOpen && active.status === 'ringing' && active.role === 'recipient';
   const callId = active.callId;
+  // ── AI-assisted business calls ── when on, Helux joins listen-only, coaches, and writes notes after.
+  const [aiLive, setAiLive] = useState<Live | null>(null);
+  const [aiStarting, setAiStarting] = useState(false);
+  const [aiOn, setAiOn] = useState(false);
+  const [callNotes, setCallNotes] = useState<CallNotes | 'writing' | null>(null);
+  const aiPeer = useRef('');
   const language = preferences.language;
   const myLanguage: CallLanguage = language === 'English' ? 'Spanish' : 'English';
   const pair = swapped ? [language, myLanguage] as const : [myLanguage, language] as const;
@@ -893,6 +901,27 @@ function HeluxWorkspace({ preferences, update }: {
       onCallback={(call, type, label) => dial(call.phone, type, label)} />;
   }
 
+  useEffect(() => {
+    const connected = callOpen && !translated && active.status === 'connected' && !!callId && !!profile;
+    if (!connected || !preferences.aiCalls || aiOn) return;
+    aiPeer.current = active.remoteLabel || 'the other person';
+    setAiOn(true); setAiStarting(true);
+    startListening(callId!, profile!.deviceId, preferences.preferredName || profile!.firstName || 'Me', aiPeer.current)
+      .catch(problem => { setAiOn(false); report(problem); })
+      .finally(() => setAiStarting(false));
+  }, [callOpen, translated, active.status, callId, profile, preferences.aiCalls, aiOn]);
+  useEffect(() => {
+    if (!aiOn) return;
+    if (callOpen) {
+      const t = setInterval(() => { void pollLive().then(l => { if (l) setAiLive(l); }); }, 6000);
+      return () => clearInterval(t);
+    }
+    // The call ended: Helux writes it up.
+    setAiOn(false); setAiLive(null); setCallNotes('writing');
+    void stopListening(aiPeer.current).then(n => {
+      if (n) setCallNotes(n); else { setCallNotes(null); void say("I didn't catch enough of that call to write notes."); }
+    });
+  }, [aiOn, callOpen]);
   const message = error || active.error || classic.error || switchNotice
     || (!online ? 'Phone backend setup is pending.' : '');
   return <View style={{ flex: 1 }}>
@@ -970,6 +999,8 @@ function HeluxWorkspace({ preferences, update }: {
       <Action onPress={() => run(() => ClassicTranslationSwitch.accept())}>Accept translation</Action>
       <Action onPress={() => ClassicTranslationSwitch.decline()}>Decline translation</Action>
     </Sheet>}
+    {aiOn && callOpen && <AiCallStrip live={aiLive} starting={aiStarting} peer={aiPeer.current} />}
+    {callNotes && !callOpen && <CallNotesGlass notes={callNotes} onClose={() => setCallNotes(null)} />}
     {/* The plus is the way around the phone: same spot, on top of every screen. */}
     {!callOpen && <HeluxPlus onPress={openMenu} />}
     {/* The plus menu changes with the screen you're on; Home is always first. */}
@@ -983,6 +1014,7 @@ function HeluxWorkspace({ preferences, update }: {
       </>}
       {menuKind === 'categories' && <>
         <Action disabled={!canCall || !keypad.number} onPress={() => setPane('dial')}>Translator call</Action>
+        <Action onPress={() => { try { update({ aiCalls: !preferences.aiCalls }); } catch (problem) { report(problem); } close(); }}>{preferences.aiCalls ? 'AI-assisted calls: on — turn off' : 'AI-assisted calls'}</Action>
         <Action onPress={() => { close(); openContacts(flowRef.current?.kind === 'contacts' ? flowRef.current.category ?? 'favorites' : 'favorites', true); }}>Add contact</Action>
       </>}
       {menuKind === 'commands' && <>
@@ -994,6 +1026,7 @@ function HeluxWorkspace({ preferences, update }: {
         <Action onPress={() => navigate('recents')}>Recents</Action>
         <Action onPress={() => navigate('keypad')}>Keypad</Action>
         <Action onPress={() => setPane('tutorial')}>Commands</Action>
+        <Action onPress={() => { close(); const last = loadNotes()[0]; if (last) setCallNotes(last); else void say('No call notes yet. Turn on AI-assisted calls from Categories.'); }}>Call notes</Action>
         <Action onPress={() => { close(); setSearching(true); }}>Search messages</Action>
         <Action onPress={listen}>Speak a command</Action>
         <Action onPress={() => navigate('settings')}>Settings</Action>

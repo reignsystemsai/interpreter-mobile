@@ -99,6 +99,62 @@ Deno.serve(async (req) => {
         groups: { dpa_ready: dpa, engaged: isEngaged, new: !dpa && !isEngaged, top_priorities: null, buyer_ready: null } };
     }) });
   }
+  // ── AI-assisted business calls (Helux business mode) ──
+  // The call listener sends short audio pieces to transcribe, asks for live coaching every so often, and asks
+  // for the notes when the call ends. The app emails the notes as a PDF. Owner only (same sign-in as above).
+  const aiKey = Deno.env.get("OPENAI_API_KEY") || Deno.env.get("OPENAI_KEY");
+  if (body.action === "call_transcribe") {
+    if (!aiKey || !body.audio) return json({ text: "" });
+    const bytes = Uint8Array.from(atob(String(body.audio)), c => c.charCodeAt(0));
+    const form = new FormData();
+    form.append("file", new Blob([bytes], { type: "audio/wav" }), "piece.wav");
+    form.append("model", "gpt-4o-mini-transcribe");
+    const r = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST",
+      headers: { authorization: "Bearer " + aiKey }, body: form, signal: AbortSignal.timeout(30000) });
+    if (!r.ok) return json({ text: "" });
+    return json({ text: String((await r.json()).text ?? "").trim() });
+  }
+  if (body.action === "call_live" || body.action === "call_summary") {
+    const transcript = String(body.transcript || "").slice(-24000);
+    const names = String(body.names || "Doug and the other person");
+    const today = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "America/New_York" });
+    if (!aiKey || !transcript) return json({});
+    const live = body.action === "call_live";
+    const ask = [
+      `You are Helux's business-call assistant: a sharp, Harvard-MBA-level business advisor quietly listening to a phone call between ${names}. Today is ${today}.`,
+      live
+        ? "Give at most ONE short, useful coaching tip for the phone's owner right now (marketing angle, partnership idea, a question to ask, a point to clarify) — under 18 words, or empty if nothing is worth saying. Also list any dates/times agreed or mentioned that belong on a calendar (title + ISO 8601 start, America/New_York; omit if unclear), and up to 3 key points so far."
+        : "The call is over. Write concise notes: a 2-3 sentence summary, key points, dates/times to schedule (title + ISO 8601 start, America/New_York; omit if unclear), notes worth keeping (names, numbers, amounts, commitments), and clear next steps.",
+      "Be concise. Never give legal, medical, tax or investment advice; suggest the right professional instead. Only use what was actually said.",
+    ].join(" ");
+    const dates = { type: "array", items: { type: "object", additionalProperties: false, properties: { title: { type: "string" }, when: { type: "string" } }, required: ["title", "when"] } };
+    const list = { type: "array", items: { type: "string" } };
+    const schema = live
+      ? { type: "object", additionalProperties: false, properties: { tip: { type: "string" }, dates, points: list }, required: ["tip", "dates", "points"] }
+      : { type: "object", additionalProperties: false, properties: { summary: { type: "string" }, key_points: list, dates, notes: list, next_steps: list }, required: ["summary", "key_points", "dates", "notes", "next_steps"] };
+    const r = await fetch("https://api.openai.com/v1/responses", { method: "POST",
+      headers: { authorization: "Bearer " + aiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: MODEL, instructions: ask, input: transcript,
+        text: { format: { type: "json_schema", name: live ? "live" : "notes", strict: true, schema } } }),
+      signal: AbortSignal.timeout(40000) });
+    if (!r.ok) return json({});
+    const d = await r.json();
+    const out = (d.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
+      .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("");
+    try { return json(JSON.parse(out)); } catch { return json({}); }
+  }
+  if (body.action === "call_email") {
+    const key = Deno.env.get("RESEND_API_KEY");
+    const to = u.user.email;
+    if (!key || !to) return json({ ok: false, error: "Email isn't set up." });
+    const r = await fetch("https://api.resend.com/emails", { method: "POST",
+      headers: { authorization: "Bearer " + key, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: "Helux <ready@mail.dpahelpcenter.com>", to: [to],
+        subject: String(body.subject || "Helux call notes").slice(0, 150), html: String(body.html || "").slice(0, 100000),
+        attachments: body.pdf ? [{ filename: String(body.filename || "Helux call notes.pdf").slice(0, 80), content: String(body.pdf) }] : undefined }),
+      signal: AbortSignal.timeout(20000) });
+    return json({ ok: r.ok, to });
+  }
   // Text composer helpers: Magic Compose (polish a draft) and Translate.
   if (body.action === "rewrite") {
     const key = Deno.env.get("OPENAI_API_KEY") || Deno.env.get("OPENAI_KEY");
