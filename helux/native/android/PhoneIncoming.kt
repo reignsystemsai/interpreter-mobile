@@ -1,7 +1,6 @@
 package PHONE_APP_PACKAGE
 
 import android.app.Activity
-import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -14,7 +13,6 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings
 import android.view.WindowManager
 import com.facebook.react.ReactPackage
@@ -30,7 +28,7 @@ import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import org.json.JSONObject
 import java.util.UUID
 
-internal const val PHONE_CHANNEL = "calls"
+internal const val PHONE_CHANNEL = "helux-incoming-calls"
 internal const val PHONE_NOTICE_ID = 1
 internal const val PHONE_SCOPE = "PHONE_APP_ID"
 internal const val PHONE_ACTIONS = "phone_incoming_actions"
@@ -49,13 +47,20 @@ internal fun prepareCallChannel(manager: NotificationManager) {
     val channel = NotificationChannel(PHONE_CHANNEL, "Incoming calls", NotificationManager.IMPORTANCE_HIGH)
     val ringtone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
     channel.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+    channel.enableVibration(true)
+    channel.vibrationPattern = longArrayOf(0, 500, 300, 500)
     channel.setSound(ringtone, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
     manager.createNotificationChannel(channel)
 }
 
 class PhoneMessagingService : ExpoFirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
-        val data = message.data
+        val data = message.data["body"]?.let { encoded ->
+            runCatching {
+                val json = JSONObject(encoded)
+                json.keys().asSequence().associateWith { json.getString(it) }
+            }.getOrNull()?.takeIf { it["appId"] == PHONE_SCOPE }
+        } ?: message.data
         if (data["type"] !in setOf("phone.incoming", "phone.cancel")) {
             super.onMessageReceived(message)
             return
@@ -63,10 +68,19 @@ class PhoneMessagingService : ExpoFirebaseMessagingService() {
         if (!validCall(data)) return
         val manager = getSystemService(NotificationManager::class.java)
         val callId = data.getValue("callId")
+        val cancellations = getSharedPreferences("phone_incoming_cancellations", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val cleanup = cancellations.edit()
+        for ((id, expiry) in cancellations.all) {
+            if (expiry is Long && expiry <= now) cleanup.remove(id)
+        }
         if (data["type"] == "phone.cancel") {
+            cleanup.putLong(callId, data.getValue("expiresAt").toLong()).apply()
             manager.cancel(callId, PHONE_NOTICE_ID)
             return
         }
+        cleanup.apply()
+        if (cancellations.getLong(callId, 0) > now) return
         if (!manager.areNotificationsEnabled()) return
         prepareCallChannel(manager)
         val ringtone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -108,6 +122,7 @@ class PhoneMessagingService : ExpoFirebaseMessagingService() {
         if (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()) builder.setFullScreenIntent(open, true)
         val notification = builder.build()
         notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        notification.flags = notification.flags or Notification.FLAG_ONLY_ALERT_ONCE
         manager.notify(callId, PHONE_NOTICE_ID, notification)
     }
 }
