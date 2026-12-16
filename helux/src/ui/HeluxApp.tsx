@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import {
   CALL_LANGUAGES, CallService, ClassicTranslationSwitch, TranslatorCallService,
   getLocalCallableIdentity, isPhoneBackendConfigured, normalizePhone,
@@ -10,7 +11,7 @@ import * as Notifications from 'expo-notifications';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Linking, Platform, ScrollView, TextInput, View,
+  Alert, AppState, Linking, Platform, ScrollView, TextInput, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HeluxTheme } from './theme';
@@ -22,7 +23,22 @@ import { KeypadScreen, RecentsScreen, SettingsScreen, type CallDetail, type Pref
 import { Action, Sheet } from './folder2/Sheets';
 import { Backdrop, Copy, glass, muted } from './folder2/Design';
 import { loadDetails, loadPreferences, readNickname, saveDetails, saveNickname, savePreferences } from './folder2/preferences';
-import { enableVoiceCommands, useVoiceCommands } from './folder2/VoiceCommands';
+import { enableVoiceCommands, useVoiceCommands, type Heard } from './folder2/VoiceCommands';
+import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
+import { sendSpokenText } from './voice/sendText';
+import { addOwn, loadBook, place, rename, spokenCategory, type Book, type Category } from './voice/contactBook';
+import { type ContactRow } from './voice/Touchless';
+import { GlassChat, type GlassChatHandle } from './voice/GlassChat';
+import { HeluxPlus } from './voice/HeluxPlus';
+import { SearchGlass } from './voice/SearchGlass';
+import { HelpGlass, type Helping } from './voice/HelpGlass';
+import { CommandsGlass } from './voice/CommandsGlass';
+import { COMMANDS } from './voice/commands';
+import { AI_NOTICE } from './voice/aiNotice';
+import * as LocalAuthentication from 'expo-local-authentication';
+import { addAlarm, loadAlarms, removeAlarm, toggleAlarm, ZONES, type Alarm } from './voice/alarms';
+import { Messages } from './voice/Messages';
+import { threadKey } from './voice/threadStore';
 import { playAgentsReport, playOpening } from './orb/playOpening';
 import { AgentsScreen, ContactsScreen, HomeScreen } from './workspace/Screens';
 import { Compose, type Address } from './workspace/Compose';
@@ -30,10 +46,15 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { signOutOfHelixCore } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies } from './workspace/helixCore';
+import * as Location from 'expo-location';
+import { PlacesGlass, type Places } from './voice/PlacesGlass';
+
+const DEMO_CONTACTS = ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 'Taylor Brooks', 'Chris Morgan', 'Jamie Cole', 'Riley Hart', 'Morgan Diaz']
+  .map((name, i) => ({ name, phone: `(305) 555-01${String(10 + i * 7).padStart(2, '0')}` }));
 
 type Tab = 'home' | 'agents' | 'recents' | 'keypad' | 'settings';
-type Pane = 'menu' | 'contacts' | 'contact' | 'dial' | 'languages' | 'compose' | 'inbox' | 'profile' | 'tutorial' | 'memory';
+type Pane = 'menu' | 'sounds' | 'clock' | 'contacts' | 'contact' | 'dial' | 'languages' | 'compose' | 'inbox' | 'profile' | 'tutorial' | 'memory';
 
 function callType(call: CallState, translated: boolean): CallDetail['media'] {
   return translated ? 'translator' : call.mediaKind === 'video' || call.cameraEnabled || call.remoteVideoTrack ? 'video' : 'voice';
@@ -79,13 +100,19 @@ function HeluxWorkspace({ preferences, update }: {
   const inFlight = useRef(false);
   const [tab, setTab] = useState<Tab>('home');
   const [pane, setPane] = useState<Pane | null>(null);
+  const paneRef = useRef<Pane | null>(null);
+  paneRef.current = pane;
+  // Commands list: drifts up on its own; "slower", "faster", "stop" by voice.
+  const [cmdSpeed, setCmdSpeed] = useState<0 | 1 | 2 | 3>(1);
+  useEffect(() => { if (pane === 'tutorial') setCmdSpeed(1); }, [pane]);
   const [details, setDetails] = useState<Record<string, CallDetail>>({});
   const lastCall = useRef<{ id: string; media: CallDetail['media']; connectedAt: number | null } | null>(null);
   const [photos, setPhotos] = useState<Record<string, string>>({});
   const [selectedContact, setSelectedContact] = useState<InterpreterContact | null>(null);
   const [address, setAddress] = useState<Address>({ phone: '' });
   const [intro, setIntro] = useState(true);
-  const openingPlayed = useRef(false);
+  const [homeVisit, setHomeVisit] = useState(0);
+  const appState = useRef(AppState.currentState);
   const voiceOutput = useHeluxVoiceOutput();
   const [videoRequested, setVideoRequested] = useState(false);
   const [swapped, setSwapped] = useState(false);
@@ -170,13 +197,34 @@ function HeluxWorkspace({ preferences, update }: {
     }
   }, [incoming, callOpen]);
 
+  // Helux's entrance (grow-in + swoosh + shake) runs EVERY time the home screen comes up:
+  // app opened, app brought back from the background, or navigating back to Home.
+  // The swoosh can be muted from the plus menu → Sounds.
+  const soundPrefs = useRef(preferences);
+  soundPrefs.current = preferences;
   useEffect(() => {
-    if (loading || (online && !profile) || callOpen || tab !== 'home' || openingPlayed.current) return;
-    openingPlayed.current = true;
-    if (preferences.openingSound || preferences.haptics) void playOpening(preferences.openingSound, preferences.haptics);
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active' && appState.current !== 'active') setHomeVisit(visit => visit + 1);
+      appState.current = state;
+    });
+    return () => sub.remove();
+  }, []);
+  // Ask once for speech + mic permission so hands-free listening can start.
+  const askedVoice = useRef(false);
+  useEffect(() => {
+    if (loading || (online && !profile) || !preferences.voiceCommands || askedVoice.current) return;
+    askedVoice.current = true;
+    void enableVoiceCommands().catch(() => undefined);
+  }, [loading, online, profile, preferences.voiceCommands]);
+
+  useEffect(() => {
+    if (loading || (online && !profile) || callOpen || tab !== 'home') return;
+    const { openingSound, haptics } = soundPrefs.current;
+    setIntro(true);
+    if (openingSound || haptics) void playOpening(openingSound, haptics);
     const timer = setTimeout(() => setIntro(false), 2200);
-    return () => { clearTimeout(timer); setIntro(false); };
-  }, [loading, online, profile, callOpen, tab, preferences.openingSound, preferences.haptics]);
+    return () => clearTimeout(timer);
+  }, [loading, online, profile, callOpen, tab, homeVisit]);
 
   const run = (action: () => Promise<unknown>) => {
     if (inFlight.current) return;
@@ -192,6 +240,7 @@ function HeluxWorkspace({ preferences, update }: {
   const navigate = (next: Tab) => {
     setSpeechMenu(false);
     setPane(null);
+    if (next === 'home') setHomeVisit(visit => visit + 1);
     setTab(next);
     if (next === 'agents') void playAgentsReport();
   };
@@ -234,17 +283,510 @@ function HeluxWorkspace({ preferences, update }: {
       if (updated) setPhotos(updated);
     });
   };
-  const voice = useVoiceCommands(preferences.voiceCommands ? incoming ? 'incoming' : speechMenu && !callOpen ? 'menu' : null : null,
-    command => {
-      if (typeof command === 'object') {
-        setSpeechMenu(false);
-        if ('text' in command) composeFromSpeech(command.text);
+  // ───────── Contacts, organized: Favorites · Business · Personal · Customers ─────────
+  const [book, setBook] = useState<Book>(loadBook);
+  const [customers, setCustomers] = useState<CrmCustomer[]>([]);
+  // No category → the four category boxes. A category (e.g. "business contacts") → straight into it.
+  const openContacts = (category: Category | null = null, adding = false) => {
+    tourRun.current++;
+    if (preferences.contactsLocked) {
+      void LocalAuthentication.authenticateAsync({ promptMessage: 'Unlock your contacts' }).then(result => {
+        if (!result.success) return;
+        setFlow({ kind: 'contacts', speed: 2, category, adding });
+        void fetchPrephubCustomers().then(list => { if (list.length) setCustomers(list); });
+      });
+      return;
+    }
+    setFlow({ kind: 'contacts', speed: 2, category, adding });
+    void fetchPrephubCustomers().then(list => { if (list.length) setCustomers(list); });
+  };
+  const categoryOf = (contactId: string): Category | undefined => book.tags[contactId];
+  const contactRows = (category: Category): ContactRow[] => {
+    const device = contacts.contacts.filter(c => c.phoneNumbers[0] && categoryOf(c.id) === category)
+      .map(c => ({ id: c.id, name: c.displayName, phone: c.phoneNumbers[0]!.value, photo: photos[c.id] }));
+    const own = book.own.filter(c => c.category === category).map(c => ({ id: c.id, name: c.name, phone: c.phone, photo: photos[c.id] }));
+    // CRM | PREPHUB: fed live from the CRM; the group chosen behind its plus filters the feed.
+    const group = flowRef.current?.kind === 'contacts' ? flowRef.current.crmGroup : undefined;
+    const crm = category === 'crm' ? customers.filter(c => !group || c.groups?.[group] === true)
+      .map(c => ({ id: `prephub-${c.id}`, name: c.name, phone: c.phone, tag: c.ready ? 'PREPHUB · DPA ready' : 'PREPHUB' })) : [];
+    return [...device, ...own, ...crm];
+  };
+  const [convo, setConvo] = useState<{ phone: string; name: string; photo?: string } | null>(null);
+  const [convoListening, setConvoListening] = useState(false);
+  const convoInto = useRef<((words: string, done: boolean) => void) | null>(null);
+  const rowForPhone = (phone: string) => everyone().find(r => threadKey(r.phone) === threadKey(phone));
+  const everyone = (): ContactRow[] => (['favorites', 'business', 'personal', 'customers', 'crm'] as Category[]).flatMap(contactRows);
+
+  // ───────────────────────── TOUCHLESS HELUX ─────────────────────────
+  // Helux works primarily by voice. "phone", "text", "email", "contacts", "call <name>", "stop",
+  // "slow down", "speed it up", "send", "cancel", and "home"/"Helux" work hands-free on every screen.
+  const [flow, setFlowState] = useState<Flow | null>(null);
+  const flowRef = useRef<Flow | null>(null);
+  const setFlow = (next: Flow | null | ((current: Flow | null) => Flow | null)) => {
+    const value = typeof next === 'function' ? next(flowRef.current) : next;
+    flowRef.current = value;
+    setFlowState(value);
+  };
+  const [helping, setHelpingState] = useState<Helping | null>(null);
+  const helpingRef = useRef<Helping | null>(null);
+  const setHelping = (h: Helping | null | ((c: Helping | null) => Helping | null)) => {
+    const v = typeof h === 'function' ? h(helpingRef.current) : h; helpingRef.current = v; setHelpingState(v);
+  };
+  const tourRun = useRef(0);
+  const askingTour = useRef(false);
+  const say = (line: string) => voiceOutput.speak(line).catch(report);
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const dictating = convoListening || (!!helping && helping.stage !== 'drafting') || Boolean(flow && !('demo' in flow && flow.demo) && (
+    (flow.kind === 'text' && (flow.step === 'to' || flow.step === 'body'))
+    || (flow.kind === 'email' && (flow.step === 'to' || flow.step === 'subject' || flow.step === 'body'))
+    || flow.kind === 'phone'));
+
+  const closeFlow = () => setFlow(null);
+  const chatRef = useRef<GlassChatHandle>(null);
+  // Disappearing mode: chosen from the plus menu; ends when the conversation closes.
+  const [vanish, setVanish] = useState(false);
+  useEffect(() => { if (flow?.kind !== 'text') setVanish(false); }, [flow?.kind]);
+  // When the text (or email/call) glass closes, Helux takes the middle of the screen back — with his sound.
+  const wasDocked = useRef(false);
+  useEffect(() => {
+    const docked = flow?.kind === 'text' || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'contacts';
+    if (wasDocked.current && !docked && !callOpen && tab === 'home') {
+      const { openingSound, haptics } = soundPrefs.current;
+      if (openingSound || haptics) void playOpening(openingSound, haptics);
+    }
+    wasDocked.current = docked;
+  }, [flow?.kind, callOpen, tab]);
+  // Voice-to-text mode: Helux reads their bubbles out loud; you answer by voice and it's sent as a text.
+  const [voiceMode, setVoiceMode] = useState(false);
+  const voiceModeRef = useRef(false);
+  voiceModeRef.current = voiceMode;
+  const [recordingMemo, setRecordingMemo] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [searching, setSearching] = useState(false);
+  // "Helux, help me respond": 3 drafts; "something different" for new ones; "use the second one" to pick.
+  const [drafts, setDrafts] = useState<string[]>([]);
+  const [draftsLoading, setDraftsLoading] = useState(false);
+  const seenDrafts = useRef<string[]>([]);
+  // The help moment: Helux comes to the centre, frosts everything, asks how you want to come across, drafts 3.
+  const helpReply = async (fresh: boolean) => {
+    if (flowRef.current?.kind !== 'text' || !flowRef.current.to || !chatRef.current) { await say('Open a conversation first, then ask me to help you respond.'); return; }
+    if (!fresh && helpingRef.current?.stage === 'drafts') { await draftWith(helpingRef.current.guide ?? ''); return; }
+    seenDrafts.current = [];
+    const { openingSound, haptics } = soundPrefs.current;
+    if (openingSound || haptics) void playOpening(openingSound, haptics);
+    const question = "Let me take a look. Tell me when I've read enough.";
+    setHelping({ stage: 'reading', question, drafts: [] });
+    await say(question);
+    if (helpingRef.current?.stage !== 'reading') return;
+    chatRef.current?.readBack();
+    const run = helpRun.current = helpRun.current + 1;
+    setTimeout(() => { if (helpRun.current === run && helpingRef.current?.stage === 'reading') void finishReading(); }, 45000);
+  };
+  const helpRun = useRef(0);
+  const closeHelp = () => { chatRef.current?.stopReading(); helpRun.current++; setHelping(null); };
+  // "Enough" — he stops, thinks, and comes back with a couple of replies.
+  const finishReading = async () => {
+    if (helpingRef.current?.stage !== 'reading' || !chatRef.current) return;
+    const read = chatRef.current.stopReading() || chatRef.current.recent();
+    setHelping({ stage: 'drafting', question: 'Okay. I read back through it.', read, drafts: [] });
+    await say('Okay. Give me a second.');
+    await draftWith('');
+  };
+  const draftWith = async (guide: string) => {
+    if (!chatRef.current) return;
+    const convo = helpingRef.current?.read || chatRef.current.recent();
+    setHelping(h => h ? { ...h, stage: 'drafting', guide: guide || h.guide, live: undefined } : h);
+    setDraftsLoading(true);
+    const next = (await suggestReplies(convo, seenDrafts.current, guide)).slice(0, 2);
+    setDraftsLoading(false);
+    if (!helpingRef.current) return;
+    if (!next.length) { setHelping(h => h ? { ...h, stage: 'drafts', drafts: [] } : h); await say("I couldn't come up with replies just now. Tell me how you feel and I'll try again."); return; }
+    seenDrafts.current = [...seenDrafts.current, ...next];
+    setHelping(h => h ? { ...h, stage: 'drafts', drafts: next } : h);
+    await say(guide ? 'Got it. Try these.' : "Here are a couple I came up with. If these don't work, tell me how you feel.");
+  };
+  // While he's helping, what you say goes to him: "enough", "use the first one", "something different", or how you feel.
+  const helpHeard = (text: string, final: boolean) => {
+    const h = helpingRef.current; if (!h) return;
+    const t = text.toLowerCase().trim();
+    if (/^(cancel|never ?mind|close|stop helping|home|helux|helix)\b/.test(t) && final) { closeHelp(); return; }
+    if (h.stage === 'reading') {
+      if (/\b(enough|stop|okay|ok|that's it|thats it|done)\b/.test(t)) { setHelping(c => c ? { ...c, live: 'Enough' } : c); void finishReading(); }
+      return;
+    }
+    if (h.stage === 'ask') { if (final) void draftWith(text); else setHelping(c => c ? { ...c, live: text } : c); return; }
+    if (h.stage !== 'drafts') return;
+    if (!final) { setHelping(c => c ? { ...c, live: text } : c); return; }
+    const which = /\b(first|one|1)\b/.test(t) ? 0 : /\b(second|two|2)\b/.test(t) ? 1 : -1;
+    if (which >= 0 && /\b(use|pick|go with|take|send|number|that|the)\b/.test(t)) { pickDraft(which); return; }
+    if (/\b(something different|another|more|different ones?)\b/.test(t)) { void draftWith(h.guide ?? ''); return; }
+    void draftWith(text); // how they feel
+  };
+  const pickDraft = (i: number) => {
+    const d = helpingRef.current?.drafts[i];
+    if (!d) return;
+    setFlow(f => f?.kind === 'text' ? { ...f, body: d, step: 'confirm', live: '' } : f);
+    setHelping(null);
+    void say("Got it. Say send when you're ready.");
+  };
+
+  const autoSend = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // On the text and contacts screens Helux waits tiny at the top. When he's called on (text mode, talking,
+  // drafting replies) he makes his sound and grows to help.
+  // On the Categories landing Helux sits clear above the cards; inside a section (and on texts) he waits tiny, top-left.
+  const categoriesLanding = flow?.kind === 'contacts' && !flow.category && !flow.adding && !flow.picked;
+  const heluxWaiting = (flow?.kind === 'text' || (flow?.kind === 'contacts' && !categoriesLanding)) && !voiceMode && !voiceOutput.speaking && !draftsLoading && !helping;
+  const wasWaiting = useRef(false);
+  useEffect(() => {
+    if (wasWaiting.current && !heluxWaiting && (flow?.kind === 'text' || flow?.kind === 'contacts')) {
+      const { openingSound, haptics } = soundPrefs.current;
+      if (openingSound || haptics) void playOpening(openingSound, haptics);
+    }
+    wasWaiting.current = heluxWaiting;
+  }, [heluxWaiting, flow?.kind]);
+  const toggleVoiceMode = () => {
+    const on = !voiceModeRef.current;
+    setVoiceMode(on);
+    if (on && flowRef.current?.kind === 'text') void (async () => {
+      await say("Text mode's on. Talk to me and I'll put your words in the message. Say send when you like it, or redo it.");
+      setFlow(f => f?.kind === 'text' ? { ...f, step: f.to ? 'body' : 'to', live: '' } : f);
+    })();
+    else if (!on) void say('Text mode off.');
+  };
+  const contactPhone = (spoken: string) => {
+    const contact = findContact(contacts.contacts, spoken);
+    if (contact?.phoneNumbers[0]) return { name: contact.displayName, phone: contact.phoneNumbers[0].value };
+    const want = spoken.toLowerCase().trim();
+    const other = everyone().find(r => r.name.toLowerCase() === want) ?? everyone().find(r => r.name.toLowerCase().startsWith(want) || want.startsWith(r.name.toLowerCase().split(' ')[0]!));
+    if (other?.phone) return { name: other.name, phone: other.phone };
+    const digits = spoken.replace(/\D/g, '');
+    if (digits.length >= 10) return { name: spoken, phone: digits };
+    return undefined;
+  };
+  const startText = async (to?: { name: string; phone: string }, body = '') => {
+    tourRun.current++;
+    setFlow({ kind: 'text', step: !to ? 'to' : body ? 'confirm' : 'body', to, body, live: '' });
+    await say(!to ? "Who's it to?" : body ? 'Send it?' : 'What do you want to say?');
+  };
+  const startEmail = async () => {
+    tourRun.current++;
+    setFlow({ kind: 'email', step: 'to', to: '', subject: '', body: '', live: '' });
+    await say("Who's the email to?");
+  };
+  const startPhone = async () => {
+    tourRun.current++;
+    setFlow({ kind: 'phone', live: '' });
+    await say('Who do you want to call?');
+  };
+  const callByName = async (spoken: string) => {
+    const target = contactPhone(spoken);
+    if (!target) { await say(`I couldn't find ${spoken}.`); return; }
+    closeFlow();
+    dial(target.phone, 'voice', target.name);
+  };
+  const onDictated = async (words: string) => {
+    const current = flowRef.current;
+    if (!current) return;
+    const plain = words.toLowerCase().replace(/[.!?,]/g, '').trim();
+    if (/^(go )?(home|helux|helix)$/.test(plain)) { heard('home'); return; }
+    if (/^(cancel|close|never ?mind)$/.test(plain)) { heard('cancel'); return; }
+    if (current.kind === 'phone') { await callByName(words); return; }
+    if (current.kind === 'text') {
+      if (current.step === 'to') {
+        const to = contactPhone(words);
+        if (!to) { setFlow({ ...current, live: '' }); await say("I didn't catch that name. Who's it to?"); return; }
+        setFlow({ ...current, to, step: 'body', live: '' });
+        await say('What do you want to say?');
+      } else if (current.step === 'body') {
+        if (voiceModeRef.current) {
+          // Text mode: your words land in the message. Say "send" when you like it, or "redo it".
+          setFlow({ ...current, body: words, step: 'confirm', live: '', status: 'Say “send” — or “redo it”' });
+          return;
+        }
+        setFlow({ ...current, body: words, step: 'confirm', live: '' });
+        await say('Send it?');
+      }
+      return;
+    }
+    if (current.kind === 'email') {
+      if (current.step === 'to') {
+        const contact = findContact(contacts.contacts, words);
+        const to = contact?.emailAddresses[0]?.value ?? (spokenEmail(words).includes('@') ? spokenEmail(words) : '');
+        if (!to) { setFlow({ ...current, live: '' }); await say("I don't have an email for that name. Who's it to?"); return; }
+        setFlow({ ...current, to, step: 'subject', live: '' });
+        await say("What's the subject?");
+      } else if (current.step === 'subject') {
+        setFlow({ ...current, subject: words, step: 'body', live: '' });
+        await say('And the message?');
+      } else if (current.step === 'body') {
+        setFlow({ ...current, body: words, step: 'confirm', live: '' });
+        await say('Send it?');
+      }
+    }
+  };
+  const sendFlow = async () => {
+    const current = flowRef.current;
+    if (current?.kind === 'text' && current.to && chatRef.current) {
+      const sent = await chatRef.current.send();
+      if (sent) { setFlow(f => f?.kind === 'text' ? { ...f, step: 'chat', body: '', live: '', status: undefined } : f); await say('Sent.'); }
+      else await say("That didn't go through.");
+    } else if (current?.kind === 'email' && current.step === 'confirm') {
+      const query = `to=${encodeURIComponent(current.to)}&subject=${encodeURIComponent(current.subject)}&body=${encodeURIComponent(current.body)}`;
+      closeFlow();
+      // Opens the email in Gmail, ready to go; falls back to the iPhone's Mail app.
+      try { await Linking.openURL(`googlegmail://co?${query}`); }
+      catch { await Linking.openURL(`mailto:${encodeURIComponent(current.to)}?subject=${encodeURIComponent(current.subject)}&body=${encodeURIComponent(current.body)}`); }
+    }
+  };
+
+  // The one-time welcome and tour (runs once, right after sign-up, as Helux lands on Home).
+  const runTour = async () => {
+    const run = ++tourRun.current;
+    const live = () => run === tourRun.current;
+    await say('My name is Helux, and I work primarily by voice command. Whenever you want to make a call, just say phone. '
+      + 'To send a text, just say text. And to send an email, just say email.');
+    if (!live()) return;
+    setFlow({ kind: 'text', step: 'body', to: { name: 'Mom', phone: '' }, body: '', live: '', demo: true });
+    const sample = "Hey Mom, I'm on my way.";
+    const typing = (async () => { for (let i = 1; i <= sample.length && live(); i++) {
+      setFlow(f => f?.kind === 'text' && f.demo ? { ...f, live: sample.slice(0, i) } : f); await wait(55); } })();
+    await say("Here's what a text looks like. Your words land right on the glass, and I send it when you say send.");
+    await typing;
+    if (!live()) return;
+    setFlow(f => f?.kind === 'text' && f.demo ? { ...f, body: sample, live: '', step: 'confirm' } : f);
+    await wait(900);
+    if (!live()) return;
+    setFlow(null);
+    await say('Whenever you want your contacts, just say contacts.');
+    if (!live()) return;
+    setFlow({ kind: 'contacts', speed: 2, demo: true, category: 'favorites' });
+    await say('Your contacts keep scrolling as they come in. Say stop to stop them.');
+    if (!live()) return;
+    setFlow({ kind: 'contacts', speed: 0, demo: true, category: 'favorites' });
+    await say('Say slow down to go slower,');
+    if (!live()) return;
+    setFlow({ kind: 'contacts', speed: 1, demo: true, category: 'favorites' });
+    await say('or speed it up to go faster.');
+    if (!live()) return;
+    setFlow({ kind: 'contacts', speed: 3, demo: true, category: 'favorites' });
+    await wait(1200);
+    setFlow({ kind: 'contacts', speed: 0, demo: true, category: 'favorites' });
+    await say("Once they stop, say call and the person's name, and I'll make the call. You never have to touch a thing.");
+    if (!live()) return;
+    setFlow(null);
+    await say("And wherever you are, say home, or say Helux, and I'll bring you right back here. I'm ready when you are.");
+  };
+  useEffect(() => {
+    if (loading || !profile || callOpen || tab !== 'home' || preferences.toured) return;
+    const timer = setTimeout(() => void (async () => {
+      try { update({ toured: true }); } catch (problem) { report(problem); }
+      await say("Hi, I'm Helux. Is it okay if I show you around?");
+      askingTour.current = true;
+      // No answer means yes.
+      await wait(6000);
+      if (!askingTour.current) return;
+      askingTour.current = false;
+      await say("I'll take that as a yes.");
+      await runTour();
+    })(), 1900);
+    return () => clearTimeout(timer);
+  }, [loading, profile, callOpen, tab, preferences.toured]);
+
+  // ───────── Helux × PREPHUB: questions, Daisy's calls, transcripts, and a power dialer ─────────
+  const crmContext = useRef<string[]>([]);
+  const crmHistory = useRef<{ role: 'doug' | 'helux'; text: string }[]>([]);
+  const followUntil = useRef(0);
+  const dialQueue = useRef<{ id: string; name: string; phone: string }[]>([]);
+  const reading = useRef(0);
+  const readAloud = async (text: string) => {
+    const run = ++reading.current;
+    // Helux's voice reads long text in sentence-sized pieces; "stop" ends it.
+    const pieces = text.match(/[^.!?…]+[.!?…]+|\S[^.!?…]*$/g) ?? [text];
+    let chunk = '';
+    for (const piece of pieces) {
+      if (run !== reading.current) return;
+      if ((chunk + piece).length > 480) { await say(chunk); chunk = ''; if (run !== reading.current) return; }
+      chunk += piece;
+    }
+    if (chunk && run === reading.current) await say(chunk);
+  };
+  const dialNext = async () => {
+    const next = dialQueue.current.shift();
+    if (!next) return;
+    await say(`Calling ${next.name}.`);
+    dial(next.phone, 'voice', next.name);
+  };
+  // When a call from the list ends, the next one dials automatically.
+  const wasOnCall = useRef(false);
+  useEffect(() => {
+    if (callOpen) { wasOnCall.current = true; return; }
+    if (!wasOnCall.current) return;
+    wasOnCall.current = false;
+    if (dialQueue.current.length) {
+      const timer = setTimeout(() => {
+        void (async () => {
+          await say(`${dialQueue.current.length} left. Next is ${dialQueue.current[0]!.name}.`);
+          await wait(800);
+          if (dialQueue.current.length) await dialNext();
+        })();
+      }, 1200);
+      return () => clearTimeout(timer);
+    }
+  }, [callOpen]);
+  // Two brains: PREPHUB (leads, Daisy, transcripts, dialing) and the world (anything you'd ask Google or ChatGPT —
+  // restaurants, mechanics, hairstylists, directions, hours, weather). The world answers float up as boxes over Helux.
+  const CRM = /\b(leads?|dpa|prep ?hub|daisy|transcripts?|customers?|clients?|pipeline|nurture|power ?dial|start calling|call (?:them|all|those))\b/i;
+  const [places, setPlacesState] = useState<Places | null>(null);
+  const placesRef = useRef<Places | null>(null);
+  const setPlaces = (p: Places | null | ((c: Places | null) => Places | null)) => {
+    const v = typeof p === 'function' ? p(placesRef.current) : p; placesRef.current = v; setPlacesState(v);
+  };
+  const worldState = useRef<unknown>(undefined);
+  const where = async () => {
+    try {
+      const { status } = await Location.getForegroundPermissionsAsync();
+      if (status !== 'granted' && (await Location.requestForegroundPermissionsAsync()).status !== 'granted') return undefined;
+      const pos = await Location.getLastKnownPositionAsync() ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      return pos ? { lat: pos.coords.latitude, lon: pos.coords.longitude } : undefined;
+    } catch { return undefined; }
+  };
+  const askWorld = async (question: string) => {
+    if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
+    try {
+      const reply = await askHelixWorld(question, worldState.current, await where());
+      worldState.current = reply.state;
+      if (reply.cards.length) {
+        if (flowRef.current) closeFlow();
+        navigate('home');
+        setPlaces(p => ({ question: p && !/^(?:find|show|search|look)/i.test(question) ? p.question : question, speech: reply.speech, cards: reply.cards }));
+      } else setPlaces(p => p ? { ...p, busy: false, live: undefined, speech: reply.speech } : p);
+      await say(reply.speech);
+    } catch (problem) {
+      setPlaces(p => p ? { ...p, busy: false, live: undefined } : p);
+      await say(problem instanceof Error && /sign in/i.test(problem.message) ? 'Sign in to Helix Core in Settings so I can look things up.' : "I couldn't look that up just now.");
+    } finally {
+      followUntil.current = Date.now() + 25000;
+    }
+  };
+  // "Helux, have Daisy call / email / text Maria" — Daisy works the CRM; Helux passes the order and reports back.
+  const daisyConvo = useRef(randomUUID());
+  const daisyDraft = useRef<string | null>(null);
+  const DAISY = /\b(?:have|tell|ask|get|let)\s+daisy\s+(?:to\s+)?(call|e-?mail|text|message)\s+(.+)/i;
+  const askDaisy = async (verb: string, rest: string) => {
+    if (/^(text|message)$/i.test(verb)) {
+      const want = rest.replace(/\b(and|saying|to say|that)\b.*$/i, '').trim().toLowerCase();
+      const who = everyone().find(r => r.name.toLowerCase().includes(want) || want.includes(r.name.toLowerCase().split(' ')[0] ?? ''));
+      if (!who) { await say(`Daisy can't text clients yet, and I couldn't find ${rest} in your categories.`); return; }
+      setFlow({ kind: 'text', step: 'body', to: { name: who.name, phone: who.phone }, body: '', live: '' });
+      await say(`Daisy can't text clients yet, so I'll text ${who.name.split(' ')[0]} from your phone. What should it say?`);
+      return;
+    }
+    try {
+      const reply = await orderDaisy(`${/mail/i.test(verb) ? 'Email' : 'Call'} ${rest}`, daisyConvo.current);
+      daisyDraft.current = reply.draftId ?? null;
+      await say(reply.answer.length > 400 ? reply.answer.slice(0, 400) : reply.answer);
+      if (reply.draftId) await say("When it looks right, say “send it”.");
+    } catch (problem) {
+      await say(problem instanceof Error && /sign in/i.test(problem.message) ? 'Sign in to Helix Core in Settings so I can reach Daisy.' : "I couldn't reach Daisy just now.");
+    } finally { followUntil.current = Date.now() + 25000; }
+  };
+  const askHelux = async (question: string) => {
+    if (daisyDraft.current && /^(send it|go ahead|yes|do it|approve it?)\b/i.test(question.trim())) {
+      const id = daisyDraft.current; daisyDraft.current = null; await say(await approveDaisy(id)); return;
+    }
+    const daisy = question.match(DAISY);
+    if (daisy?.[1] && daisy[2]) { await askDaisy(daisy[1], daisy[2]); return; }
+    if (placesRef.current && /^(close|done|that's all|never ?mind|go back)\b/i.test(question.trim())) { setPlaces(null); return; }
+    if (placesRef.current || !CRM.test(question)) { await askWorld(question); return; }
+    if (/^(stop|stop calling|stop dialing|cancel the calls)$/i.test(question)) { dialQueue.current = []; reading.current++; voiceOutput.stop(); return; }
+    crmHistory.current = [...crmHistory.current, { role: 'doug' as const, text: question }].slice(-6);
+    try {
+      const reply = await askHeluxCrm(question, crmContext.current, crmHistory.current);
+      crmContext.current = reply.context;
+      crmHistory.current = [...crmHistory.current, { role: 'helux' as const, text: reply.speech }].slice(-6);
+      await say(reply.speech);
+      if (reply.read) await readAloud(reply.read);
+      if (reply.dial.length) { dialQueue.current = [...reply.dial]; await dialNext(); }
+    } catch (problem) {
+      await say(problem instanceof Error && /sign in/i.test(problem.message) ? 'Sign in to Helix Core in Settings so I can reach PREPHUB.' : "I couldn't reach PREPHUB just now.");
+    } finally {
+      followUntil.current = Date.now() + 25000;
+    }
+  };
+
+  const heard = (command: Heard) => {
+    if (typeof command === 'object') {
+      setSpeechMenu(false);
+      if ('ask' in command) { void askHelux(command.ask); return; }
+      if ('pick' in command) { pickDraft(command.pick); return; }
+      if ('contacts' in command) { openContacts(spokenCategory(command.contacts)); return; }
+      if ('loose' in command) { if (Date.now() < followUntil.current) void askHelux(command.loose); return; }
+      if (helpingRef.current && ('partial' in command || 'dictated' in command)) {
+        helpHeard('partial' in command ? command.partial : command.dictated, 'dictated' in command);
         return;
       }
-      if (incoming && command === 'answer') run(() => controller.acceptCall());
-      else if (incoming && command === 'decline') run(() => controller.declineCall());
-      else if (command !== 'answer' && command !== 'decline') navigate(command);
-    }, () => setSpeechMenu(false));
+      if (convoInto.current && ('partial' in command || 'dictated' in command)) {
+        const done = 'dictated' in command;
+        convoInto.current('partial' in command ? command.partial : command.dictated, done);
+        if (done) { convoInto.current = null; setConvoListening(false); }
+        return;
+      }
+      if ('partial' in command) { setFlow(f => f && 'live' in f ? { ...f, live: command.partial } as Flow : f); return; }
+      if ('dictated' in command) { void onDictated(command.dictated); return; }
+      if ('call' in command) { void callByName(command.call); return; }
+      if ('text' in command) {
+        // "text Mom I'm on my way"
+        const contact = [...contacts.contacts].sort((a, b) => b.displayName.length - a.displayName.length)
+          .find(c => c.phoneNumbers[0] && [c.displayName, c.givenName].some(n => n && command.text.toLowerCase().startsWith(n.toLowerCase() + ' ')));
+        if (contact) {
+          const alias = [contact.displayName, contact.givenName].find(n => n && command.text.toLowerCase().startsWith(n.toLowerCase() + ' '))!;
+          void startText({ name: contact.displayName, phone: contact.phoneNumbers[0]!.value }, command.text.slice(alias.length).trim());
+        } else composeFromSpeech(command.text);
+      }
+      return;
+    }
+    if (command === 'yes' || command === 'no') {
+      if (askingTour.current) {
+        askingTour.current = false;
+        if (command === 'yes') void runTour(); else void say('No problem. Whenever you need me, just say Helux.');
+        return;
+      }
+      if (command === 'yes') void sendFlow(); else if (flowRef.current) { closeFlow(); void say('Okay, cancelled.'); }
+      return;
+    }
+    switch (command) {
+      case 'send': void sendFlow(); return;
+      case 'voiceMode': toggleVoiceMode(); return;
+      case 'searchMessages': setSearching(true); return;
+      case 'commands': setPane('tutorial'); return;
+      case 'helpReply': void helpReply(true); return;
+      case 'moreDrafts': void helpReply(false); return;
+      case 'textMode': if (!voiceModeRef.current) toggleVoiceMode(); return;
+      case 'redo': clearTimeout(autoSend.current); setFlow(f => f?.kind === 'text' && f.to ? { ...f, body: '', live: '', step: 'body', status: undefined } : f); return;
+      case 'cancel': if (helpingRef.current) { closeHelp(); return; } clearTimeout(autoSend.current); tourRun.current++; if (flowRef.current) { closeFlow(); void say('Okay, cancelled.'); } return;
+      case 'phone': void startPhone(); return;
+      case 'compose': void startText(); return;
+      case 'email': void startEmail(); return;
+      case 'contacts': openContacts(); return;
+      case 'addContact': openContacts(undefined, true); return;
+      case 'stop':
+        if (paneRef.current === 'tutorial') { setCmdSpeed(0); return; }
+        if (flowRef.current?.kind === 'contacts') { setFlow(f => f?.kind === 'contacts' ? { ...f, speed: 0 } : f); return; }
+        reading.current++; dialQueue.current = []; voiceOutput.stop(); return;
+      case 'slower': if (paneRef.current === 'tutorial') { setCmdSpeed(c => (c <= 1 ? 1 : c - 1) as 1 | 2); return; } setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed <= 1 ? 1 : (f.speed - 1) as 1 | 2 } : f); return;
+      case 'faster': if (paneRef.current === 'tutorial') { setCmdSpeed(c => (c >= 3 ? 3 : c + 1) as 2 | 3); return; } setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed >= 3 ? 3 : (f.speed + 1) as 2 | 3 } : f); return;
+      case 'home': setPlaces(null); tourRun.current++; askingTour.current = false; voiceOutput.stop(); closeFlow(); navigate('home'); return;
+      case 'answer': if (incoming) run(() => controller.acceptCall()); return;
+      case 'decline': if (incoming) run(() => controller.declineCall()); return;
+      default: closeFlow(); navigate(command);
+    }
+  };
+  // Helux listens hands-free on every screen. He pauses while he's talking (so he doesn't hear himself)
+  // and during calls (the call owns the mic). While a text/email/call is being spoken, he takes dictation.
+  const voice = useVoiceCommands(incoming ? (preferences.voiceCommands ? 'incoming' : null)
+    : callOpen || voiceOutput.speaking || recordingMemo ? null
+    : preferences.voiceCommands ? (dictating ? 'dictate' : 'always') : speechMenu ? 'menu' : null,
+    heard, () => setSpeechMenu(false));
 
   const dial = (raw: string, media: CallDetail['media'], label?: string) => {
     if (!canCall) return;
@@ -308,7 +850,10 @@ function HeluxWorkspace({ preferences, update }: {
         { text: 'End and open keypad', onPress: () => { navigate('keypad'); end(); } },
       ])} />;
   } else if (tab === 'home') {
-    screen = <HomeScreen intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
+    screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
+      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
+      small={heluxWaiting} away={!!helping} dockAt={categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
+      intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
     screen = <AgentsScreen onMenu={openMenu} onRecent={() => navigate('recents')} onInbox={() => setPane('inbox')}
@@ -327,7 +872,7 @@ function HeluxWorkspace({ preferences, update }: {
       update={changes => { try { update(changes); tap(); } catch (problem) { report(problem); } }}
       onProfile={() => { setNickname(preferences.preferredName); setPane('profile'); }}
       onMemory={() => setPane('memory')} onTutorial={() => setPane('tutorial')} onVoice={() => Alert.alert('Helux voice', 'Cedar')}
-      onLanguage={() => setPane('languages')}
+      onLanguage={() => setPane('languages')} onClock={() => setPane('clock')}
       onEncryption={() => Alert.alert('Encrypted by default', 'Helux voice and video use encrypted media transport.')}
       onSignOut={() => Alert.alert('Sign out of Helux?', 'Sign out on this device?', [
         { text: 'Cancel', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: () => run(async () => {
@@ -346,6 +891,71 @@ function HeluxWorkspace({ preferences, update }: {
     || (!online ? 'Phone backend setup is pending.' : '');
   return <View style={{ flex: 1 }}>
     {screen}
+    {places && !callOpen && <PlacesGlass places={places} onClose={() => setPlaces(null)} />}
+    {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
+      onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={closeHelp} />}
+    {searching && profile && <SearchGlass profile={profile} nameFor={phone => rowForPhone(phone)?.name}
+      onClose={() => setSearching(false)}
+      onOpen={(phone, label) => { setSearching(false); setFlow({ kind: 'text', step: 'chat', to: { name: label, phone }, body: '', live: '' }); }} />}
+    {!callOpen && flow?.kind === 'text' && profile && <GlassChat ref={chatRef} profile={profile} to={flow.to} draft={flow.body}
+      live={flow.step === 'to' || flow.step === 'body' ? flow.live : ''} status={flow.status} normalize={dialingNumber}
+      hint={flow.step === 'to' ? 'Who is it to?' : undefined}
+      onDraft={text => setFlow(f => f?.kind === 'text' ? { ...f, body: text, step: f.step === 'to' ? 'to' : 'chat', live: '' } : f)}
+      onSent={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'chat', body: '', live: '' } : f)}
+      onListen={() => setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '' } : f)}
+      voiceMode={voiceMode} onVoiceMode={toggleVoiceMode} onRecording={setRecordingMemo} onKeyboard={setTyping} onSearch={() => setSearching(true)}
+      drafts={[]} draftsLoading={false} onPickDraft={pickDraft} paused={!!helping} helpRead={helping?.stage === 'reading'} vanish={vanish} onHelp={() => { void helpReply(true); }}
+      onIncoming={texts => {
+        if (!voiceModeRef.current) return;
+        const who = flowRef.current?.kind === 'text' ? flowRef.current.to?.name.split(' ')[0] ?? 'They' : 'They';
+        void (async () => {
+          await say(`${who} says: ${texts.join(' ')}`);
+          setFlow(f => f?.kind === 'text' ? { ...f, step: 'body', live: '', status: undefined } : f);
+        })();
+      }}
+      onClose={() => { tourRun.current++; clearTimeout(autoSend.current); setVoiceMode(false); closeHelp(); closeFlow(); }} />}
+    {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} onClose={closeFlow} />}
+    {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} onClose={closeFlow} />}
+    {!callOpen && flow?.kind === 'contacts' && <ContactsReel speed={flow.adding || flow.picked ? 0 : flow.speed} category={flow.category}
+      labels={book.labels ?? {}}
+      onRename={category => Alert.prompt?.('Rename section', 'Give this section your own name. Leave it empty to go back to the original.', name => {
+        try { setBook(current => rename(current, category, name ?? '')); } catch (problem) { report(problem); }
+      }, 'plain-text', book.labels?.[category] ?? '')}
+      counts={{ favorites: contactRows('favorites').length, business: contactRows('business').length,
+        personal: contactRows('personal').length, customers: contactRows('customers').length, crm: customers.length }}
+      crmGroup={flow.crmGroup}
+      onCrmGroup={g => setFlow(f => f?.kind === 'contacts' ? { ...f, category: 'crm', crmGroup: g, picked: undefined, speed: 2 } : f)}
+      rows={flow.demo && contacts.contacts.length < 6 ? DEMO_CONTACTS.map((d, i) => ({ id: `demo-${i}`, ...d })) : flow.category ? contactRows(flow.category) : []}
+      onCategory={category => setFlow(f => f?.kind === 'contacts' ? { ...f, category, crmGroup: category === 'crm' ? f.crmGroup : undefined, picked: undefined, speed: 2 } : f)}
+      onAdd={category => setFlow(f => f?.kind === 'contacts' ? { ...f, adding: true, addTo: category } : f)}
+      onPick={row => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: row } : f)}
+      onClose={closeFlow} />}
+    {!callOpen && flow?.kind === 'contacts' && flow.adding && <AddContactGlass initial={flow.addTo ?? flow.category ?? 'favorites'}
+      phoneContacts={contacts.contacts.filter(c => c.phoneNumbers[0]).map(c => ({ id: c.id, name: c.displayName, phone: c.phoneNumbers[0]!.value }))}
+      onPlace={(row, category) => {
+        try { setBook(current => place(current, row.id, category)); } catch (problem) { report(problem); }
+        setFlow(f => f?.kind === 'contacts' ? { ...f, adding: false, category } : f);
+        tap();
+      }}
+      onClose={() => setFlow(f => f?.kind === 'contacts' ? { ...f, adding: false } : f)}
+      onSave={entry => {
+        try { setBook(current => addOwn(current, { name: entry.name, phone: entry.phone, email: entry.email || undefined, category: entry.category })); }
+        catch (problem) { report(problem); }
+        setFlow(f => f?.kind === 'contacts' ? { ...f, adding: false, category: entry.category } : f);
+        tap();
+      }} />}
+    {!callOpen && flow?.kind === 'contacts' && flow.picked && <ContactCard row={flow.picked}
+      category={flow.picked.id.startsWith('prephub-') ? 'crm' : flow.picked.id.startsWith('helux-')
+        ? book.own.find(c => c.id === flow.picked!.id)?.category ?? 'personal' : categoryOf(flow.picked.id) ?? flow.category ?? 'personal'}
+      onClose={() => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: undefined } : f)}
+      onCall={() => { const row = flow.picked!; closeFlow(); dial(row.phone, 'voice', row.name); }}
+      onText={() => { const row = flow.picked!; setFlow({ kind: 'text', step: 'chat', to: { name: row.name, phone: row.phone }, body: '', live: '' }); }}
+      onPlace={category => {
+        const row = flow.picked!;
+        if (row.id.startsWith('prephub-') || row.id.startsWith('demo-')) return;
+        try { setBook(current => place(current, row.id, category)); } catch (problem) { report(problem); }
+        tap();
+      }} />}
     {message && <View accessibilityRole="alert" pointerEvents="none" style={{
       position: 'absolute', top: safe.top + 3, left: 16, right: 16, borderRadius: 12,
       backgroundColor: '#141827F2', padding: 8,
@@ -354,15 +964,33 @@ function HeluxWorkspace({ preferences, update }: {
       <Action onPress={() => run(() => ClassicTranslationSwitch.accept())}>Accept translation</Action>
       <Action onPress={() => ClassicTranslationSwitch.decline()}>Decline translation</Action>
     </Sheet>}
+    {/* The plus is the way around the phone: same spot, on top of every screen. */}
+    {!callOpen && <HeluxPlus onPress={openMenu} />}
     {pane === 'menu' && <Sheet title="Helux" onClose={close}>
       <Action onPress={() => navigate('home')}>Home</Action>
       <Action onPress={() => navigate('agents')}>Calls · Texts · Email</Action>
       <Action onPress={() => navigate('recents')}>Recents</Action>
       <Action onPress={() => navigate('keypad')}>Keypad</Action>
       <Action onPress={() => navigate('settings')}>Settings</Action>
-      <Action onPress={() => setPane('contacts')}>Contacts</Action>
+      <Action onPress={() => { close(); openContacts(); }}>Categories</Action>
+      <Action onPress={() => { setVanish(v => !v); close(); }}>{vanish ? 'Disappearing mode: on — turn off' : 'Disappearing mode'}</Action>
+      <Action onPress={() => { close(); openContacts(flowRef.current?.kind === 'contacts' ? flowRef.current.category ?? 'favorites' : 'favorites', true); }}>Add contact</Action>
       <Action disabled={!canCall || !keypad.number} onPress={() => setPane('dial')}>Video or translator call</Action>
       <Action onPress={listen}>Speak a command</Action>
+      <Action onPress={() => setPane('tutorial')}>Commands</Action>
+      <Action onPress={() => setPane('sounds')}>Sounds</Action>
+      <Action onPress={() => setPane('clock')}>Clock & alarms</Action>
+      <Action onPress={() => { close(); setSearching(true); }}>Search messages</Action>
+    </Sheet>}
+    {pane === 'clock' && <Sheet title="Clock & alarms" onClose={close}><ClockPanel preferences={preferences}
+      update={changes => { try { update(changes); tap(); } catch (problem) { report(problem); } }} report={report} /></Sheet>}
+    {pane === 'sounds' && <Sheet title="Sounds" onClose={close}>
+      <Action onPress={() => { try { update({ openingSound: !preferences.openingSound }); tap(); } catch (problem) { report(problem); } }}>
+        {preferences.openingSound ? 'Mute Helux home sound' : 'Turn on Helux home sound'}
+      </Action>
+      <Action onPress={() => { try { update({ haptics: !preferences.haptics }); } catch (problem) { report(problem); } }}>
+        {preferences.haptics ? 'Turn off the shake' : 'Turn on the shake'}
+      </Action>
     </Sheet>}
     {pane === 'contacts' && <Sheet title="Contacts" onClose={close}>
       <ContactsScreen contacts={contacts.contacts} photos={photos} permission={contacts.permission} busy={contacts.loading}
@@ -387,10 +1015,10 @@ function HeluxWorkspace({ preferences, update }: {
       </ScrollView>
     </Sheet>}
     {pane === 'compose' && profile && <Compose address={address} profile={profile} normalize={dialingNumber} onClose={close} />}
-    {pane === 'inbox' && profile && <Sheet title="Texts" onClose={close}>
-      <Action onPress={() => compose({ phone: '' })}>New text</Action>
-      <InboxScreen deviceId={profile.deviceId} />
-    </Sheet>}
+    {pane === 'inbox' && profile && <Messages deviceId={profile.deviceId} onClose={close}
+      nameFor={phone => rowForPhone(phone)?.name} photoFor={phone => rowForPhone(phone)?.photo}
+      onOpen={(phone, label) => { close(); setFlow({ kind: 'text', step: 'chat', to: { name: label, phone }, body: '', live: '' }); }}
+      onNew={() => { close(); openContacts('favorites'); }} />}
     {pane === 'dial' && <Sheet title="Call options" onClose={close}>
       <Action disabled={!canCall} onPress={() => dial(keypad.number, 'video')}>Video call</Action>
       <Action disabled={!canCall} onPress={() => dial(keypad.number, 'translator')}>Translator call</Action>
@@ -401,15 +1029,9 @@ function HeluxWorkspace({ preferences, update }: {
         try { update({ language: value }); close(); } catch (problem) { report(problem); }
       }}>{languageLabel(value)}{language === value ? ' ✓' : ''}</Action>)}</ScrollView>
     </Sheet>}
-    {pane === 'tutorial' && <Sheet title="Voice commands" onClose={close}>
-      <Copy style={{ marginBottom: 16 }}>Say “answer” or “decline” while an incoming call is onscreen. From the Helux menu,
-        choose Speak a command and say “recents,” “keypad,” “settings,” or “text Mom I’m on my way.”</Copy>
-      <Action disabled={busy} onPress={() => run(async () => {
-        if (!preferences.voiceCommands) await enableVoiceCommands();
-        update({ voiceCommands: !preferences.voiceCommands });
-        close();
-      })}>{preferences.voiceCommands ? 'Turn off voice commands' : 'Enable on-device voice commands'}</Action>
-    </Sheet>}
+    {pane === 'tutorial' && <CommandsGlass speed={cmdSpeed} onSpeed={setCmdSpeed} onClose={close} voiceOn={preferences.voiceCommands}
+      onVoice={() => run(async () => { if (!preferences.voiceCommands) await enableVoiceCommands(); update({ voiceCommands: !preferences.voiceCommands }); })}
+      onNotice={() => Alert.alert('Helux AI notice', AI_NOTICE)} />}
     {pane === 'profile' && profile && <Sheet title="Preferred name" onClose={close}>
       <TextInput value={nickname} onChangeText={setNickname} accessibilityLabel="Preferred name"
         placeholder={profile.firstName} placeholderTextColor={muted} maxLength={48}
@@ -429,4 +1051,41 @@ function HeluxWorkspace({ preferences, update }: {
       })}>Clear preferred name</Action> : null}
     </Sheet>}
   </View>;
+}
+
+/** Time zone, 12/24-hour clock and simple daily alarms — basic phone stuff, inside the plus. */
+function ClockPanel({ preferences, update, report }: {
+  preferences: Preferences; update: (changes: Partial<Preferences>) => void; report: (problem: unknown) => void;
+}) {
+  const [alarms, setAlarms] = useState<Alarm[]>(loadAlarms);
+  const [hour, setHour] = useState(7);
+  const [minute, setMinute] = useState(0);
+  const [label, setLabel] = useState('');
+  const fmt = (h: number, m: number) => preferences.hour24 ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+    : `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+  return <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+    <Copy medium style={{ marginTop: 4, marginBottom: 8 }}>Alarms</Copy>
+    {alarms.map(a => <View key={a.id} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
+      <View style={{ flex: 1 }}>
+        <Copy title size={28} color={a.on ? '#FFF' : muted}>{fmt(a.hour, a.minute)}</Copy>
+        {!!a.label && <Copy size={13} color={muted}>{a.label}</Copy>}
+      </View>
+      <Action onPress={() => { void toggleAlarm(a.id).then(setAlarms).catch(report); }}>{a.on ? 'On' : 'Off'}</Action>
+      <Action onPress={() => { void removeAlarm(a.id).then(setAlarms).catch(report); }}>Delete</Action>
+    </View>)}
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 }}>
+      <Action onPress={() => setHour(h => (h + 23) % 24)}>−</Action>
+      <Copy title size={30}>{fmt(hour, minute)}</Copy>
+      <Action onPress={() => setHour(h => (h + 1) % 24)}>+</Action>
+      <Action onPress={() => setMinute(m => (m + 5) % 60)}>+5 min</Action>
+    </View>
+    <TextInput value={label} onChangeText={setLabel} placeholder="Label (optional)" placeholderTextColor={muted}
+      style={{ height: 46, borderRadius: 14, backgroundColor: glass, color: '#FFF', paddingHorizontal: 14, marginVertical: 8 }} />
+    <Action onPress={() => { void addAlarm(hour, minute, label.trim()).then(next => { setAlarms(next); setLabel(''); }).catch(report); }}>Add alarm</Action>
+    <Copy medium style={{ marginTop: 18, marginBottom: 8 }}>Clock</Copy>
+    <Action onPress={() => update({ hour24: !preferences.hour24 })}>{preferences.hour24 ? '24-hour time ✓' : '12-hour time ✓  (tap for 24-hour)'}</Action>
+    <Copy medium style={{ marginTop: 18, marginBottom: 8 }}>Time zone</Copy>
+    {ZONES.map(([zone, name]) => <Action key={zone} onPress={() => update({ timeZone: zone })}>
+      {name}{preferences.timeZone === zone ? '  ✓' : ''}</Action>)}
+  </ScrollView>;
 }

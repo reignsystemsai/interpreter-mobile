@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 
@@ -72,4 +73,114 @@ export async function sendPlainText(to: string, body: string) {
 export async function fetchHeluxVoice(text: string) {
   const token = await ownerAuth();
   return coreRequest({ action: 'speak', text }, token);
+}
+
+export type CrmReply = { speech: string; context: string[]; dial: { id: string; name: string; phone: string }[]; read: string };
+
+/** Ask Helux's business brain about PREPHUB (leads, Daisy's calls, transcripts, call lists). Owner only. */
+export async function askHeluxCrm(question: string, context: string[], history: { role: 'doug' | 'helux'; text: string }[]): Promise<CrmReply> {
+  const token = await ownerAuth();
+  const response = await fetch(url + '/functions/v1/helux-crm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ question, context, history }),
+  });
+  if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can reach PREPHUB.');
+  if (!response.ok) throw new Error('PREPHUB is unavailable right now.');
+  const data = await response.json() as Partial<CrmReply>;
+  return { speech: data.speech || 'Done.', context: data.context ?? [], dial: data.dial ?? [], read: data.read ?? '' };
+}
+
+/** PREPHUB customers (leads with a phone) for Contacts → Customers. Owner only; empty if not signed in. */
+export type CrmCustomer = { id: string; name: string; phone: string; ready: boolean; groups?: Record<string, boolean | null> };
+export async function fetchPrephubCustomers(): Promise<CrmCustomer[]> {
+  try {
+    const token = await ownerAuth();
+    const response = await fetch(url + '/functions/v1/helux-crm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: 'customers' }),
+    });
+    if (!response.ok) return [];
+    return ((await response.json()) as { customers?: CrmCustomer[] }).customers ?? [];
+  } catch { return []; }
+}
+
+/** Magic Compose ('magic') or Translate ('translate:Spanish') for a text draft. Returns the draft unchanged on failure. */
+export async function rewriteText(text: string, mode: string): Promise<string> {
+  try {
+    const token = await ownerAuth();
+    const response = await fetch(url + '/functions/v1/helux-crm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: 'rewrite', text, mode }),
+    });
+    if (!response.ok) return text;
+    return ((await response.json()) as { text?: string }).text || text;
+  } catch { return text; }
+}
+
+/** "Helux, help me respond": three reply drafts for this conversation (Me/Them lines). */
+export async function suggestReplies(conversation: string, avoid: string[], guide = ''): Promise<string[]> {
+  if (guide.trim()) conversation += `\n\n[How Me wants to come across / what to say: ${guide.trim()}]`;
+  try {
+    const token = await ownerAuth();
+    const response = await fetch(url + '/functions/v1/helux-crm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: 'suggest', conversation, avoid }),
+    });
+    if (!response.ok) return [];
+    return ((await response.json()) as { drafts?: string[] }).drafts ?? [];
+  } catch { return []; }
+}
+
+export type PlaceCard = { title: string; details: string[]; place: string; url: string };
+export type WorldReply = { speech: string; cards: PlaceCard[]; state: unknown };
+
+/**
+ * Anything you'd ask Google or ChatGPT — restaurants, mechanics, hairstylists, directions, hours, weather, news.
+ * Goes to Helix Core's brain (live web search + Google Maps links, same brain Speak Telly used). It keeps the
+ * conversation in `state`, so "only four stars and up" or "directions to the first one" follow on naturally.
+ */
+export async function askHelixWorld(question: string, state: unknown, location?: { lat: number; lon: number }): Promise<WorldReply> {
+  const token = await ownerAuth();
+  const local_time = new Date().toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' });
+  const response = await fetch(url + '/functions/v1/helix-core', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ action: 'ask', text: question, state, location, local_time }),
+  });
+  if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can look things up.');
+  if (!response.ok) throw new Error('Helux could not look that up right now.');
+  const data = await response.json() as { speech?: string; cards?: PlaceCard[]; state?: unknown };
+  const cards = (data.cards ?? []).filter(c => c && c.title).slice(0, 4);
+  return { speech: data.speech || (cards.length ? 'Here’s what I found.' : 'I couldn’t find that.'), cards, state: data.state ?? state };
+}
+
+export type DaisyReply = { answer: string; draftId?: string; draftKind?: string };
+/**
+ * "Helux, have Daisy call / email Maria" — the order goes to Daisy in PREPHUB (manager-daisy), with Doug's owner
+ * sign-in. Daisy's own rules apply (contact hours, do-not-call, script review). A call she can place goes out;
+ * an email comes back as a draft that waits for Doug's "send it".
+ */
+export async function orderDaisy(question: string, conversationId: string): Promise<DaisyReply> {
+  const token = await ownerAuth();
+  const response = await fetch(url + '/functions/v1/manager-daisy', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ action: 'report', question, request_id: randomUUID(), conversation_id: conversationId }),
+  });
+  if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can reach Daisy.');
+  const data = await response.json().catch(() => ({})) as { answer?: string; error?: string; action_drafts?: { id: string; kind: string; status: string }[] };
+  if (!response.ok) throw new Error(data.error || 'Daisy is unavailable right now.');
+  const draft = (data.action_drafts ?? []).find(d => d.status === 'draft');
+  return { answer: data.answer || 'Daisy has it.', draftId: draft?.id, draftKind: draft?.kind };
+}
+/** Doug's "send it" / "go ahead" for a draft Daisy prepared. */
+export async function approveDaisy(actionId: string): Promise<string> {
+  const token = await ownerAuth();
+  const response = await fetch(url + '/functions/v1/manager-daisy', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ action: 'execute_action', action_id: actionId }),
+  });
+  const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; reason?: string };
+  if (!response.ok || data.ok === false) return data.error || data.reason || "Daisy couldn't send that one. Check it in the Manager.";
+  return 'Done. Daisy sent it.';
 }

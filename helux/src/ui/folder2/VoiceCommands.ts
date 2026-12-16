@@ -1,9 +1,11 @@
+import { myCommandFor } from '../voice/myCommands';
 import { requireOptionalNativeModule } from 'expo';
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { ExpoSpeechRecognitionModule as Speech } from 'expo-speech-recognition';
 
-type Command = 'answer' | 'decline' | 'recents' | 'keypad' | 'settings' | 'agents';
+export type Command = 'answer' | 'decline' | 'yes' | 'no' | 'home' | 'phone' | 'compose' | 'email' | 'contacts'
+  | 'stop' | 'slower' | 'faster' | 'send' | 'cancel' | 'addContact' | 'voiceMode' | 'searchMessages' | 'helpReply' | 'moreDrafts' | 'textMode' | 'redo' | 'commands' | 'recents' | 'keypad' | 'settings' | 'agents';
 
 function speechModule(): typeof Speech | undefined {
   if (!requireOptionalNativeModule('ExpoSpeechRecognition')) return;
@@ -16,7 +18,16 @@ export async function enableVoiceCommands() {
   if (!(await speech.requestPermissionsAsync()).granted) throw new Error('Allow speech recognition and microphone access in device Settings.');
 }
 
-export function useVoiceCommands(mode: 'incoming' | 'menu' | 'name' | null, onCommand: (command: Command | { text: string } | { name: string }) => void, onEnd: () => void) {
+export type Heard = Command | { text: string } | { name: string } | { call: string } | { partial: string } | { dictated: string }
+  | { ask: string } | { loose: string } | { contacts: string } | { pick: number };
+export type ListenMode = 'incoming' | 'menu' | 'always' | 'dictate' | 'name' | null;
+
+/**
+ * 'always'  — hands-free on every screen: home/Helux, phone, text, email, contacts, stop, slow down,
+ *             speed it up, call <name>, send, cancel, yes/no, recents/keypad/settings/agents, "text Mom …".
+ * 'dictate' — free speech for a text/email/name; the words stream back live ({partial}) and then whole ({dictated}).
+ */
+export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) => void, onEnd: () => void) {
   const [level, setLevel] = useState(0);
   const command = useRef(onCommand);
   const end = useRef(onEnd);
@@ -47,8 +58,8 @@ export function useVoiceCommands(mode: 'incoming' | 'menu' | 'name' | null, onCo
         }
         running = true;
         speech.start({
-          lang: 'en-US', requiresOnDeviceRecognition: true, continuous: mode === 'incoming',
-          interimResults: false, volumeChangeEventOptions: { enabled: true, intervalMillis: 45 },
+          lang: 'en-US', requiresOnDeviceRecognition: true, continuous: mode === 'incoming' || mode === 'always',
+          interimResults: mode === 'dictate', volumeChangeEventOptions: { enabled: true, intervalMillis: 45 },
         });
       } catch {
         running = false;
@@ -59,8 +70,22 @@ export function useVoiceCommands(mode: 'incoming' | 'menu' | 'name' | null, onCo
     };
     const subscriptions = [
       speech.addListener('result', ({ isFinal, results }) => {
-        if (!isFinal || handled || AppState.currentState !== 'active') return;
-        const original = results[0]?.transcript.trim().replace(/^helux[,\s]+/i, '') ?? '';
+        if (handled || AppState.currentState !== 'active') return;
+        if (mode === 'dictate') {
+          const words = results[0]?.transcript.trim() ?? '';
+          if (!isFinal) { if (words) command.current({ partial: words }); return; }
+          if (!words) return;
+          handled = true;
+          command.current({ dictated: words });
+          return;
+        }
+        if (!isFinal) return;
+        const raw = results[0]?.transcript.trim() ?? '';
+        const woke = /^(hey\s+)?(helux|helix|he\s?lux|he\s?lix)[,.!\s]+\S/i.test(raw);
+        let original = raw.replace(/^(hey\s+)?(helux|helix|he\s?lux|he\s?lix)[,.!\s]+/i, '');
+        // Your own commands ("When I say ___, Helux does ___") turn into the command they stand for.
+        const yours = mode === 'always' || mode === 'menu' ? myCommandFor(original) : undefined;
+        if (yours) original = yours;
         const text = original.toLowerCase().replace(/[.!?]+$/, '');
         if (mode === 'name' && original) {
           handled = true;
@@ -68,10 +93,61 @@ export function useVoiceCommands(mode: 'incoming' | 'menu' | 'name' | null, onCo
           command.current({ name: original.replace(/^(my name is|i am|i['’]m)\s+/i, '').replace(/[.!?]+$/, '') });
           return;
         }
-        if (mode === 'menu' && /^(text|message)\s+/i.test(original)) {
+        if ((mode === 'menu' || mode === 'always') && /^(text|message)\s+/i.test(original)) {
           handled = true;
           speech.abort();
           command.current({ text: original.replace(/^(text|message)\s+/i, '') });
+          return;
+        }
+        // Yes / no — used when Helux asks a question (e.g. "Is it okay if I show you around?").
+        if (mode === 'always' && /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|please|of course|absolutely)\b/.test(text)) {
+          handled = true; speech.abort(); command.current('yes'); return;
+        }
+        if (mode === 'always' && /^(no|nope|not now|later|no thanks|maybe later)\b/.test(text)) {
+          handled = true; speech.abort(); command.current('no'); return;
+        }
+        if (mode === 'always') {
+          const spoken: [RegExp, Command][] = [
+            [/^(phone|call|make a call)$/, 'phone'],
+            [/^(text|send a text|new text|message)$/, 'compose'],
+            [/^(e-?mail|send an e-?mail|new e-?mail)$/, 'email'],
+            [/^(contacts?|categories|show (me )?my (contacts|categories))$/, 'contacts'],
+            [/^(stop|hold|hold on|wait)$/, 'stop'],
+            [/^(slow down|slower|go slower|slow it down)$/, 'slower'],
+            [/^(speed it up|speed up|faster|go faster)$/, 'faster'],
+            [/^(send|send it)$/, 'send'],
+            [/^(cancel|never ?mind|forget it)$/, 'cancel'],
+            [/^(add|new) (a )?(new )?contact$|^add (a )?contact$/, 'addContact'],
+            [/^(search|find) (my )?(messages|texts)$/, 'searchMessages'],
+            [/^help me (respond|reply|answer|write back)( to (this|them|her|him))?$/, 'helpReply'],
+            [/^(give me |show me )?(something|some(thing)?|ones?) (different|else)$|^(different ones|try again|more options)$/, 'moreDrafts'],
+            [/^text mode( on)?$/, 'textMode'],
+            [/^(commands|command list|what can i say|help)$/, 'commands'],
+            [/^(redo( it)?|do it again|start over|say it again)$/, 'redo'],
+            [/^(voice|talk|voice to text|hands free) mode( on| off)?$|^read (them|my texts) to me$/, 'voiceMode'],
+          ];
+          const hit = spoken.find(([pattern]) => pattern.test(text));
+          if (hit) { handled = true; speech.abort(); command.current(hit[1]); return; }
+          const pick = text.match(/^(use|send|pick|go with) (the )?(first|second|third|one|two|three|number (one|two|three|1|2|3))( one)?$/);
+          if (pick) { handled = true; speech.abort(); command.current({ pick: /first|one|1/.test(pick[3]!) ? 0 : /second|two|2/.test(pick[3]!) ? 1 : 2 }); return; }
+          if (/^(my )?(favou?rites|(business|work|personal|family|customer|client)s? contacts|customers|clients)$/.test(text)) {
+            handled = true; speech.abort(); command.current({ contacts: text }); return;
+          }
+          const call = original.match(/^call\s+(.+?)[.!?]*$/i);
+          if (call) { handled = true; speech.abort(); command.current({ call: call[1] ?? "" }); return; }
+        }
+        // "Home", "Helix" or "Helux" (and "go home") take you back to the Helux home screen.
+        if (mode !== 'incoming' && /^(go\s+)?(home|helix|helux|he\s?lux|he\s?lix)$/.test(text)) {
+          handled = true;
+          speech.abort();
+          command.current('home');
+          return;
+        }
+        // Anything else said to Helux by name ("Helux, how many DPA ready leads do we have?") is a question for him.
+        // Without his name it's only used as a follow-up right after he answered (the app decides).
+        if (mode === 'always' && original && !/^(answer|decline|recents|keypad|settings|agents|agents report)$/.test(text)) {
+          handled = true; speech.abort();
+          command.current(woke ? { ask: original } : { loose: original });
           return;
         }
         if (mode === 'incoming' ? text === 'answer' || text === 'decline'
@@ -88,7 +164,10 @@ export function useVoiceCommands(mode: 'incoming' | 'menu' | 'name' | null, onCo
       speech.addListener('end', () => {
         running = false;
         setLevel(0);
-        if (handled || disposed) return;
+        if (disposed) return;
+        // 'always' / 'dictate': keep listening — after a command, a pause or a finished sentence, listening restarts.
+        if (mode === 'always' || mode === 'dictate') { handled = false; retry = setTimeout(() => { void start(); }, 450); return; }
+        if (handled) return;
         if (mode !== 'incoming') end.current();
         else if (canRetry) retry = setTimeout(() => { void start(); }, 450);
       }),

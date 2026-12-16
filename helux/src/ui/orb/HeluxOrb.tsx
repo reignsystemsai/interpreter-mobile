@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { StyleSheet, View, type ViewStyle } from 'react-native';
+import { Animated, StyleSheet, View, type ViewStyle } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { ORB_HTML } from './orbHtml';
 
@@ -34,26 +34,51 @@ export type HeluxOrbProps = {
   level?: number;
   /** Grow from small to full size on mount (app open / sign-up). Pair with playOpening(). */
   intro?: boolean;
+  /** Shrink fast and float small at the top-left (above a text/email on the glass); false grows him back. */
+  dock?: boolean;
+  /** Push the orb down (px) from the centre — the home screen sits him a little lower. */
+  offsetY?: number;
+  /** Shrink away to nothing (the galaxy stays) — used on the text screen. */
+  gone?: boolean;
+  /** Docked but tiny — waiting until he's called on. */
+  tiny?: boolean;
+  /** Come to the centre to help ("help me respond"). */
+  focus?: boolean;
+  /** Where Helux rests when docked (px from top) and how big — per screen. */
+  dockY?: number; dockScale?: number;
+  /** Orb only, transparent background — to float Helux over a blurred screen. */
+  bare?: boolean;
   style?: ViewStyle;
 };
 
 export function HeluxOrb(props: HeluxOrbProps) {
-  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, style } = props;
+  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, gone = false, tiny = false, focus = false, bare = false, dockY, dockScale, style } = props;
   const web = useRef<WebView>(null);
   const ready = useRef(false);
 
   // Mount options are fixed per orb; changing any of them (e.g. color swap) remounts it.
-  const opts = useMemo(() => ({ orb, big, topPx, label, fontPx, square, color, intro }), [orb, big, topPx, label, fontPx, square, color, intro]);
-  const key = JSON.stringify(opts);
+  // `intro` only matters the first time the orb appears, so it is read once and never remounts the orb
+  // (remounting when intro switched off was the black blink right after Helux grew in).
+  const firstIntro = useRef(intro).current;
+  const opts = useMemo(() => ({ orb, big, topPx, label, fontPx, square, color, offsetY, bare, intro: firstIntro }), [orb, big, topPx, label, fontPx, square, color, offsetY, bare, firstIntro]);
+  const key = JSON.stringify({ orb, big, topPx, label, fontPx, square, color, offsetY, bare });
+  // Stay invisible until the orb has drawn, then fade in: no blank or white frame on any device.
+  const shown = useRef(new Animated.Value(0)).current;
   const boot = `(function(){var go=function(){if(window.__orb)return;window.__orb=window.HelixOrb.mount(document.getElementById('cv'),${JSON.stringify(opts)});window.__orb.setMode(${JSON.stringify(mode)});window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('ready')};(document.fonts&&document.fonts.load?document.fonts.load('700 100px "Space Grotesk"').then(go,go):go())})();true;`;
 
   const run = (js: string) => { if (ready.current) web.current?.injectJavaScript(`window.__orb&&(${js});true;`); };
   useEffect(() => { run(`window.__orb.setMode(${JSON.stringify(mode)})`); }, [mode]);
   useEffect(() => { run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`); }, [talking]);
+  const dockArgs = () => `${dock ? 'true' : 'false'},${dockY ?? 112},${dockScale ?? 0.56}`;
+  useEffect(() => { run(`window.__orb.setDock&&window.__orb.setDock(${dockArgs()})`); }, [dock, dockY, dockScale]);
+  useEffect(() => { run(`window.__orb.setGone&&window.__orb.setGone(${gone ? 'true' : 'false'})`); }, [gone]);
+  useEffect(() => { run(`window.__orb.setTiny&&window.__orb.setTiny(${tiny ? 'true' : 'false'})`); }, [tiny]);
+  useEffect(() => { run(`window.__orb.setFocus&&window.__orb.setFocus(${focus ? 'true' : 'false'})`); }, [focus]);
   useEffect(() => { if (level !== undefined) run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level)).toFixed(3)})`); }, [level]);
 
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }, style]}>
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: bare ? 'transparent' : '#000' }, style]}>
+      <Animated.View style={{ flex: 1, opacity: shown }}>
       <WebView
         key={key}
         ref={web}
@@ -63,11 +88,16 @@ export function HeluxOrb(props: HeluxOrbProps) {
         onMessage={(event) => {
           if (event.nativeEvent.data !== 'ready') return;
           ready.current = true;
+          Animated.timing(shown, { toValue: 1, duration: 260, useNativeDriver: true }).start();
           run(`window.__orb.setMode(${JSON.stringify(mode)})`);
           run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`);
+          run(`window.__orb.setDock&&window.__orb.setDock(${dockArgs()})`);
+          run(`window.__orb.setGone&&window.__orb.setGone(${gone ? 'true' : 'false'})`);
+          run(`window.__orb.setTiny&&window.__orb.setTiny(${tiny ? 'true' : 'false'})`);
+          run(`window.__orb.setFocus&&window.__orb.setFocus(${focus ? 'true' : 'false'})`);
           run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level ?? 0)).toFixed(3)})`);
         }}
-        onLoadStart={() => { ready.current = false; }}
+        onLoadStart={() => { ready.current = false; shown.setValue(0); }}
         scrollEnabled={false}
         bounces={false}
         overScrollMode="never"
@@ -77,9 +107,10 @@ export function HeluxOrb(props: HeluxOrbProps) {
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         androidLayerType="hardware"
-        style={{ flex: 1, backgroundColor: '#000' }}
-        containerStyle={{ backgroundColor: '#000' }}
+        style={{ flex: 1, backgroundColor: bare ? 'transparent' : '#000' }}
+        containerStyle={{ backgroundColor: bare ? 'transparent' : '#000' }}
       />
+      </Animated.View>
     </View>
   );
 }

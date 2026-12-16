@@ -5,9 +5,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHeluxTheme } from '../theme';
 import { Backdrop, Copy, Label, muted, styles, TileButton, useFrame } from '../folder2/Design';
 import { Action } from '../folder2/Sheets';
+import { HomeGlance } from '../voice/HomeGlance';
 
-export function HomeScreen({ intro, mic, speaking, level, onListen, onAgents, onMenu }: {
-  intro: boolean; mic: boolean; speaking: boolean; level: number;
+export function HomeScreen({ glance, docked, dockAt, away, small, intro, mic, speaking, level, onListen, onAgents, onMenu }: {
+  glance?: { timeZone: string; hour24: boolean; hidden: boolean; onHidden: (hidden: boolean) => void };
+  docked?: boolean; dockAt?: { y: number; scale: number }; away?: boolean; small?: boolean; intro: boolean; mic: boolean; speaking: boolean; level: number;
   onListen: () => void; onAgents: () => void; onMenu: () => void;
 }) {
   const theme = useHeluxTheme();
@@ -15,13 +17,9 @@ export function HomeScreen({ intro, mic, speaking, level, onListen, onAgents, on
   const red = theme.accent === '#D22630';
   return <Backdrop orb={{
     big: 1.8, label: red ? 'HELUX' : 'H', fontPx: red ? 205 : 560, square: !red,
-    intro, talking: mic || speaking, level,
+    intro, talking: mic || speaking, level, dock: docked, dockY: dockAt?.y, dockScale: dockAt?.scale, gone: away, tiny: small, offsetY: 46,
   }}>
-    <View style={[styles.center, { bottom: bottom(76), flexDirection: 'row', gap: 28 }]}>
-      <TileButton icon="grid-outline" size={48} label="Agents" onPress={onAgents} />
-      <TileButton icon="mic-outline" size={62} label={mic ? 'Listening' : 'Speak'} selected={mic} onPress={onListen} />
-      <TileButton icon="add" size={48} label="Menu" onPress={onMenu} />
-    </View>
+    {!docked && !away && !small && <HomeGlance timeZone={glance?.timeZone} hour24={glance?.hour24} hidden={glance?.hidden} onHidden={glance?.onHidden} />}
   </Backdrop>;
 }
 
@@ -40,9 +38,6 @@ export function AgentsScreen({ onMenu, onRecent, onInbox, onCompose, onEmail, on
       </View>
       <Action onPress={onInbox}>Text inbox</Action>
       <Action onPress={onReport}>Agents report</Action>
-    </View>
-    <View style={[styles.center, { bottom: bottom(30) }]}>
-      <TileButton icon="add" size={48} label="Menu" onPress={onMenu} />
     </View>
   </Backdrop>;
 }

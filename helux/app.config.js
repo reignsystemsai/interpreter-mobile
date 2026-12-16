@@ -15,6 +15,7 @@ module.exports = {
       NSMicrophoneUsageDescription: 'Allow microphone access during calls.',
       NSCameraUsageDescription: 'Allow camera access during video calls.',
       UIBackgroundModes: ['audio', 'remote-notification'],
+      LSApplicationQueriesSchemes: ['googlegmail'],
     },
   },
   android: {
@@ -22,7 +23,8 @@ module.exports = {
     adaptiveIcon: { foregroundImage: phone.artwork.adaptiveForeground, backgroundColor: phone.artwork.navy },
     googleServicesFile: phone.androidGoogleServicesFile || undefined,
     permissions: ['android.permission.RECORD_AUDIO', 'android.permission.CAMERA',
-      'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.POST_NOTIFICATIONS'],
+      'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.POST_NOTIFICATIONS',
+      'android.permission.ACCESS_COARSE_LOCATION'],
     blockedPermissions: ['android.permission.WRITE_CONTACTS'],
   },
   plugins: [
@@ -36,6 +38,8 @@ module.exports = {
       microphonePermission: 'Allow the microphone for Helux voice commands.',
       speechRecognitionPermission: 'Allow Helux to recognize voice commands on this device.',
     }],
+    ['expo-local-authentication', { faceIDPermission: 'Helux uses Face ID to unlock your contacts.' }],
+    ['expo-location', { locationWhenInUsePermission: 'Helux uses your location to show the weather on the home screen.' }],
     ['expo-contacts', { contactsPermission: 'Allow access to contacts so you can call them from this app.' }],
     ['expo-notifications', { color: phone.colors.accent }],
     ['@livekit/react-native-expo-plugin', { android: { audioType: 'communication' } }],
