@@ -3,6 +3,8 @@ import { StyleSheet, View, type ViewStyle } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { ORB_HTML } from './orbHtml';
 
+const orbPage = { html: ORB_HTML };
+
 /**
  * The live HELUX orb — the same moving, breathing galactic orb as the Lifestyle 6 Level 10 site.
  * It is a real-time three.js render (galaxy, stars, nebula, shimmering core, spinning rings, orbiting sparks),
@@ -41,7 +43,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
   const ready = useRef(false);
 
   // Mount options are fixed per orb; changing any of them (e.g. color swap) remounts it.
-  const opts = useMemo(() => ({ orb, big, topPx, label, fontPx, square, color, talking, intro }), [orb, big, topPx, label, fontPx, square, color, intro]);
+  const opts = useMemo(() => ({ orb, big, topPx, label, fontPx, square, color, intro }), [orb, big, topPx, label, fontPx, square, color, intro]);
   const key = JSON.stringify(opts);
   const boot = `(function(){var go=function(){if(window.__orb)return;window.__orb=window.HelixOrb.mount(document.getElementById('cv'),${JSON.stringify(opts)});window.__orb.setMode(${JSON.stringify(mode)});window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('ready')};(document.fonts&&document.fonts.load?document.fonts.load('700 100px "Space Grotesk"').then(go,go):go())})();true;`;
 
@@ -55,10 +57,16 @@ export function HeluxOrb(props: HeluxOrbProps) {
       <WebView
         key={key}
         ref={web}
-        source={{ html: ORB_HTML }}
+        source={orbPage}
         originWhitelist={['*']}
         injectedJavaScript={boot}
-        onMessage={(e) => { if (e.nativeEvent.data === 'ready') { ready.current = true; } }}
+        onMessage={(event) => {
+          if (event.nativeEvent.data !== 'ready') return;
+          ready.current = true;
+          run(`window.__orb.setMode(${JSON.stringify(mode)})`);
+          run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`);
+          run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level ?? 0)).toFixed(3)})`);
+        }}
         onLoadStart={() => { ready.current = false; }}
         scrollEnabled={false}
         bounces={false}

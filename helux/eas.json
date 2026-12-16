@@ -16,6 +16,12 @@
       "channel": "production",
       "environment": "production",
       "autoIncrement": true
+    },
+    "ios-review": {
+      "distribution": "internal",
+      "channel": "helux-review",
+      "environment": "preview",
+      "autoIncrement": true
     }
   },
   "cli": {

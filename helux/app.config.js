@@ -29,6 +29,12 @@ module.exports = {
     'expo-dev-client',
     ['expo-splash-screen', { image: phone.artwork.icon, imageWidth: 220, resizeMode: 'contain', backgroundColor: phone.artwork.navy }],
     'expo-secure-store',
+    'expo-audio',
+    ['expo-image-picker', { photosPermission: 'Allow Helux to choose photos for your profile and contacts.', cameraPermission: false, microphonePermission: false }],
+    ['expo-speech-recognition', {
+      microphonePermission: 'Allow the microphone for Helux voice commands.',
+      speechRecognitionPermission: 'Allow Helux to recognize voice commands on this device.',
+    }],
     ['expo-contacts', { contactsPermission: 'Allow access to contacts so you can call them from this app.' }],
     ['expo-notifications', { color: phone.colors.accent }],
     ['@livekit/react-native-expo-plugin', { android: { audioType: 'communication' } }],

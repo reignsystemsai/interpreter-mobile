@@ -6,15 +6,15 @@ import * as Haptics from 'expo-haptics';
  * (<HeluxOrb intro />, 1.8 s). Call it once when the app opens (and on sign-up screen 1).
  * Plays even when the iPhone's silent switch is on, so the entrance is always heard.
  */
-export async function playOpening() {
-  try {
+export async function playOpening(sound = true, shake = true) {
+  if (sound) try {
     await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers' });
     const player = createAudioPlayer(require('../sounds/helux-swoosh.wav'));
     player.volume = 1;
     player.play();
     setTimeout(() => player.remove(), 4000);
   } catch {}
-  try {
+  if (shake) try {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
     setTimeout(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {}), 140);
     setTimeout(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}), 300);
