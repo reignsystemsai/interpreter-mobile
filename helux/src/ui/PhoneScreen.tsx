@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, ScrollView, Text, TextInput, View } from 'react-native';
+import { Button, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { VideoView } from '@livekit/react-native';
 import {
   CALL_LANGUAGES, CallService, ClassicTranslationSwitch, DIAL_KEYS, TranslatorCallService,
   getLocalCallableIdentity, isPhoneBackendConfigured, normalizePhone, registerPhone,
   registerIncomingCallPush, requestAndroidFullScreenPermission,
-  useCallHistory, useContacts, useKeypad, usePhoneCalls, type CallingProfile, type CallLanguage,
+  useCallHistory, useKeypad, usePhoneCalls, type CallingProfile, type CallLanguage,
 } from '@reign/phone-engine';
 
 import phone from '../../phone.config';
 import { Signup } from './signup/Signup';
+import { ContactsScreen } from './workspace/ContactsScreen';
+import { InboxScreen } from './workspace/InboxScreen';
+import { PhotosScreen } from './workspace/PhotosScreen';
+import { colors, workspace } from './workspace/styles';
+
+const tabs = ['Calls', 'Contacts', 'Inbox', 'Photos'] as const;
 
 export function PhoneScreen() {
   const [profile, setProfile] = useState<CallingProfile | null>(null);
@@ -23,7 +29,8 @@ export function PhoneScreen() {
   }, []);
   const { classic, translator, switchStage, switchNotice } = usePhoneCalls(profile, report);
   const keypad = useKeypad();
-  const contacts = useContacts();
+  const [tab, setTab] = useState<typeof tabs[number]>('Calls');
+  const [initialAddress, setInitialAddress] = useState<{ phone: string; label: string }>();
   const history = useCallHistory();
   const online = isPhoneBackendConfigured();
 
@@ -40,6 +47,10 @@ export function PhoneScreen() {
   const translated = translator.status !== 'idle';
   const active = translated ? translator : classic;
   const controller = translated ? TranslatorCallService : CallService;
+  useEffect(() => {
+    if (active.status === 'ringing') setTab('Calls');
+  }, [active.status]);
+  const visibleTab = active.status === 'idle' ? tab : 'Calls';
   const canDial = Boolean(profile && keypad.number.trim() && active.status === 'idle' && !busy);
   const choice = { callerLanguage, recipientLanguage, callerVoice: 'female', recipientVoice: 'male' } as const;
   const cycle = (language: CallLanguage) => CALL_LANGUAGES[(CALL_LANGUAGES.indexOf(language) + 1) % CALL_LANGUAGES.length] ?? 'English';
@@ -50,8 +61,21 @@ export function PhoneScreen() {
   if (online && !profile) return <Signup busy={busy} error={error}
     onRegister={input => run(async () => setProfile(await registerPhone(input)))} />;
 
-  return <SafeAreaView style={{ flex: 1, backgroundColor: phone.colors.background }}>
-    <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }} keyboardShouldPersistTaps="handled">
+  return <SafeAreaView style={workspace.container}>
+    {profile && <View accessibilityRole="tablist" style={{ flexDirection: 'row', paddingHorizontal: 12, paddingBottom: 12, gap: 6 }}>
+      {tabs.map(label => <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: visibleTab === label, disabled: active.status !== 'idle' && label !== 'Calls' }}
+        disabled={active.status !== 'idle' && label !== 'Calls'} onPress={() => { setInitialAddress(undefined); setTab(label); }}
+        style={{ flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center',
+          backgroundColor: visibleTab === label ? colors.blue : colors.panel }}>
+        <Text style={workspace.actionText}>{label}</Text>
+      </Pressable>)}
+    </View>}
+    {profile && visibleTab === 'Contacts' && <ContactsScreen
+      onDial={number => { keypad.setNumber(number); setTab('Calls'); }}
+      onText={(number, label) => { setInitialAddress({ phone: number, label }); setTab('Inbox'); }} />}
+    {profile && visibleTab === 'Inbox' && <InboxScreen deviceId={profile.deviceId} initialAddress={initialAddress} />}
+    {profile && visibleTab === 'Photos' && <PhotosScreen key={profile.userId} userId={profile.userId} />}
+    {visibleTab === 'Calls' && <ScrollView style={{ backgroundColor: phone.colors.background }} contentContainerStyle={{ padding: 16, gap: 10 }} keyboardShouldPersistTaps="handled">
       <Text style={{ color: phone.colors.text, fontSize: 22 }}>{phone.name}</Text>
       {!online && <Text>Phone backend setup is pending.</Text>}
       {profile && <>
@@ -99,15 +123,9 @@ export function PhoneScreen() {
       <Button title={`Their language · ${recipientLanguage}`} onPress={() => setRecipientLanguage(cycle(recipientLanguage))} />
       <Button title="Translator call" disabled={!canDial || callerLanguage === recipientLanguage}
         onPress={() => run(() => TranslatorCallService.createCall(keypad.number, normalizePhone(keypad.number), callerLanguage, recipientLanguage, 'female', 'male'))} />
-      <Button title="Import contacts" disabled={contacts.loading} onPress={() => run(contacts.requestAndImport)} />
-      {contacts.error ? <Text>{contacts.error}</Text> : null}
-      {contacts.contacts.slice(0, 30).map(({ id, displayName, phoneNumbers }) => {
-        const number = phoneNumbers[0]?.value;
-        return number ? <Button key={id} title={displayName} onPress={() => keypad.setNumber(number)} /> : null;
-      })}
       {history.length > 0 && <Text>Recent calls</Text>}
       {history.map((call) => <Button key={call.id} title={`${call.label} · ${call.kind}`}
         disabled={!call.phone} onPress={() => keypad.setNumber(call.phone)} />)}
-    </ScrollView>
+    </ScrollView>}
   </SafeAreaView>;
 }

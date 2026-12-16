@@ -16,6 +16,10 @@
       "channel": "production",
       "environment": "production",
       "autoIncrement": true
+    },
+    "ios-internal": {
+      "extends": "production",
+      "distribution": "internal"
     }
   },
   "cli": {
