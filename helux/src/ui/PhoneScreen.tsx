@@ -4,8 +4,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { VideoView } from '@livekit/react-native';
 import {
   CALL_LANGUAGES, CallService, ClassicTranslationSwitch, DIAL_KEYS, TranslatorCallService,
-  confirmPhoneRegistration, getLocalCallableIdentity, isPhoneBackendConfigured, normalizePhone,
-  registerIncomingCallPush, requestAndroidFullScreenPermission, requestPhoneRegistrationCode,
+  getLocalCallableIdentity, isPhoneBackendConfigured, normalizePhone, registerPhone,
+  registerIncomingCallPush, requestAndroidFullScreenPermission,
   useCallHistory, useContacts, useKeypad, usePhoneCalls, type CallingProfile, type CallLanguage,
 } from '@reign/phone-engine';
 
@@ -17,8 +17,6 @@ export function PhoneScreen() {
   const [lastName, last] = useState('');
   const [email, setEmail] = useState('');
   const [registrationPhone, setRegistrationPhone] = useState('');
-  const [code, setCode] = useState('');
-  const [requested, setRequested] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [callerLanguage, setCallerLanguage] = useState<CallLanguage>('English');
@@ -61,16 +59,9 @@ export function PhoneScreen() {
         {field('Last name', lastName, last)}
         {field('Email', email, setEmail, 'email-address')}
         {field('Phone including country code', registrationPhone, setRegistrationPhone, 'phone-pad')}
-        <Button title="Send verification code" disabled={busy} onPress={() => run(async () => {
-          await requestPhoneRegistrationCode(registrationPhone);
-          setRequested(true);
+        <Button title="Register for Helux" disabled={busy} onPress={() => run(async () => {
+          setProfile(await registerPhone({ firstName, lastName, phone: registrationPhone, email }));
         })} />
-        {requested && <>
-          {field('Verification code', code, setCode, 'number-pad')}
-          <Button title="Verify and register" disabled={busy} onPress={() => run(async () => {
-            setProfile(await confirmPhoneRegistration({ firstName, lastName, phone: registrationPhone, email, code }));
-          })} />
-        </>}
       </>}
       {profile && <>
         <Text>{profile.displayName} · {profile.phoneE164}</Text>
