@@ -40,11 +40,13 @@ export type HeluxOrbProps = {
   offsetY?: number;
   /** Shrink away to nothing (the galaxy stays) — used on the text screen. */
   gone?: boolean;
+  /** Docked but tiny — waiting until he's called on. */
+  tiny?: boolean;
   style?: ViewStyle;
 };
 
 export function HeluxOrb(props: HeluxOrbProps) {
-  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, gone = false, style } = props;
+  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, gone = false, tiny = false, style } = props;
   const web = useRef<WebView>(null);
   const ready = useRef(false);
 
@@ -63,6 +65,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
   useEffect(() => { run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`); }, [talking]);
   useEffect(() => { run(`window.__orb.setDock&&window.__orb.setDock(${dock ? 'true' : 'false'})`); }, [dock]);
   useEffect(() => { run(`window.__orb.setGone&&window.__orb.setGone(${gone ? 'true' : 'false'})`); }, [gone]);
+  useEffect(() => { run(`window.__orb.setTiny&&window.__orb.setTiny(${tiny ? 'true' : 'false'})`); }, [tiny]);
   useEffect(() => { if (level !== undefined) run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level)).toFixed(3)})`); }, [level]);
 
   return (
@@ -82,6 +85,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
           run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`);
           run(`window.__orb.setDock&&window.__orb.setDock(${dock ? 'true' : 'false'})`);
           run(`window.__orb.setGone&&window.__orb.setGone(${gone ? 'true' : 'false'})`);
+          run(`window.__orb.setTiny&&window.__orb.setTiny(${tiny ? 'true' : 'false'})`);
           run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level ?? 0)).toFixed(3)})`);
         }}
         onLoadStart={() => { ready.current = false; shown.setValue(0); }}

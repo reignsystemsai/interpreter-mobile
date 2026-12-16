@@ -7,9 +7,9 @@ import { Backdrop, Copy, Label, muted, styles, TileButton, useFrame } from '../f
 import { Action } from '../folder2/Sheets';
 import { HomeGlance } from '../voice/HomeGlance';
 
-export function HomeScreen({ glance, docked, away, intro, mic, speaking, level, onListen, onAgents, onMenu }: {
+export function HomeScreen({ glance, docked, away, small, intro, mic, speaking, level, onListen, onAgents, onMenu }: {
   glance?: { timeZone: string; hour24: boolean; hidden: boolean; onHidden: (hidden: boolean) => void };
-  docked?: boolean; away?: boolean; intro: boolean; mic: boolean; speaking: boolean; level: number;
+  docked?: boolean; away?: boolean; small?: boolean; intro: boolean; mic: boolean; speaking: boolean; level: number;
   onListen: () => void; onAgents: () => void; onMenu: () => void;
 }) {
   const theme = useHeluxTheme();
@@ -17,9 +17,9 @@ export function HomeScreen({ glance, docked, away, intro, mic, speaking, level, 
   const red = theme.accent === '#D22630';
   return <Backdrop orb={{
     big: 1.8, label: red ? 'HELUX' : 'H', fontPx: red ? 205 : 560, square: !red,
-    intro, talking: mic || speaking, level, dock: docked, gone: away, offsetY: 46,
+    intro, talking: mic || speaking, level, dock: docked, gone: away, tiny: small, offsetY: 46,
   }}>
-    {!docked && !away && <HomeGlance timeZone={glance?.timeZone} hour24={glance?.hour24} hidden={glance?.hidden} onHidden={glance?.onHidden} />}
+    {!docked && !away && !small && <HomeGlance timeZone={glance?.timeZone} hour24={glance?.hour24} hidden={glance?.hidden} onHidden={glance?.onHidden} />}
   </Backdrop>;
 }
 
