@@ -240,8 +240,8 @@ class SpeakCallService {
   async toggleSpeaker() {
     if (this.state.status !== 'connected') return;
     const speakerEnabled = !this.state.speakerEnabled;
-    await AudioSession.selectAudioOutput(speakerEnabled ? 'force_speaker' : 'default');
-    this.set({ speakerEnabled });
+    this.set({ speakerEnabled }); await Promise.race([AudioSession.selectAudioOutput(Platform.OS === 'android' ? (speakerEnabled ? 'speaker' : 'earpiece') : (speakerEnabled ? 'force_speaker' : 'default')), new Promise((resolve) => setTimeout(resolve, 1500))]).catch(() => undefined); InCallManager.setForceSpeakerphoneOn(speakerEnabled);
+    
   }
   async toggleCamera() {
     if (!this.room) throw new Error('Call video is not connected.');
