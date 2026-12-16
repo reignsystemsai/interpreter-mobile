@@ -117,7 +117,8 @@ export async function rewriteText(text: string, mode: string): Promise<string> {
 }
 
 /** "Helux, help me respond": three reply drafts for this conversation (Me/Them lines). */
-export async function suggestReplies(conversation: string, avoid: string[]): Promise<string[]> {
+export async function suggestReplies(conversation: string, avoid: string[], guide = ''): Promise<string[]> {
+  if (guide.trim()) conversation += `\n\n[How Me wants to come across / what to say: ${guide.trim()}]`;
   try {
     const token = await ownerAuth();
     const response = await fetch(url + '/functions/v1/helux-crm', {

@@ -59,8 +59,10 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   onKeyboard: (open: boolean) => void; onSearch: () => void;
   /** Helux's reply drafts (help me respond); tap one to use it. */
   drafts: string[]; draftsLoading: boolean; onPickDraft: (i: number) => void; onHelp: () => void;
+  /** While Helux is helping, incoming bubbles wait and then resume. */
+  paused?: boolean;
 }>(function GlassChat({ profile, to, draft, live, hint, status: outside, normalize, onDraft, onSent, onClose, onListen,
-  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard, onSearch, drafts, draftsLoading, onPickDraft, onHelp }, ref) {
+  voiceMode, onVoiceMode, onIncoming, onRecording, onKeyboard, onSearch, drafts, draftsLoading, onPickDraft, onHelp, paused }, ref) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -104,6 +106,8 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   }, [blink]);
   const scroller = useRef<ScrollView>(null);
   const queue = useRef<Bubble[]>([]);
+  const pausedRef = useRef(false);
+  pausedRef.current = !!paused;
 
   // Gentle float.
   const drift = useRef(new Animated.Value(0)).current;
@@ -167,6 +171,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   }, [refresh]);
   useEffect(() => {
     const t = setInterval(() => {
+      if (pausedRef.current) return;
       const next = queue.current.shift();
       if (next) setHidden(h => h.filter(id => id !== next.id));
     }, 650);
