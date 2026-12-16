@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const express = require("express");
 
 const { getSupabaseAdmin, isSupabaseConfigured } = require("../supabase");
+const { createVoiceToken, isLiveKitConfigured } = require("../livekit");
 const { LANGUAGE_NAMES, TranslatorBridge } = require("./TranslatorBridge");
 
 const router = express.Router();
@@ -17,6 +18,17 @@ async function issueTranslatorToken(roomName, identity) {
     p_room_name: roomName,
     p_identity: identity
   });
+  if (error && !error.code && /fetch failed|networkerror|network request failed/i.test(error.message) && isLiveKitConfigured()) {
+    const transportCode = error.details?.match(/\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT)\b/)?.[1];
+    console.warn("[Translator] Vault signer unreachable; using Render LiveKit signer", {
+      transportCode: transportCode || "unknown",
+      interpreterProjectConfigured: new URL(process.env.SUPABASE_URL).hostname === "dgiwbhgxjqisroilttok.supabase.co"
+    });
+    return {
+      participantToken: await createVoiceToken({ roomName, identity }),
+      serverUrl: process.env.LIVEKIT_URL
+    };
+  }
   if (error || !data?.participant_token || !data?.server_url) {
     throw new Error(error?.message || "Translator token could not be issued");
   }
