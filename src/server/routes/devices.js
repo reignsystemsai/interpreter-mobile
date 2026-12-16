@@ -26,15 +26,21 @@ router.post("/register", async (req, res) => {
     last_seen_at: now,
     phone_number_e164: phoneNumberE164,
     platform,
-    app_version: appVersion,
     updated_at: now
   };
   if (pushToken) registration.push_token = pushToken;
-  const { data, error, status } = await getSupabaseAdmin()
-    .from("device_installations")
-    .upsert(registration, { onConflict: "device_id" })
+  const admin = getSupabaseAdmin();
+  const upsertInstallation = (values) => admin.from("device_installations")
+    .upsert(values, { onConflict: "device_id" })
     .select("id,device_id,phone_number_e164,platform,enabled")
     .single();
+  let result = await upsertInstallation({ ...registration, app_version: appVersion });
+  // The original device routing migration does not include app_version.
+  // The Data API rejects this write before inserting anything when that column is absent.
+  if (result.error?.code === "PGRST204" && result.error.message?.includes("'app_version'")) {
+    result = await upsertInstallation(registration);
+  }
+  const { data, error, status } = result;
   if (error) {
     const databaseCode = /^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(error.code) ? error.code : null;
     const code = databaseCode ?? (status ? `HTTP_${status}` : "SUPABASE_REQUEST_FAILED");
