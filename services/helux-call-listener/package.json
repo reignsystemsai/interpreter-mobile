@@ -1,0 +1,11 @@
+{
+  "name": "helux-call-listener",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Helux AI-assisted business calls: a listen-only participant that transcribes both sides, coaches live and writes call notes.",
+  "type": "module",
+  "main": "index.js",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node index.js" },
+  "dependencies": { "@livekit/rtc-node": "^0.13.0" }
+}
