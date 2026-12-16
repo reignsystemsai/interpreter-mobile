@@ -104,7 +104,7 @@ class BasicCallService {
   presentIncoming(callId: string, callerPhoneNumber: string) {
     if (this.state.status !== 'idle') return false;
     this.setState({ callId, error: '', remoteLabel: callerPhoneNumber, role: 'recipient', status: 'ringing' });
-    InCallManager.startRingtone('_DEFAULT_');
+    InCallManager.startRingtone('_DEFAULT_', 0, 'default', -1);
     return true;
   }
 
