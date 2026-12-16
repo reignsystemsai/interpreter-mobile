@@ -22,9 +22,8 @@ export const COMMANDS: { group: string; items: [string, string][] }[] = [
     ['“Helux, help me respond”', 'He reads back through the messages'],
     ['“Enough”', 'He stops reading and gives you a couple of replies'],
     ['Tell him how you feel', 'He rewrites the replies to match'],
-    ['“Use the first one”', 'Puts that reply in your message'],
-    ['“Something different”', 'New drafts'],
-    ['“Use the first / second / third one”', 'Pick a draft'],
+    ['“Something different”', 'Two new replies'],
+    ['“Use the first / second one”', 'Puts that reply in your message'],
     ['“Search messages”', 'Search every conversation'],
   ] },
   { group: 'Email', items: [
