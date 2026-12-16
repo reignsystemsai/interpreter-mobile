@@ -37,6 +37,7 @@ app.use("/api/v1/subscriptions", subscriptionRoutes);
 app.use("/api/v1/devices", deviceRoutes);
 app.use("/api/v1/calls", callRoutes);
 app.use("/api/translator-calls", translatorCallsRouter);
+app.use("/api/call-push", require("./src/server/routes/callPush").router);
 
 app.get("/health", (req, res) => {
   res.status(200).json({

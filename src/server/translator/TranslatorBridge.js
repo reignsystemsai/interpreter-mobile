@@ -5,6 +5,7 @@ const {
   LocalAudioTrack,
   Room,
   RoomEvent,
+  TrackKind,
   TrackPublishOptions,
   TrackSource
 } = require("@livekit/rtc-node");
@@ -46,6 +47,7 @@ class RealtimeDirection {
     this.voice = SYSTEM_VOICES[voice];
     this.socket = null;
     this.abortController = null;
+    this.inputTrack = null;
     this.outputChain = Promise.resolve();
   }
 
@@ -87,15 +89,18 @@ class RealtimeDirection {
   }
 
   attach(track) {
-    this.abortController?.abort();
+    if (this.inputTrack === track) return;
+    this.detach();
+    this.inputTrack = track;
     const controller = new AbortController();
     this.abortController = controller;
     const reader = new AudioStream(track, { sampleRate: SAMPLE_RATE, numChannels: 1, frameSizeMs: 20 }).getReader();
+    controller.signal.addEventListener("abort", () => void reader.cancel().catch(() => undefined), { once: true });
     void (async () => {
       try {
         while (!controller.signal.aborted) {
           const { done, value } = await reader.read();
-          if (done || !value) break;
+          if (done || !value || controller.signal.aborted) break;
           const socket = this.socket;
           if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 1_000_000) continue;
           const pcm = Buffer.from(value.data.buffer, value.data.byteOffset, value.data.byteLength);
@@ -105,9 +110,15 @@ class RealtimeDirection {
     })().catch(() => undefined);
   }
 
-  close() {
+  detach(track = this.inputTrack) {
+    if (track !== this.inputTrack) return;
     this.abortController?.abort();
     this.abortController = null;
+    this.inputTrack = null;
+  }
+
+  close() {
+    this.detach();
     const socket = this.socket;
     this.socket = null;
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
@@ -135,14 +146,25 @@ class TranslatorBridge {
 
   async start() {
     await Promise.all([this.directions.caller.open(), this.directions.recipient.open()]);
-    this.room.on(RoomEvent.TrackPublished, (publication, participant) => {
-      if (this.role(participant.identity) && publication.source === TrackSource.SOURCE_MICROPHONE) publication.setSubscribed(true);
-    });
+    const isMicrophone = (publication, participant) =>
+      this.role(participant.identity) &&
+      publication.source === TrackSource.SOURCE_MICROPHONE &&
+      publication.kind === TrackKind.KIND_AUDIO;
+    const subscribe = (publication, participant) => {
+      if (isMicrophone(publication, participant)) publication.setSubscribed(true);
+    };
+    this.room.on(RoomEvent.TrackPublished, subscribe);
     this.room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+      if (isMicrophone(publication, participant)) this.directions[this.role(participant.identity)].attach(track);
+    });
+    this.room.on(RoomEvent.TrackUnsubscribed, (track, _publication, participant) => {
       const role = this.role(participant.identity);
-      if (role && publication.source === TrackSource.SOURCE_MICROPHONE) this.directions[role].attach(track);
+      if (role) this.directions[role].detach(track);
     });
     await this.room.connect(this.serverUrl, this.token, { autoSubscribe: false });
+    for (const participant of this.room.remoteParticipants.values()) {
+      for (const publication of participant.trackPublications.values()) subscribe(publication, participant);
+    }
     if (!this.room.localParticipant) throw new Error("Translator did not join the room");
     for (const role of ["caller", "recipient"]) {
       const track = LocalAudioTrack.createAudioTrack(`translation-to-${role}`, this.outputs[role]);
