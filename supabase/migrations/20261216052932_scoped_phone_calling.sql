@@ -24,11 +24,35 @@ create table phone_private.test_enrollments (
   phone_e164 text not null check (phone_e164 ~ '^\+[1-9][0-9]{6,14}$'),
   email text not null check (email = lower(btrim(email)) and length(email) between 3 and 254),
   enabled boolean not null default true,
+  installation_id uuid,
   claimed_by uuid references auth.users (id) on delete set null,
   primary key (app_id, phone_e164),
   unique (app_id, email),
+  unique (app_id, installation_id),
   unique (app_id, claimed_by)
 );
+
+create function public.phone_reserve_test_installation(
+  p_app_id text, p_phone text, p_email text, p_installation_id uuid
+)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if p_installation_id is null then
+    return false;
+  end if;
+  update phone_private.test_enrollments as enrollment set installation_id = p_installation_id
+    where enrollment.app_id = p_app_id and enrollment.phone_e164 = p_phone
+      and enrollment.email = lower(btrim(p_email)) and enrollment.enabled
+      and exists (select 1 from phone_private.apps where id = p_app_id and enabled)
+      and (enrollment.installation_id is null or enrollment.installation_id = p_installation_id);
+  return found;
+exception when unique_violation then
+  return false;
+end;
+$$;
+revoke all on function public.phone_reserve_test_installation(text, text, text, uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function public.phone_reserve_test_installation(text, text, text, uuid) to service_role;
 
 create table phone_private.profiles (
   app_id text not null references phone_private.apps (id),
@@ -99,10 +123,14 @@ create function phone_private.register_device(app text, first_name text, last_na
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   owner_id uuid := auth.uid();
+  auth_email text;
   matched_phone text;
   device uuid;
 begin
-  if owner_id is null
+  select users.email into auth_email
+    from auth.users
+    where users.id = owner_id and users.raw_app_meta_data ->> 'phone_install_app' = app;
+  if auth_email is null
      or nullif(btrim(first_name), '') is null or nullif(btrim(last_name), '') is null
      or length(btrim(first_name) || ' ' || btrim(last_name)) > 120
      or not exists (select 1 from phone_private.apps where id = app and enabled) then
@@ -112,6 +140,7 @@ begin
   update phone_private.test_enrollments as enrollment set claimed_by = owner_id
     where enrollment.app_id = app and enrollment.phone_e164 = phone
       and enrollment.email = lower(btrim(email_address)) and enrollment.enabled
+      and auth_email = app || '.' || enrollment.installation_id::text || '@install.invalid'
       and (enrollment.claimed_by is null or enrollment.claimed_by = owner_id)
     returning enrollment.phone_e164 into matched_phone;
   if matched_phone is null then
@@ -458,3 +487,46 @@ returns void language sql set search_path = '' as $$
 $$;
 revoke all on function public.phone_register_push_device(text, uuid, text, text, text) from public, anon, authenticated, service_role;
 grant execute on function public.phone_register_push_device(text, uuid, text, text, text) to authenticated;
+
+
+-- Installation accounts must not initialize a legacy Interpreter account.
+create or replace function public.handle_new_interpreter_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.raw_app_meta_data ->> 'phone_install_app' = 'helux' then
+    return new;
+  end if;
+  insert into public.profiles (id, full_name) values (new.id, new.raw_user_meta_data ->> 'full_name');
+  insert into public.subscription_entitlements (user_id) values (new.id);
+  insert into public.notification_preferences (user_id) values (new.id);
+  return new;
+end;
+$$;
+
+create or replace function public.sync_interpreter_directory_user()
+returns trigger language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if new.raw_app_meta_data ->> 'phone_install_app' = 'helux' then
+    return new;
+  end if;
+  insert into public.interpreter_user_directory (user_id, email_hash, updated_at)
+  values (
+    new.id,
+    case when new.email is null then null else encode(digest(lower(trim(new.email)), 'sha256'), 'hex') end,
+    now()
+  )
+  on conflict (user_id) do update set email_hash = excluded.email_hash, updated_at = now();
+  return new;
+end;
+$$;
+
+-- Legacy anon clients retain their existing policies. An installation token
+-- cannot use authenticated access to the Interpreter account and call tables.
+create policy helux_installations_excluded on public.profiles as restrictive for all to authenticated
+  using (coalesce((select auth.jwt()) -> 'app_metadata' ->> 'phone_install_app', '') <> 'helux')
+  with check (coalesce((select auth.jwt()) -> 'app_metadata' ->> 'phone_install_app', '') <> 'helux');
+create policy helux_installations_excluded on public.basic_calls as restrictive for all to authenticated
+  using (coalesce((select auth.jwt()) -> 'app_metadata' ->> 'phone_install_app', '') <> 'helux')
+  with check (coalesce((select auth.jwt()) -> 'app_metadata' ->> 'phone_install_app', '') <> 'helux');
+create policy helux_installations_excluded on public.app_calls as restrictive for select to authenticated
+  using (coalesce((select auth.jwt()) -> 'app_metadata' ->> 'phone_install_app', '') <> 'helux');

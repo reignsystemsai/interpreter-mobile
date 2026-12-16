@@ -2,12 +2,16 @@ const { createClient } = require("@supabase/supabase-js");
 
 let adminClient;
 
-function translatorSignerFetch(projectUrl, secretKey) {
-  const signerEndpoint = new URL("/rest/v1/rpc/issue_translator_livekit_token", projectUrl);
+function serviceRpcFetch(projectUrl, secretKey) {
+  const origin = new URL(projectUrl).origin;
+  const serviceRpcPaths = new Set([
+    "/rest/v1/rpc/issue_translator_livekit_token",
+    "/rest/v1/rpc/phone_reserve_test_installation"
+  ]);
 
   return (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    if (url.origin !== signerEndpoint.origin || url.pathname !== signerEndpoint.pathname) return fetch(input, init);
+    if (url.origin !== origin || !serviceRpcPaths.has(url.pathname)) return fetch(input, init);
 
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     // The Data API authenticates modern secret keys through apikey, not a JWT.
@@ -30,14 +34,14 @@ function getSupabaseAdmin() {
       secretKey,
       {
         auth: { autoRefreshToken: false, persistSession: false },
-        ...(secretKey.startsWith("sb_secret_") ? { global: { fetch: translatorSignerFetch(projectUrl, secretKey) } } : {})
+        ...(secretKey.startsWith("sb_secret_") ? { global: { fetch: serviceRpcFetch(projectUrl, secretKey) } } : {})
       }
     );
   }
   return adminClient;
 }
 
-async function requireUser(req, res, next) {
+async function authenticateUser(req, res, next, allowPhoneInstallation) {
   const admin = getSupabaseAdmin();
   if (!admin) {
     return res.status(503).json({ error: "Account services are not configured" });
@@ -54,8 +58,20 @@ async function requireUser(req, res, next) {
     return res.status(401).json({ error: "Invalid or expired session" });
   }
 
+  const phoneInstallation = data.user.app_metadata?.phone_install_app;
+  if (allowPhoneInstallation ? phoneInstallation !== req.phoneAppId : Boolean(phoneInstallation)) {
+    return res.status(403).json({ error: "Account access denied" });
+  }
   req.interpreterUser = data.user;
   return next();
 }
 
-module.exports = { getSupabaseAdmin, isSupabaseConfigured, requireUser };
+function requireUser(req, res, next) {
+  return authenticateUser(req, res, next, false);
+}
+
+function requirePhoneUser(req, res, next) {
+  return authenticateUser(req, res, next, true);
+}
+
+module.exports = { getSupabaseAdmin, isSupabaseConfigured, requirePhoneUser, requireUser };

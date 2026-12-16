@@ -1,7 +1,7 @@
 const express = require("express");
 const { createClient } = require("@supabase/supabase-js");
 
-const { requireUser } = require("../supabase");
+const { getSupabaseAdmin, requirePhoneUser } = require("../supabase");
 const { validExpoPushToken } = require("../push");
 
 const router = express.Router();
@@ -16,9 +16,64 @@ router.use((req, res, next) => {
   }
   req.phoneAppId = appId;
   return next();
-}, requireUser);
+});
 
-router.put("/push-devices", async (req, res) => {
+router.post("/pilot-sessions", async (req, res) => {
+  const { installationId, password, email, phone } = req.body ?? {};
+  if (typeof installationId !== "string" || !UUID.test(installationId) ||
+      typeof password !== "string" || !/^[a-f0-9]{64}$/.test(password) ||
+      typeof email !== "string" || email.length > 254 || !/^\S+@\S+\.\S+$/.test(email) ||
+      typeof phone !== "string" || !/^\+[1-9][0-9]{6,14}$/.test(phone)) {
+    return res.status(400).json({ error: "Invalid registration details." });
+  }
+
+  const admin = getSupabaseAdmin();
+  if (!admin) return res.status(503).json({ error: "Registration is unavailable." });
+
+  const { data: reserved, error: reservationError } = await admin.rpc("phone_reserve_test_installation", {
+    p_app_id: req.phoneAppId,
+    p_phone: phone,
+    p_email: email,
+    p_installation_id: installationId,
+  });
+  if (reservationError) {
+    console.warn("[Phone] Pilot enrollment check failed", { appId: req.phoneAppId, code: reservationError.code });
+    return res.status(503).json({ error: "Registration is unavailable." });
+  }
+  if (reserved !== true) return res.status(403).json({ error: "Registration is unavailable." });
+
+  // This internal address is never used to send mail. The tester's real
+  // email stays in the private enrollment roster.
+  const installEmail = `${req.phoneAppId}.${installationId.toLowerCase()}@install.invalid`;
+  const authClient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SECRET_KEY.trim(), {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  const signIn = () => authClient.auth.signInWithPassword({ email: installEmail, password });
+  let result = await signIn();
+  if (result.error?.code === "invalid_credentials") {
+    const { error } = await admin.auth.admin.createUser({
+      email: installEmail,
+      password,
+      email_confirm: true,
+      app_metadata: { phone_install_app: req.phoneAppId },
+    });
+    if (error && !["email_exists", "user_already_exists"].includes(error.code)) {
+      console.warn("[Phone] Pilot account setup failed", { appId: req.phoneAppId, code: error.code });
+      return res.status(503).json({ error: "Registration is unavailable." });
+    }
+    result = await signIn();
+  }
+
+  const { session, user } = result.data ?? {};
+  if (result.error || !session || user?.app_metadata?.phone_install_app !== req.phoneAppId) {
+    return res.status(403).json({ error: "Registration is unavailable." });
+  }
+
+  res.set("Cache-Control", "no-store");
+  return res.json({ accessToken: session.access_token, refreshToken: session.refresh_token });
+});
+
+router.put("/push-devices", requirePhoneUser, async (req, res) => {
   const { deviceId, platform, provider, token } = req.body ?? {};
   if (typeof deviceId !== "string" || !UUID.test(deviceId) ||
       !["android", "ios"].includes(platform) || typeof token !== "string" ||
