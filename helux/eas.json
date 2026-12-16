@@ -16,6 +16,10 @@
       "channel": "production",
       "environment": "production",
       "autoIncrement": true
+    },
+    "android-apk-helux": {
+      "extends": "android-apk",
+      "channel": "helux-android"
     }
   },
   "cli": {
