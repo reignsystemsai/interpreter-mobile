@@ -13,6 +13,7 @@ const {
 } = require("@livekit/rtc-node");
 const WebSocket = require("ws");
 const { writeWithRetry } = require("./CallCapture");
+const { CallRecording } = require("./CallRecording");
 
 const SAMPLE_RATE = 24_000;
 const REALTIME_URL = "wss://api.openai.com/v1/realtime?model=gpt-realtime";
@@ -41,7 +42,8 @@ function frameFromBase64(audio) {
 }
 
 class RealtimeDirection {
-  constructor({ admin, callId, output, sourceDeviceId, sourceLanguage, sourceRole, targetLanguage, voice }) {
+  constructor({ admin, callId, output, recording, sourceDeviceId, sourceLanguage, sourceRole, targetLanguage, voice }) {
+    this.recording = recording;
     this.admin = admin;
     this.sourceDeviceId = sourceDeviceId;
     this.callId = callId;
@@ -214,6 +216,7 @@ class RealtimeDirection {
         while (!controller.signal.aborted) {
           const { done, value } = await reader.read();
           if (done || !value || controller.signal.aborted) break;
+          this.recording?.capture(this.sourceRole, value.data);
           const socket = this.socket;
           if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 1_000_000) continue;
           const pcm = Buffer.from(value.data.buffer, value.data.byteOffset, value.data.byteLength);
@@ -256,14 +259,15 @@ class TranslatorBridge {
     this.serverUrl = serverUrl;
     this.token = token;
     this.room = new Room();
+    this.recording = admin ? new CallRecording(admin, call.id) : null;
     this.outputs = { caller: new AudioSource(SAMPLE_RATE, 1, 1000), recipient: new AudioSource(SAMPLE_RATE, 1, 1000) };
     this.directions = {
       caller: new RealtimeDirection({
-        admin, callId: call.id, output: this.outputs.recipient, sourceDeviceId: call.callerIdentity,
+        admin, recording: this.recording, callId: call.id, output: this.outputs.recipient, sourceDeviceId: call.callerIdentity,
         sourceLanguage: call.callerLanguage, sourceRole: "caller", targetLanguage: call.recipientLanguage, voice: call.callerVoice
       }),
       recipient: new RealtimeDirection({
-        admin, callId: call.id, output: this.outputs.caller, sourceDeviceId: call.recipientIdentity,
+        admin, recording: this.recording, callId: call.id, output: this.outputs.caller, sourceDeviceId: call.recipientIdentity,
         sourceLanguage: call.recipientLanguage, sourceRole: "recipient", targetLanguage: call.callerLanguage, voice: call.recipientVoice
       })
     };
@@ -313,9 +317,10 @@ class TranslatorBridge {
 
   async close() {
     const flush = Promise.all(Object.values(this.directions).map((direction) => direction.close()));
+    const recording = this.recording?.finish();
     await this.room.disconnect().catch(() => undefined);
     await Promise.all(Object.values(this.outputs).map((output) => output.close().catch(() => undefined)));
-    await flush;
+    await Promise.all([flush, recording]);
   }
 }
 

@@ -4,7 +4,7 @@ const express = require("express");
 const { getSupabaseAdmin, isSupabaseConfigured } = require("../supabase");
 const { createVoiceToken, isLiveKitConfigured } = require("../livekit");
 const { queueCallPush } = require("../routes/callPush");
-const { finishRecording, startRecording, writeWithRetry } = require("./CallCapture");
+const { writeWithRetry } = require("./CallCapture");
 const { LANGUAGE_NAMES, TranslatorBridge } = require("./TranslatorBridge");
 
 const router = express.Router();
@@ -72,11 +72,6 @@ async function closeCall(call) {
   clearTimeout(call.expiration);
   await call.startup?.catch(() => undefined);
   const admin = call.captureAdmin;
-  if (call.recording) {
-    void finishRecording(admin, call.recording).catch(() => {
-      console.error("[Translator] recording finalization failed", { callId: call.id });
-    });
-  }
   const bridgeClosed = call.bridge?.stop();
   if (admin) {
     try {
@@ -118,13 +113,6 @@ async function connectCall(call) {
   if (call.status !== "connecting") return;
   call.bridge = new TranslatorBridge(call, bridgeAccess.serverUrl, bridgeAccess.participantToken, call.captureAdmin);
   await call.bridge.start();
-  if (call.captureAdmin && call.status === "connecting") {
-    try {
-      call.recording = await startRecording(call.id, roomName, bridgeAccess.serverUrl);
-    } catch {
-      console.error("[Translator] recording could not start", { callId: call.id });
-    }
-  }
   return recipientAccess;
 }
 

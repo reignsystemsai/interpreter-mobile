@@ -10,12 +10,15 @@ function serviceKeyFetch(projectUrl, secretKey) {
     "/rest/v1/rpc/start_translator_capture_call",
     "/rest/v1/rpc/finish_translator_capture_call",
     "/rest/v1/call_transcripts",
-    "/rest/v1/call_recordings"
+    "/rest/v1/call_recordings",
+    "/rest/v1/rpc/expired_translator_recordings"
   ]);
 
   return (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    if (url.origin !== origin || !serviceKeyPaths.has(url.pathname)) return fetch(input, init);
+    const recordingStorage = url.pathname === "/storage/v1/object/call-recordings" ||
+      url.pathname.startsWith("/storage/v1/object/call-recordings/");
+    if (url.origin !== origin || (!serviceKeyPaths.has(url.pathname) && !recordingStorage)) return fetch(input, init);
 
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     // The Data API authenticates modern secret keys through apikey, not a JWT.
