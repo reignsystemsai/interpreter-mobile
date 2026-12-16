@@ -136,7 +136,7 @@ export function RegistrationForm({ currentPhone, onComplete, onCancel }: {
     setBusy(true);
     setError('');
     try {
-      // SpeakTele routes calls by phone and retains contact details on the device.
+      // Helux routes calls by phone and retains contact details on the device.
       if (!editingPhone) {
         await SecureStore.setItemAsync('speaktele.registration_profile', JSON.stringify({
           firstName: first,
@@ -157,7 +157,7 @@ export function RegistrationForm({ currentPhone, onComplete, onCancel }: {
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.page}>
       <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
         <View style={styles.form}>
-          <Text accessibilityRole="header" style={styles.title}>{editingPhone ? 'Change registered phone' : 'Register for SpeakTele'}</Text>
+          <Text accessibilityRole="header" style={styles.title}>{editingPhone ? 'Change registered phone' : 'Register for Helux'}</Text>
           {currentPhone ? <Text style={styles.hint}>Current number {currentPhone}</Text> : null}
           {!editingPhone ? (
             <>

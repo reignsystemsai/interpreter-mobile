@@ -102,7 +102,7 @@ router.post("/", async (req, res) => {
       .eq("phone_number_e164", recipientPhoneNumber).eq("enabled", true)
       .order("last_seen_at", { ascending: false }).limit(1).maybeSingle();
     if (recipient.error) return fail("recipient_lookup", 502, "call_state_unavailable", "Unable to look up the recipient.", { providerCode: providerCode(recipient) });
-    if (!recipient.data) return fail("recipient_lookup", 404, "recipient_not_found", "This number is not registered in SpeakTele. Check the recipient’s registered phone number.");
+    if (!recipient.data) return fail("recipient_lookup", 404, "recipient_not_found", "This number is not registered in Helux. Check the recipient’s registered phone number.");
     log("recipient_lookup_ok");
 
     const result = await admin.rpc("basic_call_create", {
