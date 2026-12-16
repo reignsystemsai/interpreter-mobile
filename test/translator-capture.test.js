@@ -1,9 +1,7 @@
 const assert = require("node:assert/strict");
-const { createHash } = require("node:crypto");
 const { test } = require("node:test");
-const { AccessToken, EgressInfo, EgressStatus } = require("livekit-server-sdk");
 const { RealtimeDirection } = require("../src/server/translator/TranslatorBridge");
-const { recordingWebhook } = require("../src/server/translator/CallCapture");
+const { CallRecording, purgeExpiredRecordings } = require("../src/server/translator/CallRecording");
 
 const callId = "40000000-0000-4000-8000-000000000001";
 const caller = "40000000-0000-4000-8000-000000000002";
@@ -71,43 +69,71 @@ test("pairs original and translated text by input item across both directions an
   assert.ok(rows.every((row) => Number.isFinite(Date.parse(row.started_at))));
 });
 
-test("requires a signed Egress webhook and records the completed private object", async (t) => {
-  const key = "TestApiKey";
-  const secret = "test-signing-key-for-translator-egress";
-  const oldKey = process.env.LIVEKIT_API_KEY;
-  const oldSecret = process.env.LIVEKIT_API_SECRET;
-  process.env.LIVEKIT_API_KEY = key;
-  process.env.LIVEKIT_API_SECRET = secret;
-  t.after(() => {
-    if (oldKey === undefined) delete process.env.LIVEKIT_API_KEY;
-    else process.env.LIVEKIT_API_KEY = oldKey;
-    if (oldSecret === undefined) delete process.env.LIVEKIT_API_SECRET;
-    else process.env.LIVEKIT_API_SECRET = oldSecret;
-  });
-
-  const rows = [];
-  const admin = { from(table) {
-    assert.equal(table, "call_recordings");
-    return { upsert: async (row) => { rows.push(row); return {}; } };
-  } };
-  const handler = recordingWebhook(() => admin);
-  const body = JSON.stringify({
-    event: "egress_ended",
-    egressInfo: new EgressInfo({
-      roomName: "translator-" + callId,
-      egressId: "EG_test",
-      status: EgressStatus.EGRESS_COMPLETE,
-      fileResults: [{ filename: callId + ".ogg", size: 16000n, duration: 2_400_000_000n }]
-    }).toJson()
-  });
-  const token = new AccessToken(key, secret);
-  token.sha256 = createHash("sha256").update(body).digest("base64");
-  const response = { sendStatus(code) { return code; } };
-  assert.equal(await handler({ body, get: () => "bogus" }, response), 401);
-  assert.equal(rows.length, 0);
-  const auth = await token.toJwt();
-  assert.equal(await handler({ body, get: () => auth }, response), 204);
-  assert.deepEqual(rows, [{
-    call_id: callId, storage_path: "call-recordings/" + callId + ".ogg", duration_s: 2.4
+test("mixes both microphone sides into one WAV and saves its private path", async () => {
+  const events = [];
+  const admin = {
+    storage: { from(bucket) {
+      assert.equal(bucket, "call-recordings");
+      return { async upload(name, blob, options) {
+        const wav = Buffer.from(await blob.arrayBuffer());
+        assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+        assert.equal(wav.toString("ascii", 8, 12), "WAVE");
+        assert.equal(wav.readUInt32LE(24), 12000);
+        assert.equal(wav.readUInt32LE(40), 960);
+        assert.equal(wav.readInt16LE(44), 2100);
+        assert.equal(wav.readInt16LE(44 + 480), 100);
+        assert.equal(options.contentType, "audio/wav");
+        events.push(name);
+        return {};
+      } };
+    } },
+    from(table) {
+      assert.equal(table, "call_recordings");
+      return { async upsert(row) { events.push(row); return {}; } };
+    }
+  };
+  const recording = new CallRecording(admin, callId);
+  recording.capture("caller", new Int16Array(480).fill(100), 1000);
+  recording.capture("recipient", new Int16Array(480).fill(2000), 1000);
+  recording.capture("caller", new Int16Array(480).fill(100), 1020);
+  await Promise.all([recording.finish(), recording.finish()]);
+  assert.deepEqual(events, [callId + ".wav", {
+    call_id: callId, storage_path: "call-recordings/" + callId + ".wav", duration_s: 0.04
   }]);
+});
+
+test("removes expired storage objects before deleting their metadata", async () => {
+  const path = callId + ".wav";
+  const now = Date.parse("2026-12-16T00:00:00Z");
+  const before = "2026-12-09T00:00:00.000Z";
+  const operations = [];
+  const admin = {
+    async rpc(name, args) {
+      assert.equal(name, "expired_translator_recordings");
+      assert.deepEqual(args, { p_before: before });
+      return { data: [{ object_name: path }] };
+    },
+    storage: { from(bucket) {
+      assert.equal(bucket, "call-recordings");
+      return { async remove(names) { operations.push(names); return {}; } };
+    } },
+    from(table) {
+      assert.equal(table, "call_recordings");
+      return {
+        delete() { return this; },
+        in(column, names) {
+          assert.equal(column, "storage_path");
+          operations.push(names);
+          return this;
+        },
+        async lt(column, cutoff) {
+          assert.equal(column, "created_at");
+          assert.equal(cutoff, before);
+          return {};
+        }
+      };
+    }
+  };
+  await purgeExpiredRecordings(admin, now);
+  assert.deepEqual(operations, [[path], ["call-recordings/" + path]]);
 });
