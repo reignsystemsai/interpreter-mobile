@@ -24,14 +24,14 @@ export function CallOverlay() {
         <View style={styles.card}>
           <Text style={styles.label}>{isIncoming ? 'Incoming call' : 'Call'}</Text>
           <Text style={styles.remote}>{state.remoteLabel || 'Unknown'}</Text>
-          <Text style={styles.status}>{LABELS[state.status]}</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.status}>{state.error || LABELS[state.status]}</Text>
           {isIncoming ? (
             <View style={styles.row}>
               <Pressable accessibilityRole="button" onPress={() => void CallService.declineCall()} style={styles.decline}><Text style={styles.buttonText}>Decline</Text></Pressable>
               <Pressable accessibilityRole="button" onPress={() => void CallService.acceptCall()} style={styles.accept}><Text style={styles.buttonText}>Accept</Text></Pressable>
             </View>
           ) : (
-            <Pressable accessibilityRole="button" onPress={() => void CallService.endCall()} style={styles.end}><Text style={styles.buttonText}>End Call</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => void CallService.endCall()} style={styles.end}><Text style={styles.buttonText}>{state.status === 'ended' ? 'Dismiss' : 'End Call'}</Text></Pressable>
           )}
         </View>
       </SafeAreaView>
@@ -44,7 +44,7 @@ const styles = StyleSheet.create({
   card: { alignItems: 'center', padding: 24, width: '100%' },
   label: { color: '#9AA5B1', fontSize: 13, fontWeight: '600', letterSpacing: 1 },
   remote: { color: '#FFFFFF', fontSize: 26, fontWeight: '700', marginTop: 16, textAlign: 'center' },
-  status: { color: '#9AA5B1', fontSize: 16, marginTop: 8 },
+  status: { color: '#9AA5B1', fontSize: 16, marginTop: 8, textAlign: 'center' },
   row: { flexDirection: 'row', gap: 16, marginTop: 40, width: '100%' },
   accept: { alignItems: 'center', backgroundColor: '#1F9D55', borderRadius: 12, flex: 1, paddingVertical: 16 },
   decline: { alignItems: 'center', backgroundColor: '#C0392B', borderRadius: 12, flex: 1, paddingVertical: 16 },

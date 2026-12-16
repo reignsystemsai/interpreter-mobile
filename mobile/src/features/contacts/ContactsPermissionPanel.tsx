@@ -3,7 +3,7 @@ import * as Contacts from 'expo-contacts';
 import { Alert, Linking, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { type InterpreterContact, useContacts } from './ContactsProvider';
-import { CallError, CallService } from '../calling/CallService';
+import { callErrorMessage, CallService } from '../calling/CallService';
 import { deviceDefaultPhoneRegion, normalizeE164, normalizePhoneRegion } from '../../services/deviceRegistration';
 
 const APP_DOWNLOAD_URL = 'https://interpreter.ai/download';
@@ -102,7 +102,7 @@ function ContactDetails({ contact, onBack, onRefresh }: { contact: InterpreterCo
     try {
       await CallService.createCall(phoneNumberE164, contact.displayName);
     } catch (error) {
-      Alert.alert('Unable to call', error instanceof CallError ? error.message : 'Please try again.');
+      Alert.alert('Unable to call', callErrorMessage(error));
     }
   };
 
