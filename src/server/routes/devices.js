@@ -8,6 +8,12 @@ function cleanText(value, maxLength) {
   return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 }
 
+function logPersistenceError(operation, { error, status }) {
+  const databaseCode = /^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(error.code) ? error.code : null;
+  const code = databaseCode ?? (status ? `HTTP_${status}` : "SUPABASE_REQUEST_FAILED");
+  console.error(`[VoiceCall] ${operation} persistence failed`, { code, status });
+}
+
 router.post("/register", async (req, res) => {
   if (!isSupabaseConfigured()) return res.status(503).json({ error: "Device registration is temporarily unavailable." });
   const deviceId = cleanText(req.body?.deviceId, 120);
@@ -42,9 +48,7 @@ router.post("/register", async (req, res) => {
   }
   const { data, error, status } = result;
   if (error) {
-    const databaseCode = /^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(error.code) ? error.code : null;
-    const code = databaseCode ?? (status ? `HTTP_${status}` : "SUPABASE_REQUEST_FAILED");
-    console.error("[VoiceCall] device registration persistence failed", { code, status });
+    logPersistenceError("device registration", { error, status });
     return res.status(500).json({ error: "Unable to register this device.", code: "registration_persistence_failed" });
   }
   if (!data || data.device_id !== deviceId || data.phone_number_e164 !== phoneNumberE164) {
@@ -64,7 +68,7 @@ router.post("/lookup", async (req, res) => {
   if (!isSupabaseConfigured()) return res.status(503).json({ error: "Device lookup is temporarily unavailable." });
   const phoneNumberE164 = normalizeE164(req.body?.phoneNumber, req.body?.defaultRegion);
   if (!phoneNumberE164) return res.status(400).json({ error: "Invalid phone number." });
-  const { data, error } = await getSupabaseAdmin()
+  const { data, error, status } = await getSupabaseAdmin()
     .from("device_installations")
     .select("id,device_id,platform")
     .eq("phone_number_e164", phoneNumberE164)
@@ -72,7 +76,10 @@ router.post("/lookup", async (req, res) => {
     .order("last_seen_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (error) return res.status(500).json({ error: "Unable to look up this device." });
+  if (error) {
+    logPersistenceError("device lookup", { error, status });
+    return res.status(500).json({ error: "Unable to look up this device." });
+  }
   if (!data) return res.status(200).json({ found: false });
   return res.status(200).json({ found: true, installationId: data.id, deviceId: data.device_id, platform: data.platform });
 });
