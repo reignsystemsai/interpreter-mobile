@@ -1,0 +1,26 @@
+name: Interpreter production media check
+on:
+  push:
+    branches: [codex/interpreter-qa-media]
+permissions:
+  contents: read
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install test fixtures
+        run: |
+          npm install --prefix .qa-deps --no-audit --no-fund @livekit/rtc-node@0.13.33
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg
+          espeak-ng -v en-us -s 150 -w /tmp/caller.wav 'The blue suitcase is on the kitchen table. Please bring it tomorrow morning.'
+          espeak-ng -v es -s 150 -w /tmp/recipient.wav 'La bicicleta roja está junto a la puerta. Nos vemos mañana por la tarde.'
+          for role in caller recipient; do
+            ffmpeg -v error -i "/tmp/$role.wav" -ar 48000 -ac 1 -f s16le "/tmp/$role.pcm"
+          done
+      - name: Verify actual audio across both production call legs
+        run: NODE_PATH="$PWD/.qa-deps/node_modules" timeout 100s node .qa/verify-live.cjs /tmp/caller.pcm /tmp/recipient.pcm
