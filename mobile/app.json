@@ -35,7 +35,7 @@
       "package": "ai.interpreter.mobile",
       "googleServicesFile": "./google-services.json",
       "edgeToEdgeEnabled": true,
-      "versionCode": 21,
+      "versionCode": 22,
       "adaptiveIcon": {
         "foregroundImage": "./assets/interpreter-mark-clean.png",
         "backgroundColor": "#F8FBFF"
