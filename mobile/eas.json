@@ -19,12 +19,14 @@
       }
     },
     "production": {
+      "channel": "production",
       "environment": "production",
       "env": {
         "EXPO_PUBLIC_MVP_DEVICE_PHONE_NUMBER": "+13055189384"
       }
     },
     "android-production-apk": {
+      "channel": "production",
       "distribution": "internal",
       "environment": "production",
       "android": {
