@@ -30,21 +30,25 @@ router.post("/pilot-sessions", async (req, res) => {
   const admin = getSupabaseAdmin();
   if (!admin) return res.status(503).json({ error: "Registration is unavailable." });
 
-  const { data: reserved, error: reservationError } = await admin.rpc("phone_reserve_test_installation", {
+  const reservationArgs = {
     p_app_id: req.phoneAppId,
     p_phone: phone,
     p_email: email,
     p_installation_id: installationId,
-  });
-  if (reservationError) {
-    console.warn("[Phone] Pilot enrollment check failed", { appId: req.phoneAppId, code: reservationError.code });
+  };
+  let reservation = await admin.rpc("phone_reserve_test_installation", reservationArgs);
+  if (reservation.error?.code === "PGRST303") {
+    reservation = await admin.rpc("phone_reserve_test_installation", reservationArgs);
+  }
+  if (reservation.error) {
+    console.warn("[Phone] Pilot enrollment check failed", { appId: req.phoneAppId, code: reservation.error.code });
     return res.status(503).json({ error: "Registration is unavailable." });
   }
-  if (reserved !== true) return res.status(403).json({ error: "Registration is unavailable." });
+  if (reservation.data !== true) return res.status(403).json({ error: "Registration is unavailable." });
 
   // This internal address is never used to send mail. The tester's real
-  // email stays in the private enrollment roster.
-  const installEmail = `${req.phoneAppId}.${installationId.toLowerCase()}@install.invalid`;
+  // email is used only to bind the registration to the installation.
+  const installEmail = `${req.phoneAppId}.${installationId.toLowerCase()}@example.com`;
   const authClient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SECRET_KEY.trim(), {
     auth: { autoRefreshToken: false, persistSession: false },
   });
@@ -66,6 +70,9 @@ router.post("/pilot-sessions", async (req, res) => {
 
   const { session, user } = result.data ?? {};
   if (result.error || !session || user?.app_metadata?.phone_install_app !== req.phoneAppId) {
+    if (result.error) {
+      console.warn("[Phone] Pilot sign-in failed", { appId: req.phoneAppId, code: result.error.code, status: result.error.status });
+    }
     return res.status(403).json({ error: "Registration is unavailable." });
   }
 
