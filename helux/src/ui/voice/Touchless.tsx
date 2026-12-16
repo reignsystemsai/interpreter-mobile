@@ -107,7 +107,8 @@ export function ContactsReel({ rows, counts, speed, category, onCategory, onAdd,
   const theme = useHeluxTheme();
   const sorted = [...rows].filter(r => r.name).sort((a, b) => a.name.localeCompare(b.name));
   const roll = sorted.length > 7;
-  const list = roll ? [...sorted, ...sorted, ...sorted] : sorted;
+  const ADD: ContactRow = { id: '__add__', name: '', phone: '' };
+  const list = roll ? [...sorted, ADD, ...sorted, ADD, ...sorted, ADD] : [...sorted, ADD];
   const scroller = useRef<ScrollView>(null);
   const offset = useRef(0);
   const appear = useAppear();
@@ -121,7 +122,7 @@ export function ContactsReel({ rows, counts, speed, category, onCategory, onAdd,
       const pxs = SPEEDS[speed] ?? 0;
       if (pxs) {
         offset.current += pxs * dt;
-        const cycle = sorted.length * ROW;
+        const cycle = (sorted.length + 1) * ROW; // each pass ends with the Add contact bubble
         if (offset.current >= cycle * 2) offset.current -= cycle;
         scroller.current?.scrollTo({ y: offset.current, animated: false });
       }
@@ -165,7 +166,7 @@ export function ContactsReel({ rows, counts, speed, category, onCategory, onAdd,
     </View>
   </Animated.View>;
 
-  const addBubble = <Pressable key="add" onPress={() => onAdd(category)} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 14 }}>
+  const addBubble = (key: number) => <Pressable key={key} onPress={() => onAdd(category)} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 14 }}>
     <View style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.4)', alignItems: 'center', justifyContent: 'center' }}>
       <Ionicons name="add" size={22} color={ink} />
     </View>
@@ -177,7 +178,7 @@ export function ContactsReel({ rows, counts, speed, category, onCategory, onAdd,
     {header}
     <ScrollView ref={scroller} scrollEnabled={!roll || !speed} showsVerticalScrollIndicator={false} style={{ flex: 1, marginTop: 10 }}
       contentContainerStyle={{ paddingBottom: 110 }}>
-      {list.map((row, i) => <Pressable key={i} onPress={() => onPick(row)}
+      {list.map((row, i) => row.id === '__add__' ? addBubble(i) : <Pressable key={i} onPress={() => onPick(row)}
         style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 14 }}>
         {row.photo
           ? <Image source={{ uri: row.photo }} style={{ width: 44, height: 44, borderRadius: 22 }} />
@@ -190,7 +191,6 @@ export function ContactsReel({ rows, counts, speed, category, onCategory, onAdd,
             {[row.phone, row.tag].filter(Boolean).join('  ·  ')}</Text>}
         </View>
       </Pressable>)}
-      {!roll && addBubble}
     </ScrollView>
   </Animated.View>;
 }
