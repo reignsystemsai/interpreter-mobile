@@ -276,7 +276,8 @@ function HeluxWorkspace({ preferences, update }: {
   // ───────── Contacts, organized: Favorites · Business · Personal · Customers ─────────
   const [book, setBook] = useState<Book>(loadBook);
   const [customers, setCustomers] = useState<{ id: string; name: string; phone: string; ready: boolean }[]>([]);
-  const openContacts = (category: Category = 'favorites', adding = false) => {
+  // No category → the four category boxes. A category (e.g. "business contacts") → straight into it.
+  const openContacts = (category: Category | null = null, adding = false) => {
     tourRun.current++;
     if (preferences.contactsLocked) {
       void LocalAuthentication.authenticateAsync({ promptMessage: 'Unlock your contacts' }).then(result => {
@@ -777,12 +778,14 @@ function HeluxWorkspace({ preferences, update }: {
     {!callOpen && flow?.kind === 'email' && <EmailGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'phone' && <PhoneGlass flow={flow} onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'contacts' && <ContactsReel speed={flow.adding || flow.picked ? 0 : flow.speed} category={flow.category}
-      rows={flow.demo && contacts.contacts.length < 6 ? DEMO_CONTACTS.map((d, i) => ({ id: `demo-${i}`, ...d })) : contactRows(flow.category)}
-      onCategory={category => setFlow(f => f?.kind === 'contacts' ? { ...f, category, picked: undefined } : f)}
-      onAdd={() => setFlow(f => f?.kind === 'contacts' ? { ...f, adding: true } : f)}
+      counts={{ favorites: contactRows('favorites').length, business: contactRows('business').length,
+        personal: contactRows('personal').length, customers: contactRows('customers').length }}
+      rows={flow.demo && contacts.contacts.length < 6 ? DEMO_CONTACTS.map((d, i) => ({ id: `demo-${i}`, ...d })) : flow.category ? contactRows(flow.category) : []}
+      onCategory={category => setFlow(f => f?.kind === 'contacts' ? { ...f, category, picked: undefined, speed: 2 } : f)}
+      onAdd={category => setFlow(f => f?.kind === 'contacts' ? { ...f, adding: true, addTo: category } : f)}
       onPick={row => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: row } : f)}
       onClose={closeFlow} />}
-    {!callOpen && flow?.kind === 'contacts' && flow.adding && <AddContactGlass initial={flow.category}
+    {!callOpen && flow?.kind === 'contacts' && flow.adding && <AddContactGlass initial={flow.addTo ?? flow.category ?? 'favorites'}
       phoneContacts={contacts.contacts.filter(c => c.phoneNumbers[0]).map(c => ({ id: c.id, name: c.displayName, phone: c.phoneNumbers[0]!.value }))}
       onPlace={(row, category) => {
         try { setBook(current => place(current, row.id, category)); } catch (problem) { report(problem); }
@@ -798,7 +801,7 @@ function HeluxWorkspace({ preferences, update }: {
       }} />}
     {!callOpen && flow?.kind === 'contacts' && flow.picked && <ContactCard row={flow.picked}
       category={flow.picked.id.startsWith('prephub-') ? 'customers' : flow.picked.id.startsWith('helux-')
-        ? book.own.find(c => c.id === flow.picked!.id)?.category ?? 'personal' : categoryOf(flow.picked.id) ?? flow.category}
+        ? book.own.find(c => c.id === flow.picked!.id)?.category ?? 'personal' : categoryOf(flow.picked.id) ?? flow.category ?? 'personal'}
       onClose={() => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: undefined } : f)}
       onCall={() => { const row = flow.picked!; closeFlow(); dial(row.phone, 'voice', row.name); }}
       onText={() => { const row = flow.picked!; setFlow({ kind: 'text', step: 'chat', to: { name: row.name, phone: row.phone }, body: '', live: '' }); }}
@@ -822,8 +825,8 @@ function HeluxWorkspace({ preferences, update }: {
       <Action onPress={() => navigate('recents')}>Recents</Action>
       <Action onPress={() => navigate('keypad')}>Keypad</Action>
       <Action onPress={() => navigate('settings')}>Settings</Action>
-      <Action onPress={() => { close(); openContacts('favorites'); }}>Contacts</Action>
-      <Action onPress={() => { close(); openContacts(flowRef.current?.kind === 'contacts' ? flowRef.current.category : 'favorites', true); }}>Add contact</Action>
+      <Action onPress={() => { close(); openContacts(); }}>Contacts</Action>
+      <Action onPress={() => { close(); openContacts(flowRef.current?.kind === 'contacts' ? flowRef.current.category ?? 'favorites' : 'favorites', true); }}>Add contact</Action>
       <Action disabled={!canCall || !keypad.number} onPress={() => setPane('dial')}>Video or translator call</Action>
       <Action onPress={listen}>Speak a command</Action>
       <Action onPress={() => setPane('tutorial')}>Commands</Action>

@@ -57,8 +57,8 @@ export type TextFlow = { kind: 'text'; step: 'to' | 'body' | 'confirm' | 'sent' 
 export type EmailFlow = { kind: 'email'; step: 'to' | 'subject' | 'body' | 'confirm' | 'sent'; to: string; subject: string;
   body: string; live: string; status?: string };
 export type PhoneFlow = { kind: 'phone'; live: string; status?: string };
-export type ContactsFlow = { kind: 'contacts'; speed: 0 | 1 | 2 | 3; demo?: boolean; category: Category;
-  adding?: boolean; picked?: ContactRow };
+export type ContactsFlow = { kind: 'contacts'; speed: 0 | 1 | 2 | 3; demo?: boolean; category: Category | null;
+  adding?: boolean; addTo?: Category; picked?: ContactRow };
 export type Flow = TextFlow | EmailFlow | PhoneFlow | ContactsFlow;
 
 export function TextGlass({ flow, onClose }: { flow: TextFlow; onClose: () => void }) {
@@ -96,13 +96,13 @@ function initials(name: string) {
 export type ContactRow = { id: string; name: string; phone: string; photo?: string; tag?: string };
 
 /**
- * Contacts, organized: Favorites · Business · Personal · Customers across the top, "+" to add someone
- * straight into the right place, and the list rolling by underneath like any phone's contacts.
- * Voice: "business contacts", "stop", "slow down", "speed it up", "call <name>".
+ * Contacts open on four category boxes — Favorites, Business, Personal, Customers — each with ＋ (add someone
+ * straight into it) and ⌄ (open it). Opening one blurs the screen and shows only that section, rolling when it's
+ * long. No divider lines; the list always ends with one empty "Add contact" bubble.
  */
-export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick, onClose }: {
-  rows: ContactRow[]; speed: number; category: Category;
-  onCategory: (c: Category) => void; onAdd: () => void; onPick: (row: ContactRow) => void; onClose: () => void;
+export function ContactsReel({ rows, counts, speed, category, onCategory, onAdd, onPick, onClose }: {
+  rows: ContactRow[]; counts: Record<Category, number>; speed: number; category: Category | null;
+  onCategory: (c: Category | null) => void; onAdd: (c: Category) => void; onPick: (row: ContactRow) => void; onClose: () => void;
 }) {
   const theme = useHeluxTheme();
   const sorted = [...rows].filter(r => r.name).sort((a, b) => a.name.localeCompare(b.name));
@@ -114,7 +114,7 @@ export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick,
 
   useEffect(() => { offset.current = 0; scroller.current?.scrollTo({ y: 0, animated: false }); }, [category]);
   useEffect(() => {
-    if (!roll) return;
+    if (!roll || !category) return;
     let frame = 0; let last = Date.now();
     const loop = () => {
       const now = Date.now(); const dt = Math.min(.05, (now - last) / 1000); last = now;
@@ -129,30 +129,54 @@ export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick,
     };
     frame = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(frame);
-  }, [speed, sorted.length, roll]);
+  }, [speed, sorted.length, roll, category]);
+
+  const label = CATEGORIES.find(c => c.key === category)?.label ?? 'Contacts';
+  const header = <View style={{ marginTop: 62, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center' }}>
+    {category && <Pressable accessibilityRole="button" accessibilityLabel="Back to categories" onPress={() => onCategory(null)} hitSlop={10} style={{ paddingRight: 6 }}>
+      <Ionicons name="chevron-back" size={26} color={ink} />
+    </Pressable>}
+    <Text style={{ flex: 1, fontFamily: 'SpaceGroteskSemibold', fontSize: 34, color: ink }}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel="Close contacts" onPress={onClose} hitSlop={10} style={{ padding: 6 }}>
+      <Ionicons name="close" size={26} color="rgba(255,255,255,0.7)" />
+    </Pressable>
+  </View>;
+
+  // Landing: the four category boxes.
+  if (!category) return <Animated.View style={[StyleSheet.absoluteFill, appear]}>
+    <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
+    {header}
+    <View style={{ flex: 1, paddingHorizontal: 18, paddingTop: 22, paddingBottom: 120, gap: 14 }}>
+      {CATEGORIES.map(c => <Pressable key={c.key} onPress={() => onCategory(c.key)} accessibilityRole="button" accessibilityLabel={`Open ${c.label}`}
+        style={({ pressed }) => ({ flex: 1, maxHeight: 132, borderRadius: 26, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center',
+          backgroundColor: pressed ? `rgba(${theme.rgb},0.22)` : 'rgba(255,255,255,0.06)' })}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontFamily: 'SpaceGroteskSemibold', fontSize: 26, color: ink }}>{c.label}</Text>
+          <Text style={{ fontFamily: 'InterRegular', fontSize: 13, color: soft, marginTop: 2 }}>
+            {counts[c.key] ? `${counts[c.key]} ${counts[c.key] === 1 ? 'person' : 'people'}` : 'No one yet'}</Text>
+        </View>
+        <Pressable onPress={() => onAdd(c.key)} hitSlop={10} style={{ padding: 8 }} accessibilityLabel={`Add to ${c.label}`}>
+          <Ionicons name="add" size={28} color={ink} />
+        </Pressable>
+        <Pressable onPress={() => onCategory(c.key)} hitSlop={10} style={{ padding: 8 }} accessibilityLabel={`Open ${c.label}`}>
+          <Ionicons name="chevron-down" size={24} color={soft} />
+        </Pressable>
+      </Pressable>)}
+    </View>
+  </Animated.View>;
+
+  const addBubble = <Pressable key="add" onPress={() => onAdd(category)} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 14 }}>
+    <View style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.4)', alignItems: 'center', justifyContent: 'center' }}>
+      <Ionicons name="add" size={22} color={ink} />
+    </View>
+    <Text style={{ fontFamily: 'InterRegular', fontSize: 16, color: soft }}>Add contact</Text>
+  </Pressable>;
 
   return <Animated.View style={[StyleSheet.absoluteFill, appear]}>
     <BlurView intensity={42} tint="dark" style={StyleSheet.absoluteFill} />
-    <View style={{ marginTop: 62, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center' }}>
-      <Text style={{ flex: 1, fontFamily: 'SpaceGroteskSemibold', fontSize: 34, color: ink }}>Contacts</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close contacts" onPress={onClose} hitSlop={10} style={{ padding: 6, marginLeft: 4 }}>
-        <Ionicons name="close" size={26} color="rgba(255,255,255,0.7)" />
-      </Pressable>
-    </View>
-    <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, marginTop: 14, marginBottom: 8 }}>
-      {CATEGORIES.map(c => {
-        const on = c.key === category;
-        // No pills — the categories float; the one you're in is bright with a thin line under it.
-        return <Pressable key={c.key} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => onCategory(c.key)}
-          style={{ flex: 1, height: 36, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontFamily: on ? 'InterSemibold' : 'InterRegular', fontSize: 14, color: on ? ink : faint }}>{c.label}</Text>
-          {on && <View style={{ marginTop: 4, width: 18, height: 2, borderRadius: 1, backgroundColor: theme.light }} />}
-        </Pressable>;
-      })}
-    </View>
-    <ScrollView ref={scroller} scrollEnabled={!roll || !speed} showsVerticalScrollIndicator={false} style={{ flex: 1 }}
+    {header}
+    <ScrollView ref={scroller} scrollEnabled={!roll || !speed} showsVerticalScrollIndicator={false} style={{ flex: 1, marginTop: 10 }}
       contentContainerStyle={{ paddingBottom: 110 }}>
-      {!sorted.length && <Text style={[g.say, { marginTop: 40 }]}>No one in {CATEGORIES.find(c => c.key === category)?.label} yet.{'\n'}Say “add a contact”, or use the plus.</Text>}
       {list.map((row, i) => <Pressable key={i} onPress={() => onPick(row)}
         style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 14 }}>
         {row.photo
@@ -160,12 +184,13 @@ export function ContactsReel({ rows, speed, category, onCategory, onAdd, onPick,
           : <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: `rgba(${theme.rgb},0.35)`, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ fontFamily: 'InterSemibold', fontSize: 16, color: ink }}>{initials(row.name)}</Text>
           </View>}
-        <View style={{ flex: 1, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,0.12)', height: ROW, justifyContent: 'center' }}>
+        <View style={{ flex: 1, justifyContent: 'center' }}>
           <Text style={{ fontFamily: 'InterSemibold', fontSize: 17, color: ink }} numberOfLines={1}>{row.name}</Text>
           {!!(row.phone || row.tag) && <Text style={{ fontFamily: 'InterRegular', fontSize: 13, color: soft }} numberOfLines={1}>
             {[row.phone, row.tag].filter(Boolean).join('  ·  ')}</Text>}
         </View>
       </Pressable>)}
+      {!roll && addBubble}
     </ScrollView>
   </Animated.View>;
 }
