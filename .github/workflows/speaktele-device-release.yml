@@ -36,10 +36,10 @@ jobs:
       - name: Verify SpeakTele build target
         run: |
           node -e 'const { expo } = require("./app.json"); if (expo.owner !== "reignai" || expo.slug !== "speaktele" || expo.extra.eas.projectId !== "d48f551e-34c4-436d-8cca-17a49930647a" || expo.ios.bundleIdentifier !== "com.speakapp.speaktest" || expo.android.package !== "com.speakapp.speaktest" || expo.ios.buildNumber !== "22" || require("./eas.json").submit.production.ios.ascAppId !== "6799771478") process.exit(1)'
-      - name: Install and typecheck mobile app
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm typecheck
+      - name: Install mobile dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck mobile app
+        run: pnpm typecheck
       - name: Set up EAS
         uses: expo/expo-github-action@v8
         with:
