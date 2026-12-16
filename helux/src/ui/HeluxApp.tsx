@@ -804,7 +804,13 @@ function HeluxWorkspace({ preferences, update }: {
   const onMute = () => run(() => controller.toggleMute());
   const onSpeaker = () => run(() => controller.toggleSpeaker());
   const translateDisabled = switchStage !== 'idle';
-  const openMenu = () => setPane('menu');
+  // Which plus menu to show: the screen you're on decides.
+  const [menuKind, setMenuKind] = useState<'home' | 'text' | 'categories' | 'commands'>('home');
+  const openMenu = () => {
+    setMenuKind(paneRef.current === 'tutorial' ? 'commands' : flowRef.current?.kind === 'text' ? 'text'
+      : flowRef.current?.kind === 'contacts' ? 'categories' : 'home');
+    setPane('menu');
+  };
   const close = () => setPane(null);
   const addContact = () => run(async () => {
     const number = dialingNumber(keypad.number);
@@ -966,21 +972,34 @@ function HeluxWorkspace({ preferences, update }: {
     </Sheet>}
     {/* The plus is the way around the phone: same spot, on top of every screen. */}
     {!callOpen && <HeluxPlus onPress={openMenu} />}
-    {pane === 'menu' && <Sheet title="Helux" onClose={close}>
-      <Action onPress={() => navigate('home')}>Home</Action>
-      <Action onPress={() => navigate('agents')}>Calls · Texts · Email</Action>
-      <Action onPress={() => navigate('recents')}>Recents</Action>
-      <Action onPress={() => navigate('keypad')}>Keypad</Action>
-      <Action onPress={() => navigate('settings')}>Settings</Action>
-      <Action onPress={() => { close(); openContacts(); }}>Categories</Action>
-      <Action onPress={() => { setVanish(v => !v); close(); }}>{vanish ? 'Disappearing mode: on — turn off' : 'Disappearing mode'}</Action>
-      <Action onPress={() => { close(); openContacts(flowRef.current?.kind === 'contacts' ? flowRef.current.category ?? 'favorites' : 'favorites', true); }}>Add contact</Action>
-      <Action disabled={!canCall || !keypad.number} onPress={() => setPane('dial')}>Video or translator call</Action>
-      <Action onPress={listen}>Speak a command</Action>
-      <Action onPress={() => setPane('tutorial')}>Commands</Action>
-      <Action onPress={() => setPane('sounds')}>Sounds</Action>
-      <Action onPress={() => setPane('clock')}>Clock & alarms</Action>
-      <Action onPress={() => { close(); setSearching(true); }}>Search messages</Action>
+    {/* The plus menu changes with the screen you're on; Home is always first. */}
+    {pane === 'menu' && <Sheet title={menuKind === 'text' ? 'Texts' : menuKind === 'categories' ? 'Categories' : menuKind === 'commands' ? 'Command center' : 'Helux'} onClose={close}>
+      <Action onPress={() => { close(); setVanish(false); closeFlow(); setPlaces(null); navigate('home'); }}>Home</Action>
+      {menuKind === 'text' && <>
+        <Action onPress={() => { setVanish(v => !v); close(); }}>{vanish ? 'Disappearing mode: on — turn off' : 'Disappear — my messages'}</Action>
+        <Action onPress={() => { close(); setSearching(true); }}>Search messages</Action>
+        <Action onPress={() => { close(); void helpReply(true); }}>Help me respond</Action>
+        <Action onPress={() => { close(); toggleVoiceMode(); }}>{voiceMode ? 'Text mode: on — turn off' : 'Helux text mode'}</Action>
+      </>}
+      {menuKind === 'categories' && <>
+        <Action disabled={!canCall || !keypad.number} onPress={() => setPane('dial')}>Translator call</Action>
+        <Action onPress={() => { close(); openContacts(flowRef.current?.kind === 'contacts' ? flowRef.current.category ?? 'favorites' : 'favorites', true); }}>Add contact</Action>
+      </>}
+      {menuKind === 'commands' && <>
+        <Action onPress={() => setPane('tutorial')}>Make your own command</Action>
+      </>}
+      {menuKind === 'home' && <>
+        <Action onPress={() => { close(); openContacts(); }}>Categories</Action>
+        <Action onPress={() => navigate('agents')}>Calls · Texts · Email</Action>
+        <Action onPress={() => navigate('recents')}>Recents</Action>
+        <Action onPress={() => navigate('keypad')}>Keypad</Action>
+        <Action onPress={() => setPane('tutorial')}>Commands</Action>
+        <Action onPress={() => { close(); setSearching(true); }}>Search messages</Action>
+        <Action onPress={listen}>Speak a command</Action>
+        <Action onPress={() => navigate('settings')}>Settings</Action>
+        <Action onPress={() => setPane('sounds')}>Sounds</Action>
+        <Action onPress={() => setPane('clock')}>Clock & alarms</Action>
+      </>}
     </Sheet>}
     {pane === 'clock' && <Sheet title="Clock & alarms" onClose={close}><ClockPanel preferences={preferences}
       update={changes => { try { update(changes); tap(); } catch (problem) { report(problem); } }} report={report} /></Sheet>}
