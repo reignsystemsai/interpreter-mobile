@@ -32,6 +32,7 @@ import { GlassChat, type GlassChatHandle } from './voice/GlassChat';
 import { HeluxPlus } from './voice/HeluxPlus';
 import { SearchGlass } from './voice/SearchGlass';
 import { HelpGlass, type Helping } from './voice/HelpGlass';
+import { CommandsGlass } from './voice/CommandsGlass';
 import { COMMANDS } from './voice/commands';
 import { AI_NOTICE } from './voice/aiNotice';
 import * as LocalAuthentication from 'expo-local-authentication';
@@ -99,6 +100,11 @@ function HeluxWorkspace({ preferences, update }: {
   const inFlight = useRef(false);
   const [tab, setTab] = useState<Tab>('home');
   const [pane, setPane] = useState<Pane | null>(null);
+  const paneRef = useRef<Pane | null>(null);
+  paneRef.current = pane;
+  // Commands list: drifts up on its own; "slower", "faster", "stop" by voice.
+  const [cmdSpeed, setCmdSpeed] = useState<0 | 1 | 2 | 3>(1);
+  useEffect(() => { if (pane === 'tutorial') setCmdSpeed(1); }, [pane]);
   const [details, setDetails] = useState<Record<string, CallDetail>>({});
   const lastCall = useRef<{ id: string; media: CallDetail['media']; connectedAt: number | null } | null>(null);
   const [photos, setPhotos] = useState<Record<string, string>>({});
@@ -764,10 +770,11 @@ function HeluxWorkspace({ preferences, update }: {
       case 'contacts': openContacts(); return;
       case 'addContact': openContacts(undefined, true); return;
       case 'stop':
+        if (paneRef.current === 'tutorial') { setCmdSpeed(0); return; }
         if (flowRef.current?.kind === 'contacts') { setFlow(f => f?.kind === 'contacts' ? { ...f, speed: 0 } : f); return; }
         reading.current++; dialQueue.current = []; voiceOutput.stop(); return;
-      case 'slower': setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed <= 1 ? 1 : (f.speed - 1) as 1 | 2 } : f); return;
-      case 'faster': setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed >= 3 ? 3 : (f.speed + 1) as 2 | 3 } : f); return;
+      case 'slower': if (paneRef.current === 'tutorial') { setCmdSpeed(c => (c <= 1 ? 1 : c - 1) as 1 | 2); return; } setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed <= 1 ? 1 : (f.speed - 1) as 1 | 2 } : f); return;
+      case 'faster': if (paneRef.current === 'tutorial') { setCmdSpeed(c => (c >= 3 ? 3 : c + 1) as 2 | 3); return; } setFlow(f => f?.kind === 'contacts' ? { ...f, speed: f.speed >= 3 ? 3 : (f.speed + 1) as 2 | 3 } : f); return;
       case 'home': setPlaces(null); tourRun.current++; askingTour.current = false; voiceOutput.stop(); closeFlow(); navigate('home'); return;
       case 'answer': if (incoming) run(() => controller.acceptCall()); return;
       case 'decline': if (incoming) run(() => controller.declineCall()); return;
@@ -1022,23 +1029,9 @@ function HeluxWorkspace({ preferences, update }: {
         try { update({ language: value }); close(); } catch (problem) { report(problem); }
       }}>{languageLabel(value)}{language === value ? ' ✓' : ''}</Action>)}</ScrollView>
     </Sheet>}
-    {pane === 'tutorial' && <Sheet title="Commands" onClose={close}>
-      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
-        <Copy color={muted} style={{ marginBottom: 12 }}>Helux works by voice. Say any of these — no taps needed.</Copy>
-        {COMMANDS.map(section => <View key={section.group} style={{ marginBottom: 16 }}>
-          <Copy title size={13} color="#8D96AB" style={{ letterSpacing: 2, marginBottom: 6 }}>{section.group.toUpperCase()}</Copy>
-          {section.items.map(([say, does]) => <View key={say} style={{ paddingVertical: 6 }}>
-            <Copy medium>{say}</Copy><Copy size={13} color={muted}>{does}</Copy>
-          </View>)}
-        </View>)}
-        <Action disabled={busy} onPress={() => run(async () => {
-        if (!preferences.voiceCommands) await enableVoiceCommands();
-        update({ voiceCommands: !preferences.voiceCommands });
-        close();
-      })}>{preferences.voiceCommands ? 'Turn off voice commands' : 'Enable on-device voice commands'}</Action>
-        <Action onPress={() => Alert.alert('Helux AI notice', AI_NOTICE)}>AI notice</Action>
-      </ScrollView>
-    </Sheet>}
+    {pane === 'tutorial' && <CommandsGlass speed={cmdSpeed} onSpeed={setCmdSpeed} onClose={close} voiceOn={preferences.voiceCommands}
+      onVoice={() => run(async () => { if (!preferences.voiceCommands) await enableVoiceCommands(); update({ voiceCommands: !preferences.voiceCommands }); })}
+      onNotice={() => Alert.alert('Helux AI notice', AI_NOTICE)} />}
     {pane === 'profile' && profile && <Sheet title="Preferred name" onClose={close}>
       <TextInput value={nickname} onChangeText={setNickname} accessibilityLabel="Preferred name"
         placeholder={profile.firstName} placeholderTextColor={muted} maxLength={48}

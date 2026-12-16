@@ -1,3 +1,4 @@
+import { myCommandFor } from '../voice/myCommands';
 import { requireOptionalNativeModule } from 'expo';
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -81,7 +82,10 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
         if (!isFinal) return;
         const raw = results[0]?.transcript.trim() ?? '';
         const woke = /^(hey\s+)?(helux|helix|he\s?lux|he\s?lix)[,.!\s]+\S/i.test(raw);
-        const original = raw.replace(/^(hey\s+)?(helux|helix|he\s?lux|he\s?lix)[,.!\s]+/i, '');
+        let original = raw.replace(/^(hey\s+)?(helux|helix|he\s?lux|he\s?lix)[,.!\s]+/i, '');
+        // Your own commands ("When I say ___, Helux does ___") turn into the command they stand for.
+        const yours = mode === 'always' || mode === 'menu' ? myCommandFor(original) : undefined;
+        if (yours) original = yours;
         const text = original.toLowerCase().replace(/[.!?]+$/, '');
         if (mode === 'name' && original) {
           handled = true;
@@ -107,7 +111,7 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
             [/^(phone|call|make a call)$/, 'phone'],
             [/^(text|send a text|new text|message)$/, 'compose'],
             [/^(e-?mail|send an e-?mail|new e-?mail)$/, 'email'],
-            [/^(contacts?|show (me )?my contacts)$/, 'contacts'],
+            [/^(contacts?|categories|show (me )?my (contacts|categories))$/, 'contacts'],
             [/^(stop|hold|hold on|wait)$/, 'stop'],
             [/^(slow down|slower|go slower|slow it down)$/, 'slower'],
             [/^(speed it up|speed up|faster|go faster)$/, 'faster'],
