@@ -1,13 +1,10 @@
 import { AudioSession } from '@livekit/react-native';
 import { AudioPresets, Room, RoomEvent, Track, type VideoTrack } from 'livekit-client';
-import { Alert, AppState, PermissionsAndroid, Platform } from 'react-native';
+import { Alert, PermissionsAndroid, Platform } from 'react-native';
 import InCallManager from 'react-native-incall-manager';
 
 import { authenticatedRequest } from '../../services/api';
-import {
-  cancelIncomingCallNotification, prepareActiveCallMicrophone, releaseIncomingCallLockScreen,
-  shouldHandleIncomingCallInApp, startActiveCall, stopActiveCall,
-} from './IncomingCallNative';
+import { cancelIncomingCallNotification, releaseIncomingCallLockScreen } from './IncomingCallNative';
 import { supabase } from '../../services/supabase';
 import { recordRecentCall, requestPhoneOpen } from '../phone/PhoneActivityStore';
 import { ensureCallableIdentity, getLocalCallableIdentity, normalizePhone } from './CallableIdentity';
@@ -100,16 +97,9 @@ class SpeakCallService {
       }
       if (!watching) this.identityRetry = setTimeout(() => void start(), 1_000);
     };
-    const app = Platform.OS === 'android' ? AppState.addEventListener('change', (state) => {
-      if (state !== 'active' || !this.incomingChannel) return;
-      void getLocalCallableIdentity().then((identity) => {
-        if (active && identity) return this.checkIncoming(identity.deviceId);
-      });
-    }) : undefined;
     void start();
     return () => {
       active = false;
-      app?.remove();
       if (this.identityRetry) clearTimeout(this.identityRetry);
       this.identityRetry = null;
       this.stopIncomingChannel();
@@ -119,22 +109,17 @@ class SpeakCallService {
   private async watchIncoming() {
     const identity = await getLocalCallableIdentity();
     if (!identity) return false;
-    await this.checkIncoming(identity.deviceId);
+    const recentCallCutoff = new Date(Date.now() - 90_000).toISOString();
+    const { data: existingCalls } = await supabase.from('app_calls').select('id, caller_device_id, recipient_device_id, status').eq('recipient_device_id', identity.deviceId).eq('status', 'ringing').gte('created_at', recentCallCutoff).order('created_at', { ascending: false }).limit(1);
+    const existing = existingCalls?.[0] as AppCall | undefined;
+    if (existing) await this.receiveIncoming(existing);
     this.incomingChannel = supabase.channel(`incoming-calls-${identity.deviceId}`).on('postgres_changes', { event: 'INSERT', filter: `recipient_device_id=eq.${identity.deviceId}`, schema: 'public', table: 'app_calls' }, (payload) => void this.receiveIncoming(payload.new as AppCall)).subscribe();
     return true;
   }
 
-  private async checkIncoming(deviceId: string) {
-    if (!shouldHandleIncomingCallInApp()) return;
-    const recentCallCutoff = new Date(Date.now() - 90_000).toISOString();
-    const { data: existingCalls } = await supabase.from('app_calls').select('id, caller_device_id, recipient_device_id, status').eq('recipient_device_id', deviceId).eq('status', 'ringing').gte('created_at', recentCallCutoff).order('created_at', { ascending: false }).limit(1);
-    const existing = existingCalls?.[0] as AppCall | undefined;
-    if (existing) await this.receiveIncoming(existing);
-  }
-
   private async receiveIncoming(call: AppCall, playRingtone = true) {
     await this.waitForCleanup();
-    if (this.state.status !== 'idle' || call.status !== 'ringing' || (playRingtone && !shouldHandleIncomingCallInApp())) return;
+    if (this.state.status !== 'idle' || call.status !== 'ringing') return;
     cancelIncomingCallNotification(call.id);
     if (playRingtone) {
       InCallManager.start({ media: 'audio' });
@@ -177,10 +162,8 @@ class SpeakCallService {
     try {
       await this.connectSpeakRoom(callId, 'recipient', this.state.remoteLabel);
     } catch (connectError) {
-      if (this.state.callId === callId && this.getState().status !== 'ended') {
-        await this.closeFailedCall(callId);
-        throw connectError;
-      }
+      await this.closeFailedCall(callId);
+      throw connectError;
     }
   }
 
@@ -217,7 +200,6 @@ class SpeakCallService {
       p_device_id: identity.deviceId,
     });
     if (error || !data?.server_url || !data?.participant_token) throw new Error(`CALL TOKEN\n${error?.message || 'LiveKit token could not be issued.'}`);
-    if (this.state.callId !== callId || this.state.status !== 'connecting') return;
     const room = new Room({ audioCaptureDefaults: AUDIO, publishDefaults: { audioPreset: AudioPresets.music, dtx: true, red: true } });
     this.room = room;
     InCallManager.stopRingback();
@@ -231,10 +213,6 @@ class SpeakCallService {
     room.on(RoomEvent.Reconnecting, () => this.set({ status: 'reconnecting' }));
     room.on(RoomEvent.Reconnected, () => this.set({ status: 'connected' }));
     room.on(RoomEvent.Disconnected, () => void this.endCall());
-    await prepareActiveCallMicrophone();
-    if (this.room !== room) return;
-    await startActiveCall(callId);
-    if (this.room !== room) return;
     try {
       await room.connect(data.server_url, data.participant_token);
     } catch (roomError) {
@@ -248,7 +226,7 @@ class SpeakCallService {
     }
     InCallManager.stopRingback();
     InCallManager.stopRingtone();
-    if (this.room === room) this.set({ connectedAt: Date.now(), status: 'connected' });
+    this.set({ connectedAt: Date.now(), status: 'connected' });
   }
 
   async toggleMute() {
@@ -354,7 +332,6 @@ class SpeakCallService {
     InCallManager.stopRingback();
     this.set({ status: 'connecting' });
     void this.connectSpeakRoom(callId, 'caller', remoteLabel).catch(async (error) => {
-      if (this.state.callId !== callId || this.state.status === 'ended') return;
       await this.closeFailedCall(callId);
       Alert.alert('Unable to connect', error instanceof Error ? error.message : 'The LiveKit room could not be joined.');
     });
@@ -404,7 +381,6 @@ class SpeakCallService {
   private async finish() {
     if (this.cleanupPromise) return this.cleanupPromise;
     const room = this.room;
-    if (this.state.callId) stopActiveCall(this.state.callId);
     const completedCall = this.state.callId ? {
       callId: this.state.callId,
       kind: this.state.role === 'caller' ? 'outgoing' as const : this.state.status === 'ringing' ? 'missed' as const : 'incoming' as const,
