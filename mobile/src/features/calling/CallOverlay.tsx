@@ -5,6 +5,7 @@ import Svg, { Circle, Line, Path, Polyline, Rect } from 'react-native-svg';
 
 import { CallService, type CallMessage, type CallState } from './CallService';
 import { ClassicTranslationSwitch } from './ClassicTranslationSwitch';
+import { startAndroidCallNotifications } from './AndroidCallNotifications';
 import { TranslatorCallService } from './TranslatorCallService';
 import { TranslationSwitchConsent, TranslationSwitchPanel } from './TranslationSwitchPanel';
 
@@ -154,7 +155,8 @@ export function CallOverlay() {
   useEffect(() => {
     const stopClassic = CallService.startPolling();
     const stopTranslator = TranslatorCallService.startPolling(ClassicTranslationSwitch.isPreparing);
-    return () => { stopClassic(); stopTranslator(); };
+    const stopAndroidNotifications = startAndroidCallNotifications(ClassicTranslationSwitch.isPreparing);
+    return () => { stopClassic(); stopTranslator(); stopAndroidNotifications?.(); };
   }, []);
   useEffect(() => {
     if (classicRoom && classicCallId) return ClassicTranslationSwitch.bind(classicRoom, classicCallId);

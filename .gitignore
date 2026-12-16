@@ -12,3 +12,5 @@ web-build/
 .env
 .env.*
 !.env.example
+
+/mobile/google-services.json

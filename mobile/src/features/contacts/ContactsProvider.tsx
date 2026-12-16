@@ -1,5 +1,6 @@
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import * as Contacts from 'expo-contacts';
+import { AppState, Platform } from 'react-native';
 
 export type ContactValue = { countryCode?: string; label: string; value: string };
 export type InterpreterContact = {
@@ -70,13 +71,25 @@ export function ContactsProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
-    void Contacts.getPermissionsAsync().then((result) => {
-      if (!active) return;
-      const next = result.status === 'granted' ? 'granted' : result.canAskAgain ? 'undetermined' : 'blocked';
-      setPermission(next);
-      if (result.status === 'granted') void loadDeviceContacts();
-    }).catch(() => active && setPermission('undetermined'));
-    return () => { active = false; };
+    let revision = 0;
+    const checkPermission = async () => {
+      const check = ++revision;
+      try {
+        const result = await Contacts.getPermissionsAsync();
+        if (!active || check !== revision) return;
+        const next = result.status === 'granted' ? 'granted' : result.canAskAgain ? 'undetermined' : 'blocked';
+        setPermission(next);
+        if (next === 'granted') await loadDeviceContacts();
+        else setContacts([]);
+      } catch {
+        if (active && check === revision) setPermission('undetermined');
+      }
+    };
+    void checkPermission();
+    const subscription = Platform.OS === 'android' ? AppState.addEventListener('change', (state) => {
+      if (state === 'active') void checkPermission();
+    }) : null;
+    return () => { active = false; subscription?.remove(); };
   }, [loadDeviceContacts]);
 
   const value = useMemo<ContactsContextValue>(() => ({

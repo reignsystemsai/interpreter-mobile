@@ -169,7 +169,7 @@ class ClassicTranslationSwitchController {
       if (!identity || identity.deviceId !== attempt.deviceId || !choices) throw new Error('Classic Call identity changed.');
       const state = CallService.getState();
       const call = await requestTranslatorCall(identity.deviceId, identity.displayName, attempt.peer, state.remoteLabel,
-        choices.callerLanguage, choices.recipientLanguage, choices.callerVoice, choices.recipientVoice);
+        choices.callerLanguage, choices.recipientLanguage, choices.callerVoice, choices.recipientVoice, true);
       attempt.translatorId = call.id;
       attempt.ownsTranslatorCall = true;
       if (this.attempt !== attempt) { await this.closeTranslator(attempt); return; }
