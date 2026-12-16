@@ -4,7 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import type { CallDetail, Preferences } from './PhoneTabs';
 
 const defaults: Preferences = {
-  color: 'blue', openingSound: true, haptics: true, voiceCommands: false, preferredName: '', language: 'Spanish',
+  color: 'blue', openingSound: true, haptics: true, voiceCommands: true, preferredName: '', language: 'Spanish', toured: false,
 };
 
 function preferenceFile() {
@@ -23,9 +23,10 @@ export function loadPreferences(): Preferences {
       color: value.color === 'red' ? 'red' : defaults.color,
       openingSound: typeof value.openingSound === 'boolean' ? value.openingSound : defaults.openingSound,
       haptics: typeof value.haptics === 'boolean' ? value.haptics : defaults.haptics,
-      voiceCommands: value.voiceCommands === true,
+      voiceCommands: typeof value.voiceCommands === 'boolean' ? value.voiceCommands : defaults.voiceCommands,
       language: value.language && CALL_LANGUAGES.includes(value.language) ? value.language : defaults.language,
       preferredName: '',
+      toured: value.toured === true,
     };
   } catch {
     return defaults;

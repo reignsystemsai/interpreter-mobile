@@ -17,10 +17,12 @@ export function HomeScreen({ intro, mic, speaking, level, onListen, onAgents, on
     big: 1.8, label: red ? 'HELUX' : 'H', fontPx: red ? 205 : 560, square: !red,
     intro, talking: mic || speaking, level,
   }}>
-    <View style={[styles.center, { bottom: bottom(76), flexDirection: 'row', gap: 28 }]}>
-      <TileButton icon="grid-outline" size={48} label="Agents" onPress={onAgents} />
-      <TileButton icon="mic-outline" size={62} label={mic ? 'Listening' : 'Speak'} selected={mic} onPress={onListen} />
-      <TileButton icon="add" size={48} label="Menu" onPress={onMenu} />
+    <View style={[styles.center, { bottom: bottom(76) }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Open Helux menu" onPress={onMenu} hitSlop={16}
+        style={({ pressed }) => ({ padding: 6, opacity: pressed ? .6 : 1 })}>
+        <Ionicons name="add" size={36} color="rgba(255,255,255,0.88)"
+          style={{ textShadowColor: 'rgba(255,255,255,0.3)', textShadowRadius: 4 }} />
+      </Pressable>
     </View>
   </Backdrop>;
 }

@@ -14,6 +14,8 @@ export type Preferences = {
   voiceCommands: boolean;
   preferredName: string;
   language: CallLanguage;
+  /** Helux has given his first-open greeting ("My name is Helux. Is it okay if I show you around?"). */
+  toured: boolean;
 };
 
 type TabProps = { openMenu: () => void; listening: boolean };

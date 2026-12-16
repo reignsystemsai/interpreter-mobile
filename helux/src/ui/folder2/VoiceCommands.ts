@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { ExpoSpeechRecognitionModule as Speech } from 'expo-speech-recognition';
 
-type Command = 'answer' | 'decline' | 'recents' | 'keypad' | 'settings' | 'agents';
+type Command = 'answer' | 'decline' | 'yes' | 'no' | 'home' | 'recents' | 'keypad' | 'settings' | 'agents';
 
 function speechModule(): typeof Speech | undefined {
   if (!requireOptionalNativeModule('ExpoSpeechRecognition')) return;
@@ -16,7 +16,7 @@ export async function enableVoiceCommands() {
   if (!(await speech.requestPermissionsAsync()).granted) throw new Error('Allow speech recognition and microphone access in device Settings.');
 }
 
-export function useVoiceCommands(mode: 'incoming' | 'menu' | 'name' | null, onCommand: (command: Command | { text: string } | { name: string }) => void, onEnd: () => void) {
+export function useVoiceCommands(mode: 'incoming' | 'menu' | 'always' | 'name' | null, onCommand: (command: Command | { text: string } | { name: string }) => void, onEnd: () => void) {
   const [level, setLevel] = useState(0);
   const command = useRef(onCommand);
   const end = useRef(onEnd);
@@ -47,7 +47,7 @@ export function useVoiceCommands(mode: 'incoming' | 'menu' | 'name' | null, onCo
         }
         running = true;
         speech.start({
-          lang: 'en-US', requiresOnDeviceRecognition: true, continuous: mode === 'incoming',
+          lang: 'en-US', requiresOnDeviceRecognition: true, continuous: mode === 'incoming' || mode === 'always',
           interimResults: false, volumeChangeEventOptions: { enabled: true, intervalMillis: 45 },
         });
       } catch {
@@ -68,10 +68,24 @@ export function useVoiceCommands(mode: 'incoming' | 'menu' | 'name' | null, onCo
           command.current({ name: original.replace(/^(my name is|i am|i['’]m)\s+/i, '').replace(/[.!?]+$/, '') });
           return;
         }
-        if (mode === 'menu' && /^(text|message)\s+/i.test(original)) {
+        if ((mode === 'menu' || mode === 'always') && /^(text|message)\s+/i.test(original)) {
           handled = true;
           speech.abort();
           command.current({ text: original.replace(/^(text|message)\s+/i, '') });
+          return;
+        }
+        // Yes / no — used when Helux asks a question (e.g. "Is it okay if I show you around?").
+        if (mode === 'always' && /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|please|of course|absolutely)\b/.test(text)) {
+          handled = true; speech.abort(); command.current('yes'); return;
+        }
+        if (mode === 'always' && /^(no|nope|not now|later|no thanks|maybe later)\b/.test(text)) {
+          handled = true; speech.abort(); command.current('no'); return;
+        }
+        // "Home", "Helix" or "Helux" (and "go home") take you back to the Helux home screen.
+        if (mode !== 'incoming' && /^(go\s+)?(home|helix|helux|he\s?lux|he\s?lix)$/.test(text)) {
+          handled = true;
+          speech.abort();
+          command.current('home');
           return;
         }
         if (mode === 'incoming' ? text === 'answer' || text === 'decline'
@@ -88,7 +102,10 @@ export function useVoiceCommands(mode: 'incoming' | 'menu' | 'name' | null, onCo
       speech.addListener('end', () => {
         running = false;
         setLevel(0);
-        if (handled || disposed) return;
+        if (disposed) return;
+        // 'always': Helux keeps listening on every screen — after a command or a pause, listening restarts.
+        if (mode === 'always') { handled = false; retry = setTimeout(() => { void start(); }, 450); return; }
+        if (handled) return;
         if (mode !== 'incoming') end.current();
         else if (canRetry) retry = setTimeout(() => { void start(); }, 450);
       }),

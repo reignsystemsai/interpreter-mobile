@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { StyleSheet, View, type ViewStyle } from 'react-native';
+import { Animated, StyleSheet, View, type ViewStyle } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { ORB_HTML } from './orbHtml';
 
@@ -43,8 +43,13 @@ export function HeluxOrb(props: HeluxOrbProps) {
   const ready = useRef(false);
 
   // Mount options are fixed per orb; changing any of them (e.g. color swap) remounts it.
-  const opts = useMemo(() => ({ orb, big, topPx, label, fontPx, square, color, intro }), [orb, big, topPx, label, fontPx, square, color, intro]);
-  const key = JSON.stringify(opts);
+  // `intro` only matters the first time the orb appears, so it is read once and never remounts the orb
+  // (remounting when intro switched off was the black blink right after Helux grew in).
+  const firstIntro = useRef(intro).current;
+  const opts = useMemo(() => ({ orb, big, topPx, label, fontPx, square, color, intro: firstIntro }), [orb, big, topPx, label, fontPx, square, color, firstIntro]);
+  const key = JSON.stringify({ orb, big, topPx, label, fontPx, square, color });
+  // Stay invisible until the orb has drawn, then fade in: no blank or white frame on any device.
+  const shown = useRef(new Animated.Value(0)).current;
   const boot = `(function(){var go=function(){if(window.__orb)return;window.__orb=window.HelixOrb.mount(document.getElementById('cv'),${JSON.stringify(opts)});window.__orb.setMode(${JSON.stringify(mode)});window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('ready')};(document.fonts&&document.fonts.load?document.fonts.load('700 100px "Space Grotesk"').then(go,go):go())})();true;`;
 
   const run = (js: string) => { if (ready.current) web.current?.injectJavaScript(`window.__orb&&(${js});true;`); };
@@ -54,6 +59,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
 
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }, style]}>
+      <Animated.View style={{ flex: 1, opacity: shown }}>
       <WebView
         key={key}
         ref={web}
@@ -63,11 +69,12 @@ export function HeluxOrb(props: HeluxOrbProps) {
         onMessage={(event) => {
           if (event.nativeEvent.data !== 'ready') return;
           ready.current = true;
+          Animated.timing(shown, { toValue: 1, duration: 260, useNativeDriver: true }).start();
           run(`window.__orb.setMode(${JSON.stringify(mode)})`);
           run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`);
           run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level ?? 0)).toFixed(3)})`);
         }}
-        onLoadStart={() => { ready.current = false; }}
+        onLoadStart={() => { ready.current = false; shown.setValue(0); }}
         scrollEnabled={false}
         bounces={false}
         overScrollMode="never"
@@ -80,6 +87,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
         style={{ flex: 1, backgroundColor: '#000' }}
         containerStyle={{ backgroundColor: '#000' }}
       />
+      </Animated.View>
     </View>
   );
 }

@@ -10,7 +10,7 @@ import * as Notifications from 'expo-notifications';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Linking, Platform, ScrollView, TextInput, View,
+  Alert, AppState, Linking, Platform, ScrollView, TextInput, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HeluxTheme } from './theme';
@@ -32,8 +32,12 @@ import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
 import { signOutOfHelixCore } from './workspace/helixCore';
 
+const TOUR = 'Great. This is home. Tap the plus for everything: calls, texts, email, contacts, keypad and settings. '
+  + 'Or just talk to me. Say recents, keypad or settings, or say text Mom, I\'m on my way. '
+  + 'Wherever you are, say home, or say Helux, and I\'ll bring you right back here. That\'s it. I\'m ready when you are.';
+
 type Tab = 'home' | 'agents' | 'recents' | 'keypad' | 'settings';
-type Pane = 'menu' | 'contacts' | 'contact' | 'dial' | 'languages' | 'compose' | 'inbox' | 'profile' | 'tutorial' | 'memory';
+type Pane = 'menu' | 'sounds' | 'contacts' | 'contact' | 'dial' | 'languages' | 'compose' | 'inbox' | 'profile' | 'tutorial' | 'memory';
 
 function callType(call: CallState, translated: boolean): CallDetail['media'] {
   return translated ? 'translator' : call.mediaKind === 'video' || call.cameraEnabled || call.remoteVideoTrack ? 'video' : 'voice';
@@ -85,7 +89,8 @@ function HeluxWorkspace({ preferences, update }: {
   const [selectedContact, setSelectedContact] = useState<InterpreterContact | null>(null);
   const [address, setAddress] = useState<Address>({ phone: '' });
   const [intro, setIntro] = useState(true);
-  const openingPlayed = useRef(false);
+  const [homeVisit, setHomeVisit] = useState(0);
+  const appState = useRef(AppState.currentState);
   const voiceOutput = useHeluxVoiceOutput();
   const [videoRequested, setVideoRequested] = useState(false);
   const [swapped, setSwapped] = useState(false);
@@ -170,13 +175,48 @@ function HeluxWorkspace({ preferences, update }: {
     }
   }, [incoming, callOpen]);
 
+  // Helux's entrance (grow-in + swoosh + shake) runs EVERY time the home screen comes up:
+  // app opened, app brought back from the background, or navigating back to Home.
+  // The swoosh can be muted from the plus menu → Sounds.
+  const soundPrefs = useRef(preferences);
+  soundPrefs.current = preferences;
   useEffect(() => {
-    if (loading || (online && !profile) || callOpen || tab !== 'home' || openingPlayed.current) return;
-    openingPlayed.current = true;
-    if (preferences.openingSound || preferences.haptics) void playOpening(preferences.openingSound, preferences.haptics);
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active' && appState.current !== 'active') setHomeVisit(visit => visit + 1);
+      appState.current = state;
+    });
+    return () => sub.remove();
+  }, []);
+  // First open after sign-up: as Helux lands, he introduces himself (in his one voice, Cedar)
+  // and offers the tour. "Yes" → spoken tour; "no" → short reply. It happens once.
+  const askingTour = useRef(false);
+  useEffect(() => {
+    if (loading || !profile || callOpen || tab !== 'home' || preferences.toured) return;
+    const timer = setTimeout(() => {
+      try { update({ toured: true }); } catch (problem) { report(problem); }
+      askingTour.current = true;
+      void voiceOutput.speak('My name is Helux. Is it okay if I show you around?').catch(report);
+      setTimeout(() => { askingTour.current = false; }, 20000);
+    }, 1900);
+    return () => clearTimeout(timer);
+  }, [loading, profile, callOpen, tab, preferences.toured]);
+
+  // Ask once for speech + mic permission so hands-free listening can start.
+  const askedVoice = useRef(false);
+  useEffect(() => {
+    if (loading || (online && !profile) || !preferences.voiceCommands || askedVoice.current) return;
+    askedVoice.current = true;
+    void enableVoiceCommands().catch(() => undefined);
+  }, [loading, online, profile, preferences.voiceCommands]);
+
+  useEffect(() => {
+    if (loading || (online && !profile) || callOpen || tab !== 'home') return;
+    const { openingSound, haptics } = soundPrefs.current;
+    setIntro(true);
+    if (openingSound || haptics) void playOpening(openingSound, haptics);
     const timer = setTimeout(() => setIntro(false), 2200);
-    return () => { clearTimeout(timer); setIntro(false); };
-  }, [loading, online, profile, callOpen, tab, preferences.openingSound, preferences.haptics]);
+    return () => clearTimeout(timer);
+  }, [loading, online, profile, callOpen, tab, homeVisit]);
 
   const run = (action: () => Promise<unknown>) => {
     if (inFlight.current) return;
@@ -192,6 +232,7 @@ function HeluxWorkspace({ preferences, update }: {
   const navigate = (next: Tab) => {
     setSpeechMenu(false);
     setPane(null);
+    if (next === 'home') setHomeVisit(visit => visit + 1);
     setTab(next);
     if (next === 'agents') void playAgentsReport();
   };
@@ -234,11 +275,20 @@ function HeluxWorkspace({ preferences, update }: {
       if (updated) setPhotos(updated);
     });
   };
-  const voice = useVoiceCommands(preferences.voiceCommands ? incoming ? 'incoming' : speechMenu && !callOpen ? 'menu' : null : null,
+  // Helux listens hands-free on every screen (not during a call, which owns the mic), so "home" / "Helix"
+  // works anywhere. Speak a command (from the plus menu) still works when hands-free listening is off.
+  const voice = useVoiceCommands(incoming ? (preferences.voiceCommands ? 'incoming' : null)
+    : callOpen ? null : preferences.voiceCommands ? 'always' : speechMenu ? 'menu' : null,
     command => {
       if (typeof command === 'object') {
         setSpeechMenu(false);
         if ('text' in command) composeFromSpeech(command.text);
+        return;
+      }
+      if (command === 'yes' || command === 'no') {
+        if (!askingTour.current) return;
+        askingTour.current = false;
+        void voiceOutput.speak(command === 'yes' ? TOUR : 'No problem. Whenever you need me, just say Helux.').catch(report);
         return;
       }
       if (incoming && command === 'answer') run(() => controller.acceptCall());
@@ -308,7 +358,7 @@ function HeluxWorkspace({ preferences, update }: {
         { text: 'End and open keypad', onPress: () => { navigate('keypad'); end(); } },
       ])} />;
   } else if (tab === 'home') {
-    screen = <HomeScreen intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
+    screen = <HomeScreen key={homeVisit} intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
     screen = <AgentsScreen onMenu={openMenu} onRecent={() => navigate('recents')} onInbox={() => setPane('inbox')}
@@ -363,6 +413,15 @@ function HeluxWorkspace({ preferences, update }: {
       <Action onPress={() => setPane('contacts')}>Contacts</Action>
       <Action disabled={!canCall || !keypad.number} onPress={() => setPane('dial')}>Video or translator call</Action>
       <Action onPress={listen}>Speak a command</Action>
+      <Action onPress={() => setPane('sounds')}>Sounds</Action>
+    </Sheet>}
+    {pane === 'sounds' && <Sheet title="Sounds" onClose={close}>
+      <Action onPress={() => { try { update({ openingSound: !preferences.openingSound }); tap(); } catch (problem) { report(problem); } }}>
+        {preferences.openingSound ? 'Mute Helux home sound' : 'Turn on Helux home sound'}
+      </Action>
+      <Action onPress={() => { try { update({ haptics: !preferences.haptics }); } catch (problem) { report(problem); } }}>
+        {preferences.haptics ? 'Turn off the shake' : 'Turn on the shake'}
+      </Action>
     </Sheet>}
     {pane === 'contacts' && <Sheet title="Contacts" onClose={close}>
       <ContactsScreen contacts={contacts.contacts} photos={photos} permission={contacts.permission} busy={contacts.loading}
@@ -403,7 +462,7 @@ function HeluxWorkspace({ preferences, update }: {
     </Sheet>}
     {pane === 'tutorial' && <Sheet title="Voice commands" onClose={close}>
       <Copy style={{ marginBottom: 16 }}>Say “answer” or “decline” while an incoming call is onscreen. From the Helux menu,
-        choose Speak a command and say “recents,” “keypad,” “settings,” or “text Mom I’m on my way.”</Copy>
+        choose Speak a command and say “home” or “Helux,” “recents,” “keypad,” “settings,” or “text Mom I’m on my way.”</Copy>
       <Action disabled={busy} onPress={() => run(async () => {
         if (!preferences.voiceCommands) await enableVoiceCommands();
         update({ voiceCommands: !preferences.voiceCommands });
