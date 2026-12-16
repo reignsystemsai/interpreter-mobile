@@ -33,7 +33,7 @@ The `.dc.html` files are design mockups (390×844). Read them for exact layout, 
 - Main buttons: floating round tiles with the blue galaxy texture. End and decline: red glowing circles.
 - White floating "+" with no circle, bottom center, on Recents.
 - Live voice bar (blue waveform, no border) at the top of Recents, Keypad and Settings.
-- Engine hooks: `usePhoneCalls`, `CallService`, `TranslatorCallService`, `useKeypad`, `useContacts`, `registerIncomingCallPush`.
+- Engine hooks: `usePhoneCalls`, `CallService`, `TranslatorCallService`, `useKeypad`, `useContacts`. No incoming-push or Android lock-screen buttons anywhere (that belongs to a different app).
 
 ## Screens
 
