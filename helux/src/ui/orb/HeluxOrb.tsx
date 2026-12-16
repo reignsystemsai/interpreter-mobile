@@ -1,0 +1,85 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { StyleSheet, View, type ViewStyle } from 'react-native';
+import { WebView } from 'react-native-webview';
+import { ORB_HTML } from './orbHtml';
+
+const orbPage = { html: ORB_HTML };
+
+/**
+ * The live HELUX orb — the same moving, breathing galactic orb as the Lifestyle 6 Level 10 site.
+ * It is a real-time three.js render (galaxy, stars, nebula, shimmering core, spinning rings, orbiting sparks),
+ * NOT an image. Never replace it with a PNG/WebP.
+ *
+ * Put it as the FIRST child of a screen's root view, full screen. Every other element of the screen goes on top.
+ * Screens with no orb (Agents, Contacts, Recents, Keypad, Settings, In-call video) still use it with orb={false}
+ * so the living galaxy background is there.
+ */
+export type HeluxOrbProps = {
+  /** false = galaxy background only, no orb. Default true. */
+  orb?: boolean;
+  /** Orb size multiplier (see the screen table in README.md). */
+  big?: number;
+  /** 'top' moves the orb up so its centre sits topPx from the top. Default 'home' (centre). Animates between them. */
+  mode?: 'home' | 'top';
+  topPx?: number;
+  /** Text sunk into the orb: 'H' (square: true, fontPx: 560) or 'HELUX' (fontPx 150–205). */
+  label?: string;
+  fontPx?: number;
+  square?: boolean;
+  /** '#2F6BFF' blue or '#D22630' red — follows the user's color setting. */
+  color?: string;
+  /** Rings spin faster while Helux or the user is talking. */
+  talking?: boolean;
+  /** Live voice level 0..1 (mic or Helux voice). Rings and glow follow the rhythm. Omit for the idle breathing. */
+  level?: number;
+  /** Grow from small to full size on mount (app open / sign-up). Pair with playOpening(). */
+  intro?: boolean;
+  style?: ViewStyle;
+};
+
+export function HeluxOrb(props: HeluxOrbProps) {
+  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, style } = props;
+  const web = useRef<WebView>(null);
+  const ready = useRef(false);
+
+  // Mount options are fixed per orb; changing any of them (e.g. color swap) remounts it.
+  const opts = useMemo(() => ({ orb, big, topPx, label, fontPx, square, color, intro }), [orb, big, topPx, label, fontPx, square, color, intro]);
+  const key = JSON.stringify(opts);
+  const boot = `(function(){var go=function(){if(window.__orb)return;window.__orb=window.HelixOrb.mount(document.getElementById('cv'),${JSON.stringify(opts)});window.__orb.setMode(${JSON.stringify(mode)});window.ReactNativeWebView&&window.ReactNativeWebView.postMessage('ready')};(document.fonts&&document.fonts.load?document.fonts.load('700 100px "Space Grotesk"').then(go,go):go())})();true;`;
+
+  const run = (js: string) => { if (ready.current) web.current?.injectJavaScript(`window.__orb&&(${js});true;`); };
+  useEffect(() => { run(`window.__orb.setMode(${JSON.stringify(mode)})`); }, [mode]);
+  useEffect(() => { run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`); }, [talking]);
+  useEffect(() => { if (level !== undefined) run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level)).toFixed(3)})`); }, [level]);
+
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }, style]}>
+      <WebView
+        key={key}
+        ref={web}
+        source={orbPage}
+        originWhitelist={['*']}
+        injectedJavaScript={boot}
+        onMessage={(event) => {
+          if (event.nativeEvent.data !== 'ready') return;
+          ready.current = true;
+          run(`window.__orb.setMode(${JSON.stringify(mode)})`);
+          run(`window.__orb.setTalking(${talking ? 'true' : 'false'})`);
+          run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level ?? 0)).toFixed(3)})`);
+        }}
+        onLoadStart={() => { ready.current = false; }}
+        scrollEnabled={false}
+        bounces={false}
+        overScrollMode="never"
+        showsVerticalScrollIndicator={false}
+        showsHorizontalScrollIndicator={false}
+        javaScriptEnabled
+        allowsInlineMediaPlayback
+        mediaPlaybackRequiresUserAction={false}
+        androidLayerType="hardware"
+        style={{ flex: 1, backgroundColor: '#000' }}
+        containerStyle={{ backgroundColor: '#000' }}
+      />
+    </View>
+  );
+}
