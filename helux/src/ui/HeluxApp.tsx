@@ -29,6 +29,7 @@ import { addOwn, loadBook, place, spokenCategory, type Book, type Category } fro
 import { type ContactRow } from './voice/Touchless';
 import { GlassChat, type GlassChatHandle } from './voice/GlassChat';
 import { HeluxPlus } from './voice/HeluxPlus';
+import { addAlarm, loadAlarms, removeAlarm, toggleAlarm, ZONES, type Alarm } from './voice/alarms';
 import { Messages } from './voice/Messages';
 import { threadKey } from './voice/threadStore';
 import { playAgentsReport, playOpening } from './orb/playOpening';
@@ -44,7 +45,7 @@ const DEMO_CONTACTS = ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 
   .map((name, i) => ({ name, phone: `(305) 555-01${String(10 + i * 7).padStart(2, '0')}` }));
 
 type Tab = 'home' | 'agents' | 'recents' | 'keypad' | 'settings';
-type Pane = 'menu' | 'sounds' | 'contacts' | 'contact' | 'dial' | 'languages' | 'compose' | 'inbox' | 'profile' | 'tutorial' | 'memory';
+type Pane = 'menu' | 'sounds' | 'clock' | 'contacts' | 'contact' | 'dial' | 'languages' | 'compose' | 'inbox' | 'profile' | 'tutorial' | 'memory';
 
 function callType(call: CallState, translated: boolean): CallDetail['media'] {
   return translated ? 'translator' : call.mediaKind === 'video' || call.cameraEnabled || call.remoteVideoTrack ? 'video' : 'voice';
@@ -311,6 +312,16 @@ function HeluxWorkspace({ preferences, update }: {
 
   const closeFlow = () => setFlow(null);
   const chatRef = useRef<GlassChatHandle>(null);
+  // When the text (or email/call) glass closes, Helux takes the middle of the screen back — with his sound.
+  const wasDocked = useRef(false);
+  useEffect(() => {
+    const docked = flow?.kind === 'text' || flow?.kind === 'email' || flow?.kind === 'phone';
+    if (wasDocked.current && !docked && !callOpen && tab === 'home') {
+      const { openingSound, haptics } = soundPrefs.current;
+      if (openingSound || haptics) void playOpening(openingSound, haptics);
+    }
+    wasDocked.current = docked;
+  }, [flow?.kind, callOpen, tab]);
   // Voice-to-text mode: Helux reads their bubbles out loud; you answer by voice and it's sent as a text.
   const [voiceMode, setVoiceMode] = useState(false);
   const voiceModeRef = useRef(false);
@@ -650,7 +661,8 @@ function HeluxWorkspace({ preferences, update }: {
         { text: 'End and open keypad', onPress: () => { navigate('keypad'); end(); } },
       ])} />;
   } else if (tab === 'home') {
-    screen = <HomeScreen key={homeVisit} docked={flow?.kind === 'text' || flow?.kind === 'email' || flow?.kind === 'phone'} intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
+    screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
+      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'text' || flow?.kind === 'email' || flow?.kind === 'phone'} intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
     screen = <AgentsScreen onMenu={openMenu} onRecent={() => navigate('recents')} onInbox={() => setPane('inbox')}
@@ -669,7 +681,7 @@ function HeluxWorkspace({ preferences, update }: {
       update={changes => { try { update(changes); tap(); } catch (problem) { report(problem); } }}
       onProfile={() => { setNickname(preferences.preferredName); setPane('profile'); }}
       onMemory={() => setPane('memory')} onTutorial={() => setPane('tutorial')} onVoice={() => Alert.alert('Helux voice', 'Cedar')}
-      onLanguage={() => setPane('languages')}
+      onLanguage={() => setPane('languages')} onClock={() => setPane('clock')}
       onEncryption={() => Alert.alert('Encrypted by default', 'Helux voice and video use encrypted media transport.')}
       onSignOut={() => Alert.alert('Sign out of Helux?', 'Sign out on this device?', [
         { text: 'Cancel', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: () => run(async () => {
@@ -751,7 +763,10 @@ function HeluxWorkspace({ preferences, update }: {
       <Action disabled={!canCall || !keypad.number} onPress={() => setPane('dial')}>Video or translator call</Action>
       <Action onPress={listen}>Speak a command</Action>
       <Action onPress={() => setPane('sounds')}>Sounds</Action>
+      <Action onPress={() => setPane('clock')}>Clock & alarms</Action>
     </Sheet>}
+    {pane === 'clock' && <Sheet title="Clock & alarms" onClose={close}><ClockPanel preferences={preferences}
+      update={changes => { try { update(changes); tap(); } catch (problem) { report(problem); } }} report={report} /></Sheet>}
     {pane === 'sounds' && <Sheet title="Sounds" onClose={close}>
       <Action onPress={() => { try { update({ openingSound: !preferences.openingSound }); tap(); } catch (problem) { report(problem); } }}>
         {preferences.openingSound ? 'Mute Helux home sound' : 'Turn on Helux home sound'}
@@ -825,4 +840,41 @@ function HeluxWorkspace({ preferences, update }: {
       })}>Clear preferred name</Action> : null}
     </Sheet>}
   </View>;
+}
+
+/** Time zone, 12/24-hour clock and simple daily alarms — basic phone stuff, inside the plus. */
+function ClockPanel({ preferences, update, report }: {
+  preferences: Preferences; update: (changes: Partial<Preferences>) => void; report: (problem: unknown) => void;
+}) {
+  const [alarms, setAlarms] = useState<Alarm[]>(loadAlarms);
+  const [hour, setHour] = useState(7);
+  const [minute, setMinute] = useState(0);
+  const [label, setLabel] = useState('');
+  const fmt = (h: number, m: number) => preferences.hour24 ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+    : `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+  return <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+    <Copy medium style={{ marginTop: 4, marginBottom: 8 }}>Alarms</Copy>
+    {alarms.map(a => <View key={a.id} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
+      <View style={{ flex: 1 }}>
+        <Copy title size={28} color={a.on ? '#FFF' : muted}>{fmt(a.hour, a.minute)}</Copy>
+        {!!a.label && <Copy size={13} color={muted}>{a.label}</Copy>}
+      </View>
+      <Action onPress={() => { void toggleAlarm(a.id).then(setAlarms).catch(report); }}>{a.on ? 'On' : 'Off'}</Action>
+      <Action onPress={() => { void removeAlarm(a.id).then(setAlarms).catch(report); }}>Delete</Action>
+    </View>)}
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 }}>
+      <Action onPress={() => setHour(h => (h + 23) % 24)}>−</Action>
+      <Copy title size={30}>{fmt(hour, minute)}</Copy>
+      <Action onPress={() => setHour(h => (h + 1) % 24)}>+</Action>
+      <Action onPress={() => setMinute(m => (m + 5) % 60)}>+5 min</Action>
+    </View>
+    <TextInput value={label} onChangeText={setLabel} placeholder="Label (optional)" placeholderTextColor={muted}
+      style={{ height: 46, borderRadius: 14, backgroundColor: glass, color: '#FFF', paddingHorizontal: 14, marginVertical: 8 }} />
+    <Action onPress={() => { void addAlarm(hour, minute, label.trim()).then(next => { setAlarms(next); setLabel(''); }).catch(report); }}>Add alarm</Action>
+    <Copy medium style={{ marginTop: 18, marginBottom: 8 }}>Clock</Copy>
+    <Action onPress={() => update({ hour24: !preferences.hour24 })}>{preferences.hour24 ? '24-hour time ✓' : '12-hour time ✓  (tap for 24-hour)'}</Action>
+    <Copy medium style={{ marginTop: 18, marginBottom: 8 }}>Time zone</Copy>
+    {ZONES.map(([zone, name]) => <Action key={zone} onPress={() => update({ timeZone: zone })}>
+      {name}{preferences.timeZone === zone ? '  ✓' : ''}</Action>)}
+  </ScrollView>;
 }

@@ -16,6 +16,11 @@ export type Preferences = {
   language: CallLanguage;
   /** Helux has given his first-open greeting ("My name is Helux. Is it okay if I show you around?"). */
   toured: boolean;
+  /** Clock: 'auto' or an IANA zone like 'America/New_York'. */
+  timeZone: string;
+  hour24: boolean;
+  /** Home: date / time / weather tucked away. */
+  glanceHidden: boolean;
 };
 
 type TabProps = { openMenu: () => void; listening: boolean };
@@ -142,10 +147,10 @@ function Setting({ label, detail, value, onPress, children }: PropsWithChildren<
 }
 
 export function SettingsScreen({ openMenu, listening, profile, preferences, update, profilePhoto, disabled, onProfile, onImportPhoto, onMemory, onTutorial,
-   onLanguage, onEncryption, onVoice, onSignOut }: TabProps & {
+   onLanguage, onEncryption, onVoice, onSignOut, onClock }: TabProps & {
   profile: CallingProfile | null; preferences: Preferences; update: (changes: Partial<Preferences>) => void;
   profilePhoto?: string; disabled: boolean; onProfile: () => void; onImportPhoto: () => void; onMemory: () => void; onTutorial: () => void;
-  onLanguage: () => void; onEncryption: () => void; onVoice: () => void; onSignOut: () => void;
+  onLanguage: () => void; onEncryption: () => void; onVoice: () => void; onSignOut: () => void; onClock: () => void;
 }) {
   const { top, bottom } = useFrame();
   const theme = useHeluxTheme();
@@ -180,6 +185,9 @@ export function SettingsScreen({ openMenu, listening, profile, preferences, upda
           trackColor={{ true: theme.accent }} onValueChange={openingSound => update({ openingSound })} /></Setting>
         <Setting label="Haptics"><Switch accessibilityLabel="Haptics" value={preferences.haptics}
           trackColor={{ true: theme.accent }} onValueChange={haptics => update({ haptics })} /></Setting>
+      </Group>
+      <Group label="CLOCK">
+        <Setting label="Time zone & alarms" value="Set" onPress={onClock} />
       </Group>
       <Group label="HELUX">
         <Setting label="Voice" value="Cedar" onPress={onVoice} />

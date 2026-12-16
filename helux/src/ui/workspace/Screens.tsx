@@ -7,7 +7,8 @@ import { Backdrop, Copy, Label, muted, styles, TileButton, useFrame } from '../f
 import { Action } from '../folder2/Sheets';
 import { HomeGlance } from '../voice/HomeGlance';
 
-export function HomeScreen({ docked, intro, mic, speaking, level, onListen, onAgents, onMenu }: {
+export function HomeScreen({ glance, docked, intro, mic, speaking, level, onListen, onAgents, onMenu }: {
+  glance?: { timeZone: string; hour24: boolean; hidden: boolean; onHidden: (hidden: boolean) => void };
   docked?: boolean; intro: boolean; mic: boolean; speaking: boolean; level: number;
   onListen: () => void; onAgents: () => void; onMenu: () => void;
 }) {
@@ -18,7 +19,7 @@ export function HomeScreen({ docked, intro, mic, speaking, level, onListen, onAg
     big: 1.8, label: red ? 'HELUX' : 'H', fontPx: red ? 205 : 560, square: !red,
     intro, talking: mic || speaking, level, dock: docked,
   }}>
-    {!docked && <HomeGlance />}
+    {!docked && <HomeGlance timeZone={glance?.timeZone} hour24={glance?.hour24} hidden={glance?.hidden} onHidden={glance?.onHidden} />}
   </Backdrop>;
 }
 
