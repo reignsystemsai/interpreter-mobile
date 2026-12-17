@@ -67,4 +67,5 @@ jobs:
         working-directory: helux
         env:
           EAS_BUILD_PROFILE: android-apk-helux
+          HELUX_ANDROID_RUNTIME: helux-android-v1
         run: eas update --channel helux-android --environment production --platform android --non-interactive --message "helux/app-review@${GITHUB_SHA::7}"
