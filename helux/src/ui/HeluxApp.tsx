@@ -222,9 +222,9 @@ function HeluxWorkspace({ preferences, update }: {
   useEffect(() => {
     if (loading || (online && !profile) || askedVoice.current) return;
     // Older installs may have saved "voice off": the first time on this version, Helux turns listening on and asks.
-    if (!preferences.voiceCommands && preferences.voiceAsked) return;
+    // Helux is hands-free: listening is always on when the app opens — no button to activate.
     askedVoice.current = true;
-    if (!preferences.voiceAsked) update({ voiceCommands: true, voiceAsked: true });
+    if (!preferences.voiceCommands || !preferences.voiceAsked) update({ voiceCommands: true, voiceAsked: true });
     const t = setTimeout(() => {
       void enableVoiceCommands().catch(() => {
         Alert.alert('Let Helux hear you', 'Turn on Microphone and Speech Recognition for Helux in Settings.',
@@ -232,9 +232,12 @@ function HeluxWorkspace({ preferences, update }: {
       });
     }, 1200);
     return () => clearTimeout(t);
-  }, [loading, online, profile, preferences.voiceCommands, preferences.voiceAsked]);
+  }, [loading, online, profile]);
   // Thumb swipes left/right move between the main screens.
   const swipeTo = useRef<(dir: 1 | -1) => void>(() => undefined);
+  // Helux's sound plays when the app opens — not when you swipe between screens.
+  const quietUntil = useRef(0);
+  const loud = () => Date.now() > quietUntil.current;
   const swiper = useRef(PanResponder.create({
     onMoveShouldSetPanResponderCapture: (_e, g) => Math.abs(g.dx) > 28 && Math.abs(g.dx) > Math.abs(g.dy) * 2.2,
     onPanResponderRelease: (_e, g) => { if (Math.abs(g.dx) > 70 && Math.abs(g.vx) > 0.15) swipeTo.current(g.dx < 0 ? 1 : -1); },
@@ -245,7 +248,7 @@ function HeluxWorkspace({ preferences, update }: {
     if (loading || (online && !profile) || callOpen || tab !== 'home') return;
     const { openingSound, haptics } = soundPrefs.current;
     setIntro(true);
-    if (openingSound || haptics) void playOpening(openingSound, haptics);
+    if ((openingSound || haptics) && loud()) void playOpening(openingSound, haptics);
     const timer = setTimeout(() => setIntro(false), 2200);
     return () => clearTimeout(timer);
   }, [loading, online, profile, callOpen, tab, homeVisit]);
@@ -374,7 +377,7 @@ function HeluxWorkspace({ preferences, update }: {
   const wasDocked = useRef(false);
   useEffect(() => {
     const docked = flow?.kind === 'text' || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'contacts';
-    if (wasDocked.current && !docked && !callOpen && tab === 'home') {
+    if (wasDocked.current && !docked && !callOpen && tab === 'home' && loud()) {
       const { openingSound, haptics } = soundPrefs.current;
       if (openingSound || haptics) void playOpening(openingSound, haptics);
     }
@@ -462,7 +465,7 @@ function HeluxWorkspace({ preferences, update }: {
   const heluxWaiting = (flow?.kind === 'text' || (flow?.kind === 'contacts' && !categoriesLanding)) && !voiceMode && !voiceOutput.speaking && !draftsLoading && !helping;
   const wasWaiting = useRef(false);
   useEffect(() => {
-    if (wasWaiting.current && !heluxWaiting && (flow?.kind === 'text' || flow?.kind === 'contacts')) {
+    if (wasWaiting.current && !heluxWaiting && (flow?.kind === 'text' || flow?.kind === 'contacts') && loud()) {
       const { openingSound, haptics } = soundPrefs.current;
       if (openingSound || haptics) void playOpening(openingSound, haptics);
     }
@@ -941,16 +944,18 @@ function HeluxWorkspace({ preferences, update }: {
 
   const message = error || active.error || classic.error || switchNotice
     || (!online ? 'Phone backend setup is pending.' : '');
-  const SCREENS = ['home', 'categories', 'texts', 'recents', 'commands'] as const;
-  const here: typeof SCREENS[number] = pane === 'tutorial' ? 'commands' : pane === 'inbox' ? 'texts'
+  // Swipe order: Home → Text → Categories → Recents → Commands (and back).
+  const SCREENS = ['home', 'text', 'categories', 'recents', 'commands'] as const;
+  const here: typeof SCREENS[number] = pane === 'tutorial' ? 'commands' : flow?.kind === 'text' || pane === 'inbox' ? 'text'
     : flow?.kind === 'contacts' ? 'categories' : tab === 'recents' ? 'recents' : 'home';
   swipeTo.current = dir => {
-    if (callOpen || flow?.kind === 'text' || helping || searching) return;
+    if (callOpen || helping || searching || typing || recordingMemo) return;
     const next = SCREENS[(SCREENS.indexOf(here) + dir + SCREENS.length) % SCREENS.length];
+    quietUntil.current = Date.now() + 4000;
     setPane(null); setPlaces(null); if (flowRef.current) closeFlow();
     if (next === 'home') navigate('home');
+    else if (next === 'text') { navigate('home'); setFlow({ kind: 'text', step: 'to', body: '', live: '' }); }
     else if (next === 'categories') { navigate('home'); openContacts(); }
-    else if (next === 'texts') { navigate('home'); setPane('inbox'); }
     else if (next === 'recents') navigate('recents');
     else { navigate('home'); setPane('tutorial'); }
   };
