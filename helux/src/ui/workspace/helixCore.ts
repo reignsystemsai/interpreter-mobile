@@ -3,7 +3,8 @@ import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 
 const url = process.env.EXPO_PUBLIC_HELIX_SUPABASE_URL || 'https://fklchtsxahepzfzgcqdp.supabase.co';
-const publicKey = process.env.EXPO_PUBLIC_HELIX_SUPABASE_PUBLISHABLE_KEY;
+// Publishable (public) key — safe in the app; fallback so Android builds (production env) have it too.
+const publicKey = process.env.EXPO_PUBLIC_HELIX_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_TUIi5-8ISzGLtdFKxO-k6g_HCHz7nOk';
 const key = publicKey?.startsWith('sb_publishable_') ? publicKey : undefined;
 
 const auth = key ? createClient(url, key, {
