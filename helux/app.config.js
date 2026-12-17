@@ -12,7 +12,8 @@ module.exports = {
   owner: phone.expo.owner || undefined,
   scheme: phone.appId,
   version: '1.0.0',
-  runtimeVersion: process.env.HELUX_IOS_REVIEW_RUNTIME || { policy: 'fingerprint' },
+  // Fixed runtime names per phone so free updates always match the installed build.
+  runtimeVersion: process.env.HELUX_IOS_REVIEW_RUNTIME || process.env.HELUX_ANDROID_RUNTIME || { policy: 'fingerprint' },
   // Over-the-air updates on for iPhone and Android: small fixes reach both phones without a paid build.
   updates: { url: `https://u.expo.dev/${phone.expo.projectId}` },
   icon: phone.artwork.icon,

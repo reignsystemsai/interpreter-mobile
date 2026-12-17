@@ -33,7 +33,10 @@
       "android": {
         "buildType": "apk"
       },
-      "channel": "helux-android"
+      "channel": "helux-android",
+      "env": {
+        "HELUX_ANDROID_RUNTIME": "helux-android-v1"
+      }
     }
   },
   "cli": {
