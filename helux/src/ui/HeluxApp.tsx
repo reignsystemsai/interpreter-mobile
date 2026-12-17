@@ -23,7 +23,8 @@ import { KeypadScreen, RecentsScreen, SettingsScreen, type CallDetail, type Pref
 import { Action, Sheet } from './folder2/Sheets';
 import { Backdrop, Copy, glass, muted } from './folder2/Design';
 import { loadDetails, loadPreferences, readNickname, saveDetails, saveNickname, savePreferences } from './folder2/preferences';
-import { enableVoiceCommands, useVoiceCommands, type Heard } from './folder2/VoiceCommands';
+import { enableVoiceCommands, useVoiceCommands, voicePermission, type Heard } from './folder2/VoiceCommands';
+import { VoiceButton } from './voice/VoiceButton';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
 import { addOwn, loadBook, place, rename, spokenCategory, type Book, type Category } from './voice/contactBook';
@@ -219,22 +220,28 @@ function HeluxWorkspace({ preferences, update }: {
     });
     return () => sub.remove();
   }, []);
-  // Ask once for speech + mic permission so hands-free listening can start.
-  const askedVoice = useRef(false);
+  // Voice: the phone's own permission prompt appears once, from the "Activate voice" button that shows after
+  // Helux lands and makes his sound. Once allowed, the button never shows again and Helux always listens.
+  const [voiceGate, setVoiceGate] = useState<'granted' | 'ask' | 'settings' | 'none' | null>(null);
   useEffect(() => {
-    if (loading || (online && !profile) || askedVoice.current) return;
-    // Older installs may have saved "voice off": the first time on this version, Helux turns listening on and asks.
-    // Helux is hands-free: listening is always on when the app opens — no button to activate.
-    askedVoice.current = true;
+    if (loading || (online && !profile)) return;
     if (!preferences.voiceCommands || !preferences.voiceAsked) update({ voiceCommands: true, voiceAsked: true });
-    const t = setTimeout(() => {
-      void enableVoiceCommands().catch(() => {
-        Alert.alert('Let Helux hear you', 'Turn on Microphone and Speech Recognition for Helux in Settings.',
-          [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } }]);
-      });
-    }, 1200);
-    return () => clearTimeout(t);
+    const t = setTimeout(() => { void voicePermission().then(setVoiceGate); }, 2600);
+    const sub = AppState.addEventListener('change', st => { if (st === 'active') void voicePermission().then(setVoiceGate); });
+    return () => { clearTimeout(t); sub.remove(); };
   }, [loading, online, profile]);
+  const activateVoice = useCallback(async () => {
+    if (voiceGate === 'settings') { void Linking.openSettings(); return; }
+    try { await enableVoiceCommands(); } catch { /* declined */ }
+    const now = await voicePermission();
+    setVoiceGate(now);
+    // Location for weather and "near me": asked once, right after voice.
+    if (now === 'granted') try {
+      const Location = await import('expo-location');
+      const cur = await Location.getForegroundPermissionsAsync();
+      if (cur.status !== 'granted' && cur.canAskAgain) await Location.requestForegroundPermissionsAsync();
+    } catch { /* fine */ }
+  }, [voiceGate]);
   // Thumb swipes left/right move between the main screens.
   const swipeTo = useRef<(dir: 1 | -1) => void>(() => undefined);
   // Helux's sound plays when the app opens — not when you swipe between screens.
@@ -1040,6 +1047,7 @@ function HeluxWorkspace({ preferences, update }: {
     {callNotes && !callOpen && <CallNotesGlass notes={callNotes} onClose={() => setCallNotes(null)} />}
     {/* The plus is the way around the phone: same spot, on top of every screen. */}
     {!callOpen && <HeluxPlus onPress={openMenu} />}
+    {!callOpen && (voiceGate === 'ask' || voiceGate === 'settings') && <VoiceButton settings={voiceGate === 'settings'} onPress={() => { void activateVoice(); }} />}
     {/* The plus menu changes with the screen you're on; Home is always first. */}
     {pane === 'menu' && <Sheet title={menuKind === 'text' ? 'Texts' : menuKind === 'categories' ? 'Categories' : menuKind === 'commands' ? 'Command center' : 'Helux'} onClose={close}>
       <Action onPress={() => { close(); setVanish(false); closeFlow(); setPlaces(null); navigate('home'); }}>Home</Action>

@@ -13,6 +13,17 @@ function speechModule(): typeof Speech | undefined {
   return (require('expo-speech-recognition') as typeof import('expo-speech-recognition')).ExpoSpeechRecognitionModule;
 }
 
+/** 'granted' | 'ask' (iPhone/Android will show its one-time prompt) | 'settings' (already declined: only Settings can change it) | 'none'. */
+export async function voicePermission(): Promise<'granted' | 'ask' | 'settings' | 'none'> {
+  const speech = speechModule();
+  if (!speech) return 'none';
+  try {
+    const p = await speech.getPermissionsAsync();
+    debugLog('voice.status', { granted: p.granted, status: p.status, canAskAgain: p.canAskAgain });
+    return p.granted ? 'granted' : p.canAskAgain === false ? 'settings' : 'ask';
+  } catch { return 'ask'; }
+}
+
 export async function enableVoiceCommands() {
   const speech = speechModule();
   debugLog('voice.enable', { module: !!speech });
