@@ -46,13 +46,15 @@ export type HeluxOrbProps = {
   focus?: boolean;
   /** Where Helux rests when docked (px from top) and how big — per screen. */
   dockY?: number; dockScale?: number;
+  /** Held down: the H presses in a little, like a real button. */
+  pressed?: boolean;
   /** Orb only, transparent background — to float Helux over a blurred screen. */
   bare?: boolean;
   style?: ViewStyle;
 };
 
 export function HeluxOrb(props: HeluxOrbProps) {
-  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, gone = false, tiny = false, focus = false, bare = false, dockY, dockScale, style } = props;
+  const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, gone = false, tiny = false, focus = false, bare = false, dockY, dockScale, pressed = false, style } = props;
   const web = useRef<WebView>(null);
   const ready = useRef(false);
 
@@ -74,6 +76,7 @@ export function HeluxOrb(props: HeluxOrbProps) {
   useEffect(() => { run(`window.__orb.setGone&&window.__orb.setGone(${gone ? 'true' : 'false'})`); }, [gone]);
   useEffect(() => { run(`window.__orb.setTiny&&window.__orb.setTiny(${tiny ? 'true' : 'false'})`); }, [tiny]);
   useEffect(() => { run(`window.__orb.setFocus&&window.__orb.setFocus(${focus ? 'true' : 'false'})`); }, [focus]);
+  useEffect(() => { if (ready.current) web.current?.injectJavaScript(`(function(){var c=document.getElementById('cv');if(c){c.style.transition='transform 130ms ease-out, filter 130ms ease-out';c.style.transform=${pressed ? "'scale(0.93)'" : "'scale(1)'"};c.style.filter=${pressed ? "'brightness(0.82)'" : "'none'"};}})();true;`); }, [pressed]);
   useEffect(() => { if (level !== undefined) run(`window.__orb.setLevel(${Math.max(0, Math.min(1, level)).toFixed(3)})`); }, [level]);
 
   return (
