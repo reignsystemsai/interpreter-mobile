@@ -14,7 +14,7 @@ function speechModule(): typeof Speech | undefined {
 
 export async function enableVoiceCommands() {
   const speech = speechModule();
-  if (!speech?.supportsOnDeviceRecognition()) throw new Error('On-device speech recognition is unavailable.');
+  if (!speech) throw new Error('Speech recognition is unavailable.');
   if (!(await speech.requestPermissionsAsync()).granted) throw new Error('Allow speech recognition and microphone access in device Settings.');
 }
 
@@ -48,17 +48,23 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
     let retry: ReturnType<typeof setTimeout> | undefined;
     let handled = false;
     let canRetry = true;
+    let waits = 0;
+    // Use Apple/Google on-device speech when it's there; otherwise regular speech recognition.
+    let onDevice = (() => { try { return speech.supportsOnDeviceRecognition(); } catch { return false; } })();
     const start = async () => {
       if (starting || running || disposed || AppState.currentState !== 'active') return;
       starting = true;
       try {
         if (!(await speech.getPermissionsAsync()).granted || disposed || AppState.currentState !== 'active') {
+          // Permission may still be on screen: keep checking for a minute, then start the moment it's allowed.
+          if (!disposed && (mode === 'always' || mode === 'dictate') && waits++ < 30) { retry = setTimeout(() => { void start(); }, 2000); return; }
           if (!disposed && mode !== 'incoming') end.current();
           return;
         }
+        waits = 0;
         running = true;
         speech.start({
-          lang: 'en-US', requiresOnDeviceRecognition: true, continuous: mode === 'incoming' || mode === 'always',
+          lang: 'en-US', requiresOnDeviceRecognition: onDevice, continuous: mode === 'incoming' || mode === 'always',
           interimResults: mode === 'dictate', volumeChangeEventOptions: { enabled: true, intervalMillis: 45 },
         });
       } catch {
@@ -159,6 +165,8 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
       }),
       speech.addListener('volumechange', ({ value }) => setLevel(Math.max(0, Math.min(1, (value + 2) / 12)))),
       speech.addListener('error', ({ error }) => {
+        // On-device speech not available on this phone: switch to regular recognition and keep going.
+        if (onDevice && (error === 'language-not-supported' || error === 'service-not-allowed' || error === 'not-allowed')) onDevice = false;
         canRetry = error === 'no-speech' || error === 'speech-timeout' || error === 'aborted';
       }),
       speech.addListener('end', () => {
