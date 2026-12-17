@@ -23,7 +23,8 @@ export function HomeGlance({ timeZone = 'auto', hour24 = false, hidden = false, 
     let alive = true;
     const load = async () => {
       try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
+        // Never ask on open (Helux comes first). Weather shows once location was allowed elsewhere (e.g. "near me").
+        const { status } = await Location.getForegroundPermissionsAsync();
         if (status !== 'granted') return;
         const pos = await Location.getLastKnownPositionAsync() ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low });
         if (!pos) return;
