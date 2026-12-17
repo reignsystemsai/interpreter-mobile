@@ -296,7 +296,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
     if (!recording) return;
     setRecording(false);
     await recorder.stop();
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
     onRecording(false);
     const uri = recorder.uri;
     if (!uri) { setStatus(''); return; }
@@ -307,7 +307,7 @@ export const GlassChat = forwardRef<GlassChatHandle, {
   const playing = useRef<AudioPlayer | null>(null);
   const play = (url: string) => {
     playing.current?.remove();
-    void setAudioModeAsync({ playsInSilentMode: true }).then(() => { playing.current = createAudioPlayer({ uri: url }); playing.current.play(); });
+    void setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true }).then(() => { playing.current = createAudioPlayer({ uri: url }); playing.current.play(); });
   };
   useEffect(() => () => { playing.current?.remove(); }, []);
   const pickImage = async () => {

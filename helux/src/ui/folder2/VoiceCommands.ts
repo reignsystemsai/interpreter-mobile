@@ -1,3 +1,4 @@
+import { debugLog } from '../voice/debugLog';
 import { myCommandFor } from '../voice/myCommands';
 import { requireOptionalNativeModule } from 'expo';
 import { useEffect, useRef, useState } from 'react';
@@ -14,8 +15,11 @@ function speechModule(): typeof Speech | undefined {
 
 export async function enableVoiceCommands() {
   const speech = speechModule();
+  debugLog('voice.enable', { module: !!speech });
   if (!speech) throw new Error('Speech recognition is unavailable.');
-  if (!(await speech.requestPermissionsAsync()).granted) throw new Error('Allow speech recognition and microphone access in device Settings.');
+  const asked = await speech.requestPermissionsAsync();
+  debugLog('voice.permission', { granted: asked.granted, status: asked.status });
+  if (!asked.granted) throw new Error('Allow speech recognition and microphone access in device Settings.');
 }
 
 export type Heard = Command | { text: string } | { name: string } | { call: string } | { partial: string } | { dictated: string }
@@ -55,7 +59,9 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
       if (starting || running || disposed || AppState.currentState !== 'active') return;
       starting = true;
       try {
-        if (!(await speech.getPermissionsAsync()).granted || disposed || AppState.currentState !== 'active') {
+        const perm = await speech.getPermissionsAsync();
+        if (waits === 0) debugLog('listen.start', { mode, granted: perm.granted, status: perm.status, onDevice });
+        if (!perm.granted || disposed || AppState.currentState !== 'active') {
           // Permission may still be on screen: keep checking for a minute, then start the moment it's allowed.
           if (!disposed && (mode === 'always' || mode === 'dictate') && waits++ < 30) { retry = setTimeout(() => { void start(); }, 2000); return; }
           if (!disposed && mode !== 'incoming') end.current();
@@ -65,6 +71,8 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
         running = true;
         speech.start({
           lang: 'en-US', requiresOnDeviceRecognition: onDevice, continuous: mode === 'incoming' || mode === 'always',
+          // Keep the mic working next to Helux's own sounds and voice.
+          iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'mixWithOthers'], mode: 'default' },
           interimResults: mode === 'dictate', volumeChangeEventOptions: { enabled: true, intervalMillis: 45 },
         });
       } catch {
@@ -76,6 +84,7 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
     };
     const subscriptions = [
       speech.addListener('result', ({ isFinal, results }) => {
+        if (isFinal) debugLog('listen.heard', { mode, text: String(results[0]?.transcript ?? '').slice(0, 80) });
         if (handled || AppState.currentState !== 'active') return;
         if (mode === 'dictate') {
           const words = results[0]?.transcript.trim() ?? '';
@@ -164,7 +173,8 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
         }
       }),
       speech.addListener('volumechange', ({ value }) => setLevel(Math.max(0, Math.min(1, (value + 2) / 12)))),
-      speech.addListener('error', ({ error }) => {
+      speech.addListener('error', ({ error, message }) => {
+        debugLog('listen.error', { mode, error, message, onDevice });
         // On-device speech not available on this phone: switch to regular recognition and keep going.
         if (onDevice && (error === 'language-not-supported' || error === 'service-not-allowed' || error === 'not-allowed')) onDevice = false;
         canRetry = error === 'no-speech' || error === 'speech-timeout' || error === 'aborted';

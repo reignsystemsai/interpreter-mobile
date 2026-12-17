@@ -41,7 +41,7 @@ export function useHeluxVoiceOutput() {
     file.write(new Uint8Array(audio));
     let player: AudioPlayer;
     try {
-      await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers' });
+      await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: true });
       if (ticket !== sequence.current) { file.delete(); return; }
       player = createAudioPlayer(file.uri);
     } catch (error) {
