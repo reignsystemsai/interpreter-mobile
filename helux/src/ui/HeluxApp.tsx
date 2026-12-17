@@ -49,7 +49,7 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signInToHelixCore, signOutOfHelixCore, suggestReplies } from './workspace/helixCore';
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
 
@@ -375,6 +375,11 @@ function HeluxWorkspace({ preferences, update }: {
   };
   const [convo, setConvo] = useState<{ phone: string; name: string; photo?: string } | null>(null);
   const [convoListening, setConvoListening] = useState(false);
+  // One-time owner sign-in (the PREPHUB / Helix Core login) — opens right where it's needed, then stays signed in.
+  const [ownerSheet, setOwnerSheet] = useState(false);
+  const [ownerEmail, setOwnerEmail] = useState('');
+  const [ownerPass, setOwnerPass] = useState('');
+  const [ownerMsg, setOwnerMsg] = useState('');
   // Hold the H to talk: it presses in (with a tap you can feel), Helux listens while you hold, and answers on release.
   const [holdTalk, setHoldTalk] = useState(false);
   const holdRef = useRef(false);
@@ -729,7 +734,7 @@ function HeluxWorkspace({ preferences, update }: {
       await say(reply.speech);
     } catch (problem) {
       setPlaces(p => p ? { ...p, busy: false, live: undefined } : p);
-      await say(problem instanceof Error && /sign in/i.test(problem.message) ? 'Sign in to Helix Core in Settings so I can look things up.' : "I couldn't look that up just now.");
+      await say(problem instanceof Error && /sign in/i.test(problem.message) ? (setOwnerSheet(true), 'Sign in once with your PREPHUB owner login so I can look things up.') : "I couldn't look that up just now.");
     } finally {
       followUntil.current = Date.now() + 25000;
     }
@@ -753,7 +758,7 @@ function HeluxWorkspace({ preferences, update }: {
       await say(reply.answer.length > 400 ? reply.answer.slice(0, 400) : reply.answer);
       if (reply.draftId) await say("When it looks right, say “send it”.");
     } catch (problem) {
-      await say(problem instanceof Error && /sign in/i.test(problem.message) ? 'Sign in to Helix Core in Settings so I can reach Daisy.' : "I couldn't reach Daisy just now.");
+      await say(problem instanceof Error && /sign in/i.test(problem.message) ? (setOwnerSheet(true), 'Sign in once with your PREPHUB owner login so I can reach Daisy.') : "I couldn't reach Daisy just now.");
     } finally { followUntil.current = Date.now() + 25000; }
   };
   const askHelux = async (question: string) => {
@@ -774,7 +779,7 @@ function HeluxWorkspace({ preferences, update }: {
       if (reply.read) await readAloud(reply.read);
       if (reply.dial.length) { dialQueue.current = [...reply.dial]; await dialNext(); }
     } catch (problem) {
-      await say(problem instanceof Error && /sign in/i.test(problem.message) ? 'Sign in to Helix Core in Settings so I can reach PREPHUB.' : "I couldn't reach PREPHUB just now.");
+      await say(problem instanceof Error && /sign in/i.test(problem.message) ? (setOwnerSheet(true), 'Sign in once with your PREPHUB owner login so I can reach PREPHUB.') : "I couldn't reach PREPHUB just now.");
     } finally {
       followUntil.current = Date.now() + 25000;
     }
@@ -1082,6 +1087,18 @@ function HeluxWorkspace({ preferences, update }: {
     {callNotes && !callOpen && <CallNotesGlass notes={callNotes} onClose={() => setCallNotes(null)} />}
     {/* The plus is the way around the phone: same spot, on top of every screen. */}
     {!callOpen && <HeluxPlus onPress={openMenu} />}
+    {ownerSheet && <Sheet title="Connect Helux's brain" onClose={() => setOwnerSheet(false)}>
+      <Copy>Sign in once with your PREPHUB owner login. Helux stays signed in after this.</Copy>
+      <TextInput accessibilityLabel="Owner email" placeholder="Email" placeholderTextColor={muted} autoCapitalize="none" keyboardType="email-address"
+        value={ownerEmail} onChangeText={setOwnerEmail} style={{ color: '#fff', fontSize: 17, padding: 14, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)' }} />
+      <TextInput accessibilityLabel="Owner password" placeholder="Password" placeholderTextColor={muted} secureTextEntry
+        value={ownerPass} onChangeText={setOwnerPass} style={{ color: '#fff', fontSize: 17, padding: 14, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)' }} />
+      <Action disabled={!ownerEmail || !ownerPass} onPress={() => { void (async () => {
+        try { await signInToHelixCore(ownerEmail, ownerPass); setOwnerPass(''); setOwnerMsg(''); setOwnerSheet(false); void say('Connected. Ask me again.'); }
+        catch (e) { setOwnerMsg(e instanceof Error ? e.message : 'Could not sign in.'); }
+      })(); }}>Sign in</Action>
+      {Boolean(ownerMsg) && <Copy>{ownerMsg}</Copy>}
+    </Sheet>}
     {!callOpen && (voiceGate === 'ask' || voiceGate === 'settings') && <VoiceButton settings={voiceGate === 'settings'} onPress={() => { void activateVoice(); }} />}
     {/* The plus menu changes with the screen you're on; Home is always first. */}
     {pane === 'menu' && <Sheet title={menuKind === 'text' ? 'Texts' : menuKind === 'categories' ? 'Categories' : menuKind === 'commands' ? 'Command center' : 'Helux'} onClose={close}>
