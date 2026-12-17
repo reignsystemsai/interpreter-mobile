@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { phoneRpc } from '@reign/phone-engine/src/services/supabase';
-import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Image, Modal, Pressable, Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, Image, Modal, PanResponder, Pressable, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHeluxTheme } from '../theme';
 import { allThreads, threadKey } from './threadStore';
@@ -9,7 +9,9 @@ import { allThreads, threadKey } from './threadStore';
 /** The text message feed — every conversation, newest first, like any phone. */
 type Entry = { phone: string; name: string; body: string; at: string };
 
-export function Messages({ deviceId, nameFor, photoFor, onOpen, onNew, onClose }: {
+export function Messages({ deviceId, nameFor, photoFor, onOpen, onNew, onClose, onSwipe }: {
+  /** Thumb swipe left/right to the next/previous main screen. */
+  onSwipe?: (dir: 1 | -1) => void;
   deviceId: string; nameFor: (phone: string) => string | undefined; photoFor: (phone: string) => string | undefined;
   onOpen: (phone: string, name: string) => void; onNew: () => void; onClose: () => void;
 }) {
@@ -47,8 +49,13 @@ export function Messages({ deviceId, nameFor, photoFor, onOpen, onNew, onClose }
     return d.toDateString() === new Date().toDateString()
       ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   };
-  return <Modal animationType="slide" onRequestClose={onClose}>
-    <View style={{ flex: 1, backgroundColor: '#05070D', paddingTop: safe.top + 8 }}>
+  const swipe = useRef(onSwipe); swipe.current = onSwipe;
+  const pan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_e, g) => Math.abs(g.dx) > 28 && Math.abs(g.dx) > Math.abs(g.dy) * 2.2,
+    onPanResponderRelease: (_e, g) => { if (Math.abs(g.dx) > 70 && Math.abs(g.vx) > 0.15) swipe.current?.(g.dx < 0 ? 1 : -1); },
+  })).current;
+  return <Modal animationType="fade" onRequestClose={onClose}>
+    <View {...pan.panHandlers} style={{ flex: 1, backgroundColor: '#05070D', paddingTop: safe.top + 8 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18 }}>
         <Text style={{ flex: 1, color: '#fff', fontSize: 32, fontFamily: 'SpaceGroteskSemibold' }}>{showArchived ? 'Archived' : 'Messages'}</Text>
         <Pressable onPress={() => setShowArchived(a => !a)} style={{ padding: 8 }}><Ionicons name={showArchived ? 'chatbubbles' : 'archive-outline'} size={22} color="#fff" /></Pressable>

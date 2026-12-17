@@ -12,6 +12,8 @@ export type Preferences = {
   haptics: boolean;
   openingSound: boolean;
   voiceCommands: boolean;
+  /** Helux has asked for the microphone at least once on this install (turns listening on for older installs). */
+  voiceAsked: boolean;
   preferredName: string;
   language: CallLanguage;
   /** Helux has given his first-open greeting ("My name is Helux. Is it okay if I show you around?"). */

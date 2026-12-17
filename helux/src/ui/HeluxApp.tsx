@@ -11,7 +11,7 @@ import * as Notifications from 'expo-notifications';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, AppState, Linking, Platform, ScrollView, TextInput, View,
+  Alert, AppState, Linking, Platform, ScrollView, TextInput, View, PanResponder
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HeluxTheme } from './theme';
@@ -220,10 +220,26 @@ function HeluxWorkspace({ preferences, update }: {
   // Ask once for speech + mic permission so hands-free listening can start.
   const askedVoice = useRef(false);
   useEffect(() => {
-    if (loading || (online && !profile) || !preferences.voiceCommands || askedVoice.current) return;
+    if (loading || (online && !profile) || askedVoice.current) return;
+    // Older installs may have saved "voice off": the first time on this version, Helux turns listening on and asks.
+    if (!preferences.voiceCommands && preferences.voiceAsked) return;
     askedVoice.current = true;
-    void enableVoiceCommands().catch(() => undefined);
-  }, [loading, online, profile, preferences.voiceCommands]);
+    if (!preferences.voiceAsked) update({ voiceCommands: true, voiceAsked: true });
+    const t = setTimeout(() => {
+      void enableVoiceCommands().catch(() => {
+        Alert.alert('Let Helux hear you', 'Turn on Microphone and Speech Recognition for Helux in Settings.',
+          [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } }]);
+      });
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [loading, online, profile, preferences.voiceCommands, preferences.voiceAsked]);
+  // Thumb swipes left/right move between the main screens.
+  const swipeTo = useRef<(dir: 1 | -1) => void>(() => undefined);
+  const swiper = useRef(PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_e, g) => Math.abs(g.dx) > 28 && Math.abs(g.dx) > Math.abs(g.dy) * 2.2,
+    onPanResponderRelease: (_e, g) => { if (Math.abs(g.dx) > 70 && Math.abs(g.vx) > 0.15) swipeTo.current(g.dx < 0 ? 1 : -1); },
+    onPanResponderTerminationRequest: () => true,
+  })).current;
 
   useEffect(() => {
     if (loading || (online && !profile) || callOpen || tab !== 'home') return;
@@ -925,7 +941,20 @@ function HeluxWorkspace({ preferences, update }: {
 
   const message = error || active.error || classic.error || switchNotice
     || (!online ? 'Phone backend setup is pending.' : '');
-  return <View style={{ flex: 1 }}>
+  const SCREENS = ['home', 'categories', 'texts', 'recents', 'commands'] as const;
+  const here: typeof SCREENS[number] = pane === 'tutorial' ? 'commands' : pane === 'inbox' ? 'texts'
+    : flow?.kind === 'contacts' ? 'categories' : tab === 'recents' ? 'recents' : 'home';
+  swipeTo.current = dir => {
+    if (callOpen || flow?.kind === 'text' || helping || searching) return;
+    const next = SCREENS[(SCREENS.indexOf(here) + dir + SCREENS.length) % SCREENS.length];
+    setPane(null); setPlaces(null); if (flowRef.current) closeFlow();
+    if (next === 'home') navigate('home');
+    else if (next === 'categories') { navigate('home'); openContacts(); }
+    else if (next === 'texts') { navigate('home'); setPane('inbox'); }
+    else if (next === 'recents') navigate('recents');
+    else { navigate('home'); setPane('tutorial'); }
+  };
+  return <View style={{ flex: 1 }} {...swiper.panHandlers}>
     {screen}
     {places && !callOpen && <PlacesGlass places={places} onClose={() => setPlaces(null)} />}
     {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
@@ -1068,7 +1097,7 @@ function HeluxWorkspace({ preferences, update }: {
       </ScrollView>
     </Sheet>}
     {pane === 'compose' && profile && <Compose address={address} profile={profile} normalize={dialingNumber} onClose={close} />}
-    {pane === 'inbox' && profile && <Messages deviceId={profile.deviceId} onClose={close}
+    {pane === 'inbox' && profile && <Messages deviceId={profile.deviceId} onClose={close} onSwipe={dir => swipeTo.current(dir)}
       nameFor={phone => rowForPhone(phone)?.name} photoFor={phone => rowForPhone(phone)?.photo}
       onOpen={(phone, label) => { close(); setFlow({ kind: 'text', step: 'chat', to: { name: label, phone }, body: '', live: '' }); }}
       onNew={() => { close(); openContacts('favorites'); }} />}
