@@ -107,8 +107,13 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
         }
         if (!isFinal) return;
         const raw = results[0]?.transcript.trim() ?? '';
-        const woke = /^(hey\s+)?(helux|helix|he\s?lux|he\s?lix)[,.!\s]+\S/i.test(raw);
-        let original = raw.replace(/^(hey\s+)?(helux|helix|he\s?lux|he\s?lix)[,.!\s]+/i, '');
+        // His name can be anywhere in what you said, and phones often mishear it (Felix, Hilux, Hey Lux…).
+        const WAKE = /\b(?:(?:hey|hi|okay|ok|yo)\s+)?(?:helux|helix|he\s?lux|he\s?lix|felix|heelix|hellix|helics|heliks|hilux|hey\s?lux|hey\s?lix|hello\s?lux)\b[,.!?\s]*/gi;
+        const wakes = [...raw.matchAll(WAKE)];
+        const last = wakes[wakes.length - 1];
+        const woke = !!last && raw.slice(last.index! + last[0].length).trim().length > 0;
+        let original = woke ? raw.slice(last!.index! + last![0].length).trim() : raw;
+        if (woke) debugLog('listen.wake', { said: original.slice(0, 80) });
         // Your own commands ("When I say ___, Helux does ___") turn into the command they stand for.
         const yours = mode === 'always' || mode === 'menu' ? myCommandFor(original) : undefined;
         if (yours) original = yours;

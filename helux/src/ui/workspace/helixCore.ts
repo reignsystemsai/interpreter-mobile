@@ -144,10 +144,11 @@ export type WorldReply = { speech: string; cards: PlaceCard[]; state: unknown };
 export async function askHelixWorld(question: string, state: unknown, location?: { lat: number; lon: number }): Promise<WorldReply> {
   const token = await ownerAuth();
   const local_time = new Date().toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' });
-  const response = await fetch(url + '/functions/v1/helix-core', {
+  // Helux's own brain (Claude, read-only: web search only).
+  const response = await fetch(url + '/functions/v1/helux-brain', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ action: 'ask', text: question, state, location, local_time }),
+    body: JSON.stringify({ text: question, state, location, local_time }),
   });
   if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can look things up.');
   if (!response.ok) throw new Error('Helux could not look that up right now.');

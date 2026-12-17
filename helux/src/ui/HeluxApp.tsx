@@ -25,6 +25,7 @@ import { Backdrop, Copy, glass, muted } from './folder2/Design';
 import { loadDetails, loadPreferences, readNickname, saveDetails, saveNickname, savePreferences } from './folder2/preferences';
 import { enableVoiceCommands, useVoiceCommands, voicePermission, type Heard } from './folder2/VoiceCommands';
 import { VoiceButton } from './voice/VoiceButton';
+import { debugLog } from './voice/debugLog';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
 import { addOwn, loadBook, place, rename, spokenCategory, type Book, type Category } from './voice/contactBook';
@@ -734,6 +735,7 @@ function HeluxWorkspace({ preferences, update }: {
       await say(reply.speech);
     } catch (problem) {
       setPlaces(p => p ? { ...p, busy: false, live: undefined } : p);
+      debugLog('brain.error', { message: problem instanceof Error ? problem.message : String(problem) });
       await say(problem instanceof Error && /sign in/i.test(problem.message) ? (setOwnerSheet(true), 'Sign in once with your PREPHUB owner login so I can look things up.') : "I couldn't look that up just now.");
     } finally {
       followUntil.current = Date.now() + 25000;
