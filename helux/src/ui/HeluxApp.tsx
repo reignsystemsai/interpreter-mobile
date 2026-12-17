@@ -222,6 +222,15 @@ function HeluxWorkspace({ preferences, update }: {
   }, []);
   // Voice: the phone's own permission prompt appears once, from the "Activate voice" button that shows after
   // Helux lands and makes his sound. Once allowed, the button never shows again and Helux always listens.
+  useEffect(() => {
+    if (__DEV__) return;
+    void (async () => { try {
+      const Updates = await import('expo-updates');
+      if (!Updates.isEnabled) return;
+      const r = await Updates.checkForUpdateAsync();
+      if (r.isAvailable) { await Updates.fetchUpdateAsync(); await Updates.reloadAsync(); }
+    } catch { /* stay on what we have */ } })();
+  }, []);
   const [voiceGate, setVoiceGate] = useState<'granted' | 'ask' | 'settings' | 'none' | null>(null);
   useEffect(() => {
     if (loading || (online && !profile)) return;
@@ -230,6 +239,23 @@ function HeluxWorkspace({ preferences, update }: {
     const sub = AppState.addEventListener('change', st => { if (st === 'active') void voicePermission().then(setVoiceGate); });
     return () => { clearTimeout(t); sub.remove(); };
   }, [loading, online, profile]);
+  const holdH = (down: boolean) => {
+    if (down) {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      if (voiceGate === 'ask' || voiceGate === 'settings') { void activateVoice(); return; }
+      voiceOutput.stop();
+      holdWords.current = ''; holdRef.current = true; setHoldTalk(true);
+      return;
+    }
+    if (!holdRef.current) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setHoldTalk(false);
+    setTimeout(() => {
+      holdRef.current = false;
+      const words = holdWords.current; holdWords.current = '';
+      if (words) void askHelux(words);
+    }, 700);
+  };
   const activateVoice = useCallback(async () => {
     if (voiceGate === 'settings') { void Linking.openSettings(); return; }
     try { await enableVoiceCommands(); } catch { /* declined */ }
@@ -349,6 +375,10 @@ function HeluxWorkspace({ preferences, update }: {
   };
   const [convo, setConvo] = useState<{ phone: string; name: string; photo?: string } | null>(null);
   const [convoListening, setConvoListening] = useState(false);
+  // Hold the H to talk: it presses in (with a tap you can feel), Helux listens while you hold, and answers on release.
+  const [holdTalk, setHoldTalk] = useState(false);
+  const holdRef = useRef(false);
+  const holdWords = useRef('');
   const convoInto = useRef<((words: string, done: boolean) => void) | null>(null);
   const rowForPhone = (phone: string) => everyone().find(r => threadKey(r.phone) === threadKey(phone));
   const everyone = (): ContactRow[] => (['favorites', 'business', 'personal', 'customers', 'crm'] as Category[]).flatMap(contactRows);
@@ -372,7 +402,7 @@ function HeluxWorkspace({ preferences, update }: {
   const askingTour = useRef(false);
   const say = (line: string) => voiceOutput.speak(line).catch(report);
   const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-  const dictating = convoListening || (!!helping && helping.stage !== 'drafting') || Boolean(flow && !('demo' in flow && flow.demo) && (
+  const dictating = holdTalk || convoListening || (!!helping && helping.stage !== 'drafting') || Boolean(flow && !('demo' in flow && flow.demo) && (
     (flow.kind === 'text' && (flow.step === 'to' || flow.step === 'body'))
     || (flow.kind === 'email' && (flow.step === 'to' || flow.step === 'subject' || flow.step === 'body'))
     || flow.kind === 'phone'));
@@ -751,6 +781,11 @@ function HeluxWorkspace({ preferences, update }: {
   };
 
   const heard = (command: Heard) => {
+    if (holdRef.current && typeof command === 'object' && ('partial' in command || 'dictated' in command || 'loose' in command || 'ask' in command)) {
+      const w = 'partial' in command ? command.partial : 'dictated' in command ? command.dictated : 'loose' in command ? command.loose : command.ask;
+      if (w.trim()) holdWords.current = w.trim();
+      return;
+    }
     if (typeof command === 'object') {
       setSpeechMenu(false);
       if ('ask' in command) { void askHelux(command.ask); return; }
@@ -917,7 +952,7 @@ function HeluxWorkspace({ preferences, update }: {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
       onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
       small={heluxWaiting} away={!!helping} dockAt={categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
-      intro={intro} mic={speechMenu} speaking={voiceOutput.speaking}
+      intro={intro} mic={speechMenu || holdTalk} speaking={voiceOutput.speaking} pressed={holdTalk} onHold={holdH}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
     screen = <AgentsScreen onMenu={openMenu} onRecent={() => navigate('recents')} onInbox={() => setPane('inbox')}
