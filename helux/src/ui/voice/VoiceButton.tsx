@@ -7,7 +7,7 @@ export function VoiceButton({ onPress, settings }: { onPress: () => void; settin
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="Turn on Helux voice"
       style={({ pressed }) => [{ backgroundColor: glass, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14, paddingHorizontal: 26, borderRadius: 30, opacity: pressed ? 0.7 : 1 }]}>
       <Text style={{ fontSize: 18 }}>🎙</Text>
-      <Text style={{ color: '#fff', fontSize: 16, fontWeight: '600', letterSpacing: 0.3 }}>{settings ? 'Turn on voice in Settings' : 'Activate voice'}</Text>
+      <Text style={{ color: '#fff', fontSize: 16, fontWeight: '600', letterSpacing: 0.3 }}>Activate voice</Text>
     </Pressable>
   </View>;
 }

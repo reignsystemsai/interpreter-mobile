@@ -257,10 +257,19 @@ function HeluxWorkspace({ preferences, update }: {
       if (words) void askHelux(words);
     }, 700);
   };
+  const micTries = useRef(0);
   const activateVoice = useCallback(async () => {
-    if (voiceGate === 'settings') { void Linking.openSettings(); return; }
+    // Always try the phone's own prompt first (Android reports "can't ask" before it has ever asked).
+    // Only if the phone still refuses after a real try do we offer Settings.
     try { await enableVoiceCommands(); } catch { /* declined */ }
-    const now = await voicePermission();
+    if (Platform.OS === 'android') try { const { requestRecordingPermissionsAsync } = await import('expo-audio'); await requestRecordingPermissionsAsync(); } catch { /* fine */ }
+    let now = await voicePermission();
+    if (now !== 'granted') { try { await enableVoiceCommands(); } catch { /* */ } now = await voicePermission(); }
+    debugLog('voice.activate', { result: now });
+    if (now !== 'granted' && micTries.current++ >= 1) {
+      Alert.alert('Turn on the microphone', 'In Settings, tap Permissions → Microphone → Allow, then come back to Helux.',
+        [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } }]);
+    }
     setVoiceGate(now);
     // Location for weather and "near me": asked once, right after voice.
     if (now === 'granted') try {
