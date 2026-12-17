@@ -121,6 +121,8 @@ function HeluxWorkspace({ preferences, update }: {
   const [speechMenu, setSpeechMenu] = useState(false);
   const [nickname, setNickname] = useState('');
   const report = useCallback((problem: unknown) => {
+    // Helix Core sign-in reminders never sit on top of the screen.
+    if (problem instanceof Error && /sign in to helix core/i.test(problem.message)) return;
     setError(problem instanceof Error ? problem.message : 'Something went wrong. Please try again.');
   }, []);
   const { classic, translator, switchStage, switchNotice } = usePhoneCalls(profile, report);

@@ -8,7 +8,7 @@ import * as Haptics from 'expo-haptics';
  */
 export async function playOpening(sound = true, shake = true) {
   if (sound) try {
-    await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers' });
+    await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: true });
     const player = createAudioPlayer(require('../sounds/helux-swoosh.wav'));
     player.volume = 1;
     player.play();
@@ -24,7 +24,7 @@ export async function playOpening(sound = true, shake = true) {
 /** The agents-report drum, for when Helux reports what the agents (calls / texts / email) did. */
 export async function playAgentsReport() {
   try {
-    await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers' });
+    await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: true });
     const player = createAudioPlayer(require('../sounds/helux-agents-report.wav'));
     player.play();
     setTimeout(() => player.remove(), 3000);
