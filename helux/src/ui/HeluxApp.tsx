@@ -293,7 +293,7 @@ function HeluxWorkspace({ preferences, update }: {
     if (loading || (online && !profile) || callOpen || tab !== 'home') return;
     const { openingSound, haptics } = soundPrefs.current;
     setIntro(true);
-    if ((openingSound || haptics) && loud()) void playOpening(openingSound, haptics);
+    if ((openingSound || haptics) && loud()) void playOpening(false, haptics) /* opening sound off while we test the mic */;
     const timer = setTimeout(() => setIntro(false), 2200);
     return () => clearTimeout(timer);
   }, [loading, online, profile, callOpen, tab, homeVisit]);
@@ -433,7 +433,7 @@ function HeluxWorkspace({ preferences, update }: {
     const docked = flow?.kind === 'text' || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'contacts';
     if (wasDocked.current && !docked && !callOpen && tab === 'home' && loud()) {
       const { openingSound, haptics } = soundPrefs.current;
-      if (openingSound || haptics) void playOpening(openingSound, haptics);
+      if (openingSound || haptics) void playOpening(false, haptics) /* opening sound off while we test the mic */;
     }
     wasDocked.current = docked;
   }, [flow?.kind, callOpen, tab]);
@@ -454,7 +454,7 @@ function HeluxWorkspace({ preferences, update }: {
     if (!fresh && helpingRef.current?.stage === 'drafts') { await draftWith(helpingRef.current.guide ?? ''); return; }
     seenDrafts.current = [];
     const { openingSound, haptics } = soundPrefs.current;
-    if (openingSound || haptics) void playOpening(openingSound, haptics);
+    if (openingSound || haptics) void playOpening(false, haptics) /* opening sound off while we test the mic */;
     const question = "Let me take a look. Tell me when I've read enough.";
     setHelping({ stage: 'reading', question, drafts: [] });
     await say(question);
@@ -521,7 +521,7 @@ function HeluxWorkspace({ preferences, update }: {
   useEffect(() => {
     if (wasWaiting.current && !heluxWaiting && (flow?.kind === 'text' || flow?.kind === 'contacts') && loud()) {
       const { openingSound, haptics } = soundPrefs.current;
-      if (openingSound || haptics) void playOpening(openingSound, haptics);
+      if (openingSound || haptics) void playOpening(false, haptics) /* opening sound off while we test the mic */;
     }
     wasWaiting.current = heluxWaiting;
   }, [heluxWaiting, flow?.kind]);
