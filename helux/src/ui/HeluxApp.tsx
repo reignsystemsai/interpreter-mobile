@@ -25,6 +25,8 @@ import { Backdrop, Copy, glass, muted } from './folder2/Design';
 import { loadDetails, loadPreferences, readNickname, saveDetails, saveNickname, savePreferences } from './folder2/preferences';
 import { enableVoiceCommands, useVoiceCommands, voicePermission, type Heard } from './folder2/VoiceCommands';
 import { VoiceButton } from './voice/VoiceButton';
+import { File } from 'expo-file-system';
+import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { debugLog } from './voice/debugLog';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
@@ -240,22 +242,49 @@ function HeluxWorkspace({ preferences, update }: {
     const sub = AppState.addEventListener('change', st => { if (st === 'active') void voicePermission().then(setVoiceGate); });
     return () => { clearTimeout(t); sub.remove(); };
   }, [loading, online, profile]);
+  // Hold the H to talk: Helux RECORDS while you hold (like a voice memo) and his brain hears the recording.
+  // No phone speech engine in the way — that was what kept missing your words.
+  const talkRec = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const talkStarted = useRef(0);
   const holdH = (down: boolean) => {
     if (down) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      if (voiceGate === 'ask' || voiceGate === 'settings') { void activateVoice(); return; }
       voiceOutput.stop();
-      holdWords.current = ''; holdRef.current = true; setHoldTalk(true);
+      holdRef.current = true; setHoldTalk(true);
+      void (async () => {
+        try {
+          const perm = await requestRecordingPermissionsAsync();
+          debugLog('talk.permission', { granted: perm.granted, canAskAgain: perm.canAskAgain });
+          if (!perm.granted) {
+            holdRef.current = false; setHoldTalk(false);
+            Alert.alert('Turn on the microphone', 'Settings → Apps → Helux → Permissions → Microphone → Allow.',
+              [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } }]);
+            return;
+          }
+          await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+          await talkRec.prepareToRecordAsync();
+          if (!holdRef.current) return;
+          talkRec.record(); talkStarted.current = Date.now();
+        } catch (e) { debugLog('talk.error', { at: 'start', message: String(e) }); holdRef.current = false; setHoldTalk(false); }
+      })();
       return;
     }
     if (!holdRef.current) return;
+    holdRef.current = false;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setHoldTalk(false);
-    setTimeout(() => {
-      holdRef.current = false;
-      const words = holdWords.current; holdWords.current = '';
-      if (words) void askHelux(words);
-    }, 700);
+    void (async () => {
+      try {
+        if (!talkStarted.current) return;
+        const held = Date.now() - talkStarted.current; talkStarted.current = 0;
+        await talkRec.stop();
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+        if (held < 500 || !talkRec.uri) { void say('Hold me while you talk, then let go.'); return; }
+        const audio = await new File(talkRec.uri).base64();
+        debugLog('talk.sent', { ms: held, kb: Math.round(audio.length / 1365) });
+        await askWorld('', audio);
+      } catch (e) { debugLog('talk.error', { at: 'stop', message: String(e) }); void say("I couldn't hear that. Try again."); }
+    })();
   };
   const micTries = useRef(0);
   const activateVoice = useCallback(async () => {
@@ -417,7 +446,7 @@ function HeluxWorkspace({ preferences, update }: {
   const askingTour = useRef(false);
   const say = (line: string) => voiceOutput.speak(line).catch(report);
   const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-  const dictating = holdTalk || convoListening || (!!helping && helping.stage !== 'drafting') || Boolean(flow && !('demo' in flow && flow.demo) && (
+  const dictating = convoListening || (!!helping && helping.stage !== 'drafting') || Boolean(flow && !('demo' in flow && flow.demo) && (
     (flow.kind === 'text' && (flow.step === 'to' || flow.step === 'body'))
     || (flow.kind === 'email' && (flow.step === 'to' || flow.step === 'subject' || flow.step === 'body'))
     || flow.kind === 'phone'));
@@ -731,10 +760,12 @@ function HeluxWorkspace({ preferences, update }: {
       return pos ? { lat: pos.coords.latitude, lon: pos.coords.longitude } : undefined;
     } catch { return undefined; }
   };
-  const askWorld = async (question: string) => {
-    if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
+  const askWorld = async (question: string, audio?: string) => {
+    if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question || 'Listening…' } : p);
     try {
-      const reply = await askHelixWorld(question, worldState.current, await where());
+      const reply = await askHelixWorld(question, worldState.current, await where(), audio);
+      if (audio) { question = reply.heard || ''; debugLog('talk.heard', { text: question.slice(0, 120) });
+        const d = question.match(DAISY); if (d) { await askDaisy(d[1]!, d[2]!); return; } }
       worldState.current = reply.state;
       if (reply.cards.length) {
         if (flowRef.current) closeFlow();
@@ -872,7 +903,7 @@ function HeluxWorkspace({ preferences, update }: {
   // and during calls (the call owns the mic). While a text/email/call is being spoken, he takes dictation.
   const voice = useVoiceCommands(incoming ? (preferences.voiceCommands ? 'incoming' : null)
     : callOpen || voiceOutput.speaking || recordingMemo ? null
-    : preferences.voiceCommands ? (dictating ? 'dictate' : 'always') : speechMenu ? 'menu' : null,
+    : dictating ? 'dictate' : speechMenu ? 'menu' : null, // always-on listening paused: hold the H to talk
     heard, () => setSpeechMenu(false));
 
   const dial = (raw: string, media: CallDetail['media'], label?: string) => {
@@ -1110,7 +1141,7 @@ function HeluxWorkspace({ preferences, update }: {
       })(); }}>Sign in</Action>
       {Boolean(ownerMsg) && <Copy>{ownerMsg}</Copy>}
     </Sheet>}
-    {!callOpen && (voiceGate === 'ask' || voiceGate === 'settings') && <VoiceButton settings={voiceGate === 'settings'} onPress={() => { void activateVoice(); }} />}
+    {false && !callOpen && (voiceGate === 'ask' || voiceGate === 'settings') && <VoiceButton settings={voiceGate === 'settings'} onPress={() => { void activateVoice(); }} />}
     {/* The plus menu changes with the screen you're on; Home is always first. */}
     {pane === 'menu' && <Sheet title={menuKind === 'text' ? 'Texts' : menuKind === 'categories' ? 'Categories' : menuKind === 'commands' ? 'Command center' : 'Helux'} onClose={close}>
       <Action onPress={() => { close(); setVanish(false); closeFlow(); setPlaces(null); navigate('home'); }}>Home</Action>

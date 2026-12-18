@@ -134,27 +134,27 @@ export async function suggestReplies(conversation: string, avoid: string[], guid
 }
 
 export type PlaceCard = { title: string; details: string[]; place: string; url: string };
-export type WorldReply = { speech: string; cards: PlaceCard[]; state: unknown };
+export type WorldReply = { speech: string; cards: PlaceCard[]; state: unknown; heard?: string };
 
 /**
  * Anything you'd ask Google or ChatGPT — restaurants, mechanics, hairstylists, directions, hours, weather, news.
  * Goes to Helix Core's brain (live web search + Google Maps links, same brain Speak Telly used). It keeps the
  * conversation in `state`, so "only four stars and up" or "directions to the first one" follow on naturally.
  */
-export async function askHelixWorld(question: string, state: unknown, location?: { lat: number; lon: number }): Promise<WorldReply> {
+export async function askHelixWorld(question: string, state: unknown, location?: { lat: number; lon: number }, audio?: string): Promise<WorldReply> {
   const token = await ownerAuth();
   const local_time = new Date().toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' });
   // Helux's own brain (Claude, read-only: web search only).
   const response = await fetch(url + '/functions/v1/helux-brain', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ text: question, state, location, local_time }),
+    body: JSON.stringify({ text: question, state, location, local_time, audio }),
   });
   if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can look things up.');
   if (!response.ok) throw new Error('Helux could not look that up right now.');
-  const data = await response.json() as { speech?: string; cards?: PlaceCard[]; state?: unknown };
+  const data = await response.json() as { speech?: string; cards?: PlaceCard[]; state?: unknown; heard?: string };
   const cards = (data.cards ?? []).filter(c => c && c.title).slice(0, 4);
-  return { speech: data.speech || (cards.length ? 'Here’s what I found.' : 'I couldn’t find that.'), cards, state: data.state ?? state };
+  return { speech: data.speech || (cards.length ? 'Here’s what I found.' : 'I couldn’t find that.'), cards, state: data.state ?? state, heard: (data as { heard?: string }).heard };
 }
 
 export type DaisyReply = { answer: string; draftId?: string; draftKind?: string };
