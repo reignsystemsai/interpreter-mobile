@@ -52,7 +52,8 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
   useEffect(() => {
     if (!mode) { setLevel(0); return; }
     const speech = speechModule();
-    if (!speech?.supportsOnDeviceRecognition()) {
+    // Listen whenever speech recognition exists — on-device or not (it used to stop here on phones without on-device speech).
+    if (!speech) {
       if (mode !== 'incoming') end.current();
       return;
     }
@@ -65,7 +66,8 @@ export function useVoiceCommands(mode: ListenMode, onCommand: (command: Heard) =
     let canRetry = true;
     let waits = 0;
     // Use Apple/Google on-device speech when it's there; otherwise regular speech recognition.
-    let onDevice = (() => { try { return speech.supportsOnDeviceRecognition(); } catch { return false; } })();
+    // Apple/Google's regular (network) recognition: the most reliable at hearing you; on-device was missing speech.
+    let onDevice = false;
     const start = async () => {
       if (starting || running || disposed || AppState.currentState !== 'active') return;
       starting = true;
