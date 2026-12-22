@@ -60,7 +60,7 @@ import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer,
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
 import { CALL_DOCK, CallGlass, CallTab } from './voice/CallGlass';
-import { afterCall, asksToHide, asksToSee, follow, isOver, report as callReport, spoke, withoutTranscript, type Watched } from './voice/callWatch';
+import { afterCall, asksToHide, asksToRead, conversation, offer, asksToSee, follow, isOver, report as callReport, spoke, withoutTranscript, type Watched } from './voice/callWatch';
 
 const DEMO_CONTACTS = ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 'Taylor Brooks', 'Chris Morgan', 'Jamie Cole', 'Riley Hart', 'Morgan Diaz']
   .map((name, i) => ({ name, phone: `(305) 555-01${String(10 + i * 7).padStart(2, '0')}` }));
@@ -973,6 +973,7 @@ function HeluxWorkspace({ preferences, update }: {
   const [tabStays, setTabStays] = useState(''); // a finished call stays one tap away for two minutes
   const openTranscript = () => { if (flowRef.current) closeFlow(); setPlaces(null); setPane(null); navigate('home'); setShowCall(true); };
   const [savedCall, setSavedCall] = useState('');
+  const readOffer = useRef(0); // when he asked "would you like me to read the message out loud?"
   const wrapUp = useRef<ReturnType<typeof afterCall>>(undefined); // asked for while the call was still going
   const keepCall = () => { const w = watchedRef.current; if (!w?.lines.length) return false; try { saveCall(w); setSavedCall(w.id); return true; } catch (problem) { report(problem); return false; } };
   /** "This was a business conversation": dates, times, key points and a summary, on screen and in his email. */
@@ -985,9 +986,9 @@ function HeluxWorkspace({ preferences, update }: {
     try {
       const notes = await writeCallNotes(w);
       setSavedCall(w.id); setCallNotes(notes);
-      if (!want.email) return `Here are your notes, sir. ${notes.summary}`;
+      if (!want.email) return 'Your notes are on the screen, sir.';
       const to = await mailNotes(notes).catch(() => null);
-      return `${notes.summary} ${to ? 'The notes are in your email, sir.' : "The email didn't go through, sir, but your notes are on the screen and saved."}`;
+      return `${to ? 'Your notes are on the screen and in your email, sir.' : "The email didn't go through, sir, but your notes are on the screen and saved."}`;
     } catch (problem) { setCallNotes(null); report(problem); return "I couldn't write the notes just now, sir. The conversation is saved."; }
   };
   /** Tells him something he didn't just ask for: waits for a gap, then picks the conversation back up. */
@@ -1019,7 +1020,12 @@ function HeluxWorkspace({ preferences, update }: {
     noteOrder('The call is over. ' + line);
     if (mine()) { setWatched({ ...w, outcome: line }); setTabStays(id); setTimeout(() => setTabStays(t => t === id ? '' : t), 120000); }
     const later = mine() ? wrapUp.current : undefined; wrapUp.current = undefined;
-    await announce(later && w.lines.length ? await finishCall(later) : line, true);
+    if (later && w.lines.length) { await announce(await finishCall(later), true); return; }
+    // The words stay on the glass. Out loud he only says how it ended, and asks before reading anything.
+    const ask = w.status === 'completed' && spoke(w);
+    if (ask) readOffer.current = Date.now();
+    await announce(ask ? offer(w) : line, true);
+    if (ask) readOffer.current = Date.now();
   };
   /** Doug said yes to exactly what was read back. */
   const carryOut = async (o: Order) => {
@@ -1056,7 +1062,7 @@ function HeluxWorkspace({ preferences, update }: {
     const turn = talkTurn.current;
     const sent = Date.now();
     const live = () => turn === talkTurn.current && !holdRef.current;
-    let question = 'text' in input ? input.text : '', order = '', view: 'show' | 'hide' | 'confirm' | undefined, showIt = false, wrap: ReturnType<typeof afterCall>, ended: 'miss' | 'bye' | undefined, approved: Order | undefined, dropped = false, spoke = false, failed: Error | undefined;
+    let question = 'text' in input ? input.text : '', order = '', view: 'show' | 'hide' | 'confirm' | undefined, showIt = false, wrap: ReturnType<typeof afterCall>, read: 'message' | 'all' | 'no' | undefined, ended: 'miss' | 'bye' | undefined, approved: Order | undefined, dropped = false, spoke = false, failed: Error | undefined;
     let mouth: ReturnType<typeof voiceOutput.talk> | undefined;
     try {
       let here = await Promise.race([talkWhere.current ?? Promise.resolve(undefined), wait(600).then(() => undefined)]);
@@ -1084,6 +1090,12 @@ function HeluxWorkspace({ preferences, update }: {
           }
           if (watchedRef.current && (asksToHide(question) || asksToSee(question))) { view = asksToHide(question) ? 'hide' : 'show'; return false; }
           if (watchedRef.current && !waitingOrder && (wrap = afterCall(question))) return false;
+          const offeredRead = Date.now() - readOffer.current < 60000; readOffer.current = 0;
+          if (watchedRef.current?.endedAt && !waitingOrder) {
+            const answer = offeredRead ? orderReply(question) : 'other';
+            read = asksToRead(question) ?? (answer === 'yes' ? 'message' : answer === 'no' ? 'no' : undefined);
+            if (read) return false;
+          }
           if (daisyDraft.current && /^(send it|go ahead|yes|do it|approve it?)\b/i.test(question)) { order = question; return false; }
           if (isStop(question) || GOODBYE.test(question)) { ended = 'bye'; return false; }
           if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
@@ -1108,12 +1120,17 @@ function HeluxWorkspace({ preferences, update }: {
         return true;
       });
       }
-    } catch (problem) { if (!order && !ended && !approved && !dropped && !view && !wrap) failed = problem instanceof Error ? problem : new Error(String(problem)); }
+    } catch (problem) { if (!order && !ended && !approved && !dropped && !view && !wrap && !read) failed = problem instanceof Error ? problem : new Error(String(problem)); }
     if (!live()) return 'stop';
     if (ended) return ended;
     if (dropped) { await say('Okay, I won’t.'); return 'more'; }
     // While Daisy is on the phone he answers only to his name, so he doesn't mistake the call in the room for you.
     if (approved) { await carryOut(approved); return watchedRef.current && !watchedRef.current.endedAt ? 'bye' : 'more'; }
+    if (read) {
+      const w = watchedRef.current;
+      await say(read === 'no' || !w ? 'Very good, sir.' : read === 'all' ? conversation(w).replace(/\n/g, '. ').slice(0, 1800) : (w.outcome ?? callReport(w)).replace(/^Daisy's call with .*? is done, sir\. /, ''));
+      return 'more';
+    }
     if (wrap) { if (wrap.notes && watchedRef.current?.endedAt) await say('One moment, sir.'); const line = await finishCall(wrap); if (live()) await say(line); return 'more'; }
     if (view === 'show') { openTranscript(); return 'more'; }
     if (view === 'hide') { setShowCall(false); return 'more'; }
