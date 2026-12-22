@@ -180,14 +180,17 @@ export async function askHelixWorld(question: string, state: unknown, location?:
   return { speech: data.speech || (cards.length ? 'Here’s what I found.' : 'I couldn’t find that.'), cards, state: data.state ?? state, heard: (data as { heard?: string }).heard };
 }
 
-type VoiceLine = { t: 'heard'; text: string } | { t: 'say'; text: string; audio: string } | { t: 'error'; error: string }
+/** One call, text or email he has prepared. Nothing goes out until Doug says yes. */
+export type Order = { kind: 'call' | 'connect' | 'text' | 'email'; name: string; phone: string; email: string; message: string };
+export type VoiceInput = { audio: string } | { text: string } | { resume: unknown; contacts: { name: string; group: string; phone: string }[] };
+type VoiceLine = { t: 'heard'; text: string } | { t: 'order'; order: Order } | { t: 'contacts'; query: string; resume: unknown } | { t: 'say'; text: string; audio: string } | { t: 'error'; error: string }
   | { t: 'done'; speech: string; cards: PlaceCard[]; state: unknown };
 
 /**
  * Talking to Helux: sends what you said and hands back each line the moment it's ready, so he starts speaking while the
  * rest of the answer is still being worked out. Return false from `onLine` to hang up.
  */
-export async function talkToHelux(input: { audio: string } | { text: string }, state: unknown, location: { lat: number; lon: number; near?: string } | undefined,
+export async function talkToHelux(input: VoiceInput, state: unknown, location: { lat: number; lon: number; near?: string } | undefined,
   onLine: (line: VoiceLine) => boolean): Promise<void> {
   const token = await ownerAuth();
   const local_time = new Date().toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });

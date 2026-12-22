@@ -32,7 +32,7 @@ import { speechGate, useWakeName } from './voice/WakeName';
 import { requireOptionalNativeModule } from 'expo';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
-import { addOwn, loadBook, place, rename, spokenCategory, type Book, type Category } from './voice/contactBook';
+import { CATEGORIES, addOwn, loadBook, place, rename, spokenCategory, type Book, type Category } from './voice/contactBook';
 import { type ContactRow } from './voice/Touchless';
 import { GlassChat, type GlassChatHandle } from './voice/GlassChat';
 import { HeluxPlus } from './voice/HeluxPlus';
@@ -54,7 +54,7 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux, fetchHeluxVoice } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux, fetchHeluxVoice, type Order, type VoiceInput } from './workspace/helixCore';
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
 
@@ -893,27 +893,65 @@ function HeluxWorkspace({ preferences, update }: {
   const whereIfAllowed = async () => {
     try { return (await Location.getForegroundPermissionsAsync()).status === 'granted' ? await where() : undefined; } catch { return undefined; }
   };
+  const YES = /^(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|go for it|do it|send it|send|please do|confirmed?|correct|that's right|absolutely)\b/i;
+  const pendingOrder = useRef<Order | null>(null);
+  /** People saved on this phone that fit "inspector fort lauderdale": name, company, job, city and your own groups all count. */
+  const searchContacts = (query: string) => {
+    const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1 && !/^(?:the|in|at|my|from|for|of|and|contact|contacts)$/.test(w));
+    if (!words.length) return [];
+    const extra = new Map(contacts.contacts.map(c => [c.id, JSON.stringify(c).toLowerCase()]));
+    return CATEGORIES.flatMap(({ key, label }) => key === 'crm' ? [] : contactRows(key).map(row => {
+      const group = book.labels?.[key] || label;
+      const about = `${row.name} ${group} ${extra.get(row.id) ?? ''}`.toLowerCase();
+      return { name: row.name, group, phone: row.phone, score: words.filter(w => about.includes(w)).length };
+    })).filter(c => c.score > 0).sort((a, b) => b.score - a.score).slice(0, 12).map(({ name, group, phone }) => ({ name, group, phone }));
+  };
+  /** Doug said yes to exactly what was read back. */
+  const carryOut = async (o: Order) => {
+    debugLog('order.go', { kind: o.kind });
+    try {
+      if (o.kind === 'connect') { await say(`Calling ${o.name}.`); dial(o.phone, 'voice', o.name); return; }
+      if (o.kind === 'text') { await sendSpokenText(profile!, o.phone.startsWith('+') ? o.phone.replace(/[^+\d]/g, '') : normalizeForText(o.phone), o.message); await say('Sent, sir.'); return; }
+      const reply = await orderDaisy(o.kind === 'call' ? `Call ${o.name} at ${o.phone} and tell them: ${o.message}` : `Email ${o.name}${o.email ? ` at ${o.email}` : ''} and say: ${o.message}`, randomUUID());
+      daisyDraft.current = reply.draftId ?? null;
+      await say(reply.answer.slice(0, 400));
+      if (reply.draftId) await say('When it looks right, say send it.');
+    } catch (problem) {
+      debugLog('order.failed', { kind: o.kind, message: String(problem).slice(0, 160) });
+      report(problem); await say("That didn't go through. The reason is on your screen.");
+    }
+  };
+  const normalizeForText = (phone: string) => { const d = phone.replace(/\D/g, ''); return d.length === 10 ? `+1${d}` : `+${d}`; };
   const GOODBYE = /^(?:(?:no|okay|ok|alright|all right|thanks|thank you)[,.!\s]+)*(?:that's all|that is all|that's it|that'll be all|goodbye|good bye|bye|good ?night|stop(?: listening)?|go to sleep|never ?mind|i'm done|we're done|thank you|thanks)(?:[,\s]+(?:helix|helux|sir|for now|now|thanks|thank you|bye))*[.!\s]*$/i;
   /** Talking: he starts speaking with his first sentence while the rest is still coming. */
   const talkWorld = async (input: { audio: string } | { text: string }): Promise<'more' | 'miss' | 'bye' | 'stop'> => {
     const turn = talkTurn.current;
     const sent = Date.now();
     const live = () => turn === talkTurn.current && !holdRef.current;
-    let question = 'text' in input ? input.text : '', order = '', ended: 'miss' | 'bye' | undefined, spoke = false, failed: Error | undefined;
+    let question = 'text' in input ? input.text : '', order = '', ended: 'miss' | 'bye' | undefined, approved: Order | undefined, dropped = false, spoke = false, failed: Error | undefined;
     let mouth: ReturnType<typeof voiceOutput.talk> | undefined;
     try {
       let here = await Promise.race([talkWhere.current ?? Promise.resolve(undefined), wait(600).then(() => undefined)]);
       if (!here && (await Location.getForegroundPermissionsAsync()).status === 'undetermined') here = await where(); // asked once
-      await talkToHelux(input, worldState.current, here, line => {
+      let next: VoiceInput | undefined = input;
+      for (let step = 0; next && step < 4; step++) {
+      const asking: VoiceInput = next; next = undefined;
+      await talkToHelux(asking, worldState.current, here, line => {
         if (!live()) return false;
         if (line.t === 'heard') {
           question = line.text || question;
           if (!question) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
           debugLog('talk.heard', { text: question.slice(0, 120), ms: Date.now() - sent, located: !!here });
+          // "Yes" to what he just read back sends it; "no" drops it; anything else is a change, so he works it out again.
+          const waitingOrder = pendingOrder.current;
+          pendingOrder.current = null;
+          if (waitingOrder && YES.test(question) && !/\b(?:but|change|wait|don't|do not|instead|not yet|actually)\b/i.test(question)) { approved = waitingOrder; return false; }
+          if (waitingOrder && /^(?:no|nope|cancel|never ?mind|don't|do not|forget it)[.!,\s]*(?:\w+[.!\s]*){0,3}$/i.test(question)) { dropped = true; return false; }
+          if (daisyDraft.current && /^(send it|go ahead|yes|do it|approve it?)\b/i.test(question)) { order = question; return false; }
           if (GOODBYE.test(question)) { ended = 'bye'; return false; }
-          // Orders for Daisy, PREPHUB questions and "send it" go to the business side instead.
-          if (question && (daisyDraft.current || DAISY.test(question) || (!placesRef.current && CRM.test(question)))) { order = question; return false; }
           if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
+        } else if (line.t === 'order') { pendingOrder.current = line.order;
+        } else if (line.t === 'contacts') { next = { resume: line.resume, contacts: searchContacts(line.query) };
         } else if (line.t === 'say') {
           if (!line.audio) return true;
           if (!spoke) { spoke = true; setThinking(false); debugLog('talk.voice', { ms: Date.now() - sent }); mouth = voiceOutput.talk(); }
@@ -931,9 +969,12 @@ function HeluxWorkspace({ preferences, update }: {
         } else failed = new Error(line.error);
         return true;
       });
-    } catch (problem) { if (!order && !ended) failed = problem instanceof Error ? problem : new Error(String(problem)); }
+      }
+    } catch (problem) { if (!order && !ended && !approved && !dropped) failed = problem instanceof Error ? problem : new Error(String(problem)); }
     if (!live()) return 'stop';
     if (ended) return ended;
+    if (dropped) { await say('Okay, I won’t.'); return 'more'; }
+    if (approved) { await carryOut(approved); return 'more'; }
     if (order) { await askHelux(order); return 'more'; }
     await mouth?.end();
     if (failed && live()) {
