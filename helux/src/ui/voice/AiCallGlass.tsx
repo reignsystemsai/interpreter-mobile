@@ -101,7 +101,7 @@ export function CallNotesGlass({ notes, onClose }: { notes: CallNotes | 'writing
             const html = notesHtml(notes);
             const pdf = await Print.printToFileAsync({ html, base64: true });
             const to = await emailCallNotes(`Helux call notes — ${notes.with}`, html, pdf.base64 ?? '', `Helux call notes - ${notes.with}.pdf`);
-            setStatus(to ? `Emailed to ${to}.` : 'Couldn’t email it — sign in to Helix Core in Settings.');
+            setStatus(to ? `Emailed to ${to}.` : 'Couldn’t email it. Try again.');
           } catch { setStatus('Couldn’t email it just now.'); }
         }} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 }}>
           <Ionicons name="mail-outline" size={20} color={ink} />
