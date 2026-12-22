@@ -33,6 +33,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
 import { CATEGORIES, addOwn, loadBook, place, rename, spokenCategory, type Book, type Category } from './voice/contactBook';
+import { isEcho, orderReply } from './voice/orderReply';
 import { type ContactRow } from './voice/Touchless';
 import { GlassChat, type GlassChatHandle } from './voice/GlassChat';
 import { HeluxPlus } from './voice/HeluxPlus';
@@ -893,7 +894,6 @@ function HeluxWorkspace({ preferences, update }: {
   const whereIfAllowed = async () => {
     try { return (await Location.getForegroundPermissionsAsync()).status === 'granted' ? await where() : undefined; } catch { return undefined; }
   };
-  const YES = /^(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|go for it|do it|send it|send|please do|confirmed?|correct|that's right|absolutely)\b/i;
   const pendingOrder = useRef<Order | null>(null);
   /** People saved on this phone that fit "inspector fort lauderdale": name, company, job, city and your own groups all count. */
   const searchContacts = (query: string) => {
@@ -906,18 +906,25 @@ function HeluxWorkspace({ preferences, update }: {
       return { name: row.name, group, phone: row.phone, score: words.filter(w => about.includes(w)).length };
     })).filter(c => c.score > 0).sort((a, b) => b.score - a.score).slice(0, 12).map(({ name, group, phone }) => ({ name, group, phone }));
   };
+  /** Helix remembers what really happened to an order, so he never says a call wasn't placed when it was, or was when it wasn't. */
+  const noteOrder = (note: string) => {
+    const last = (worldState.current as { history?: { role: string; content: string }[] } | undefined)?.history?.at(-1);
+    if (last?.role === 'assistant' && typeof last.content === 'string') last.content += `\n(What happened, ${new Date().toLocaleTimeString()}: ${note})`;
+  };
   /** Doug said yes to exactly what was read back. */
   const carryOut = async (o: Order) => {
     debugLog('order.go', { kind: o.kind });
     try {
-      if (o.kind === 'connect') { await say(`Calling ${o.name}.`); dial(o.phone, 'voice', o.name); return; }
-      if (o.kind === 'text') { await sendSpokenText(profile!, o.phone.startsWith('+') ? o.phone.replace(/[^+\d]/g, '') : normalizeForText(o.phone), o.message); await say('Sent, sir.'); return; }
+      if (o.kind === 'connect') { noteOrder('Doug said yes; his phone is dialing them.'); await say(`Calling ${o.name}.`); dial(o.phone, 'voice', o.name); return; }
+      if (o.kind === 'text') { await sendSpokenText(profile!, o.phone.startsWith('+') ? o.phone.replace(/[^+\d]/g, '') : normalizeForText(o.phone), o.message); noteOrder('Doug said yes; the text was sent.'); await say('Sent, sir.'); return; }
       const reply = await orderDaisy(o.kind === 'call' ? `Call ${o.name} at ${o.phone} and tell them: ${o.message}` : `Email ${o.name}${o.email ? ` at ${o.email}` : ''} and say: ${o.message}`, randomUUID());
       daisyDraft.current = reply.draftId ?? null;
-      await say(reply.answer.slice(0, 400));
+      noteOrder(`Doug said yes; Daisy was given the order and answered: ${reply.answer.slice(0, 200)}`);
+      await say(o.kind === 'call' && !reply.draftId && /\bcalling\b/i.test(reply.answer) ? `Daisy is calling ${o.name} now, sir. Ask me how it went.` : reply.answer.slice(0, 400));
       if (reply.draftId) await say('When it looks right, say send it.');
     } catch (problem) {
       debugLog('order.failed', { kind: o.kind, message: String(problem).slice(0, 160) });
+      noteOrder('Doug said yes, but it did NOT go through: ' + String(problem).slice(0, 120));
       report(problem); await say("That didn't go through. The reason is on your screen.");
     }
   };
@@ -940,13 +947,17 @@ function HeluxWorkspace({ preferences, update }: {
         if (!live()) return false;
         if (line.t === 'heard') {
           question = line.text || question;
-          if (!question) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
+          if (!question || isEcho(question)) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
           debugLog('talk.heard', { text: question.slice(0, 120), ms: Date.now() - sent, located: !!here });
           // "Yes" to what he just read back sends it; "no" drops it; anything else is a change, so he works it out again.
           const waitingOrder = pendingOrder.current;
           pendingOrder.current = null;
-          if (waitingOrder && YES.test(question) && !/\b(?:but|change|wait|don't|do not|instead|not yet|actually)\b/i.test(question)) { approved = waitingOrder; return false; }
-          if (waitingOrder && /^(?:no|nope|cancel|never ?mind|don't|do not|forget it)[.!,\s]*(?:\w+[.!\s]*){0,3}$/i.test(question)) { dropped = true; return false; }
+          if (waitingOrder) {
+            const answer = orderReply(question);
+            if (answer === 'yes') { approved = waitingOrder; return false; }
+            noteOrder('NOT sent: Doug did not say yes to this.');
+            if (answer === 'no') { dropped = true; return false; }
+          }
           if (daisyDraft.current && /^(send it|go ahead|yes|do it|approve it?)\b/i.test(question)) { order = question; return false; }
           if (GOODBYE.test(question)) { ended = 'bye'; return false; }
           if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
