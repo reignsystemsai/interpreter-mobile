@@ -7,12 +7,14 @@ import { Backdrop, Copy, Label, muted, styles, TileButton, useFrame } from '../f
 import { Action } from '../folder2/Sheets';
 import { HomeGlance } from '../voice/HomeGlance';
 
-export function HomeScreen({ glance, docked, dockAt, away, small, intro, mic, speaking, level, onListen, onAgents, onMenu, pressed, onHold }: {
+export function HomeScreen({ glance, docked, dockAt, away, small, intro, mic, speaking, level, onListen, onAgents, onMenu, pressed, onHold, holdDocked }: {
   glance?: { timeZone: string; hour24: boolean; hidden: boolean; onHidden: (hidden: boolean) => void };
   docked?: boolean; dockAt?: { y: number; scale: number }; away?: boolean; small?: boolean; intro: boolean; mic: boolean; speaking: boolean; level: number;
   onListen: () => void; onAgents: () => void; onMenu: () => void;
   /** Hold the H to talk: true on press-in, false on release. */
   pressed?: boolean; onHold?: (down: boolean) => void;
+  /** He can still be held to talk while he's docked (over a live call). */
+  holdDocked?: boolean;
 }) {
   const theme = useHeluxTheme();
   const { bottom } = useFrame();
@@ -25,6 +27,8 @@ export function HomeScreen({ glance, docked, dockAt, away, small, intro, mic, sp
       <Pressable accessibilityRole="button" accessibilityLabel="Hold to talk to Helux" onPressIn={() => onHold(true)} onPressOut={() => onHold(false)}
         style={{ width: 240, height: 240, borderRadius: 120, marginTop: 92 }} />
     </View>}
+    {onHold && docked && holdDocked && dockAt && <Pressable accessibilityRole="button" accessibilityLabel="Hold to talk to Helux" onPressIn={() => onHold(true)} onPressOut={() => onHold(false)}
+      style={{ position: 'absolute', alignSelf: 'center', top: dockAt.y - 70, width: 140, height: 140, borderRadius: 70 }} />}
     {!docked && !away && !small && <HomeGlance timeZone={glance?.timeZone} hour24={glance?.hour24} hidden={glance?.hidden} onHidden={glance?.onHidden} />}
   </Backdrop>;
 }
