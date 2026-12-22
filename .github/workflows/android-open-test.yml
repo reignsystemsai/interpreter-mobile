@@ -1,0 +1,56 @@
+name: Android open test (finished APKs)
+# Free check: installs the newest finished APKs on a test Android phone and opens them. Starts no builds and sends no updates.
+on:
+  push:
+    branches: ['helux/android-crash-check']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  open:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: helux, project: a501def7-fb94-491d-85d0-465cbc4434b8, package: ai.reign.helux, version: '10' }
+          - { app: helux, project: a501def7-fb94-491d-85d0-465cbc4434b8, package: ai.reign.helux, version: '9' }
+          - { app: leadleve, project: f01a094e-4275-4247-9d07-ab049625310a, package: com.leadleve.app, version: '7' }
+    name: ${{ matrix.app }} build ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Get the finished APK
+        run: |
+          mkdir -p /tmp/q && cd /tmp/q
+          echo '{"name":"q","version":"1.0.0","dependencies":{}}' > package.json
+          echo '{"expo":{"name":"${{ matrix.app }}","slug":"${{ matrix.app }}","owner":"www.interpreter.ai","extra":{"eas":{"projectId":"${{ matrix.project }}"}}}}' > app.json
+          echo '{"build":{}}' > eas.json
+          git init -q .
+          EAS_NO_VCS=1 eas build:list --platform android --status finished --limit 10 --json --non-interactive > list.json
+          jq -r '.[] | "\(.appBuildVersion) \(.gitCommitHash)"' list.json
+          URL=$(jq -r '[.[] | select(.appBuildVersion=="${{ matrix.version }}")][0].artifacts | (.applicationArchiveUrl // .buildUrl)' list.json)
+          curl -fsSL "$URL" -o /tmp/app.apk
+          ls -la /tmp/app.apk; unzip -l /tmp/app.apk | grep -oE 'lib/[^/]+/' | sort | uniq -c
+      - name: Turn on fast emulation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Open it on a test phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: false
+          script: .github/android/open-test.sh /tmp/app.apk ${{ matrix.package }} /tmp/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.app }}-${{ matrix.version }}
+          path: /tmp/out
