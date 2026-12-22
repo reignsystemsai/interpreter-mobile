@@ -15,7 +15,6 @@ import { clock, stage, type Watched } from './callWatch';
 export const CALL_DOCK = { y: 142, scale: 0.62 };
 const ink = '#FFFFFF';
 const soft = 'rgba(255,255,255,0.62)';
-const EDGE = [1, 0.75, 0.5, 0.27];
 const BARS = [0.45, 0.8, 1, 0.65, 0.9, 0.5, 0.75];
 
 /** New words type themselves in; lines already there never replay. */
@@ -42,7 +41,7 @@ export function CallGlass({ call, onClose, saved, onSave, onNotes, onGo, onCance
   const [still, setStill] = useState(false);
   const [, tick] = useState(0);
   const over = !!call.endedAt, live = !!call.answeredAt && !over;
-  const glow = { textShadowColor: `rgba(${theme.rgb},0.95)`, textShadowRadius: 12, textShadowOffset: { width: 0, height: 0 } };
+  const glow = { textShadowColor: `rgba(${theme.rgb},0.95)`, textShadowRadius: 7, textShadowOffset: { width: 0, height: 0 }, padding: 14, margin: -14 };
 
   useEffect(() => { void AccessibilityInfo.isReduceMotionEnabled().then(setStill); }, []);
   useEffect(() => { Animated.timing(open, { toValue: 1, duration: 460, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [open]);
@@ -67,14 +66,9 @@ export function CallGlass({ call, onClose, saved, onSave, onNotes, onGo, onCance
     transform: [{ translateY: open.interpolate({ inputRange: [0, 1], outputRange: [46, 0] }) }, { scale: open.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) }] }]}>
     <View onLayout={e => setHeight(e.nativeEvent.layout.height)}
       style={{ position: 'absolute', top: Math.max(228, safe.top + 172), left: 14, right: 14, bottom: Math.max(12, safe.bottom - 8), borderRadius: 36, overflow: 'hidden' }}>
-      {/* Frosted at the edges, clear through the middle: thin sheets of blur overlap and build up toward the rim. */}
-      {EDGE.map((e, i) => <View key={i} pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <BlurView intensity={7} tint="default" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: `${e * 26}%` }} />
-        <BlurView intensity={7} tint="default" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: `${e * 20}%` }} />
-        <BlurView intensity={5} tint="default" style={{ position: 'absolute', top: `${e * 26}%`, bottom: `${e * 20}%`, left: 0, width: `${e * 9}%` }} />
-        <BlurView intensity={5} tint="default" style={{ position: 'absolute', top: `${e * 26}%`, bottom: `${e * 20}%`, right: 0, width: `${e * 9}%` }} />
-      </View>)}
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { experimental_backgroundImage: `radial-gradient(ellipse 82% 58% at 50% 54%, rgba(${theme.rgb},0) 34%, rgba(${theme.rgb},0.08) 66%, rgba(${theme.rgb},0.24) 100%)` }]} />
+      {/* One light sheet of frost, then a single smooth fade: bright at the rim, clear through the middle. */}
+      <BlurView intensity={9} tint="dark" style={StyleSheet.absoluteFill} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { experimental_backgroundImage: `radial-gradient(ellipse 82% 58% at 50% 54%, rgba(${theme.rgb},0) 20%, rgba(${theme.rgb},0.05) 45%, rgba(${theme.rgb},0.13) 70%, rgba(${theme.rgb},0.27) 100%)` }]} />
       {!over && !still && height > 0 && <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 64,
         opacity: scan.interpolate({ inputRange: [0, 0.12, 0.85, 1], outputRange: [0, 1, 1, 0] }),
         transform: [{ translateY: scan.interpolate({ inputRange: [0, 1], outputRange: [-64, height + 20] }) }] }}>
@@ -113,9 +107,9 @@ export function CallGlass({ call, onClose, saved, onSave, onNotes, onGo, onCance
         {!call.lines.length && !!waiting && <Text style={{ color: soft, fontFamily: 'InterRegular', fontSize: 15.5 }}>{waiting}</Text>}
         {call.lines.map((l, i) => { const daisy = l.role === 'daisy'; return <View key={i} style={{ gap: 4, alignSelf: daisy ? 'flex-start' : 'flex-end', maxWidth: '88%' }}>
           <Text style={{ color: daisy ? theme.light : soft, fontFamily: 'InterSemibold', fontSize: 12, textAlign: daisy ? 'left' : 'right' }}>{daisy ? 'Daisy' : /\d{4}/.test(call.name) ? 'Them' : call.name.split(' ')[0]}</Text>
-          <Words text={l.text} fresh={i >= already} style={[{ color: daisy ? '#DCE7FF' : ink, fontFamily: 'InterRegular', fontSize: 17, lineHeight: 24, textAlign: daisy ? 'left' : 'right' }, daisy ? { ...glow, textShadowRadius: 9 } : { textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 5 }]} />
+          <Words text={l.text} fresh={i >= already} style={[{ color: daisy ? '#DCE7FF' : ink, fontFamily: 'InterRegular', fontSize: 17, lineHeight: 24, textAlign: daisy ? 'left' : 'right' }, daisy ? glow : { textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 4, padding: 8, margin: -8 }]} />
         </View>; })}
-        {!!call.outcome && <Text style={[{ color: failed ? '#FFC2C8' : theme.light, fontFamily: 'InterMedium', fontSize: 15.5, lineHeight: 22, paddingTop: 4 }, glow]}>{call.outcome}</Text>}
+        {!!call.outcome && <Text style={[{ color: failed ? '#FFC2C8' : theme.light, fontFamily: 'InterMedium', fontSize: 15.5, lineHeight: 22 }, glow]}>{call.outcome}</Text>}
         {over && call.lines.length > 0 && <View style={{ gap: 4, paddingTop: 2 }}>
           {([['bookmark-outline', saved ? 'Saved' : 'Save conversation', onSave, saved], ['mail-outline', 'Email me the key points', onNotes, false]] as const).map(([icon, label, press, off]) =>
             <Pressable key={icon} onPress={press} disabled={off} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, opacity: pressed || off ? 0.55 : 1 })}>

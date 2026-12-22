@@ -2,11 +2,13 @@ import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-aud
 import { randomUUID } from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
 import { useEffect, useRef, useState } from 'react';
+import { earsClosed } from '../voice/WakeName';
 import { fetchHeluxVoice } from './helixCore';
 
 /** A phone call, Siri or another app can hold the iPhone's sound for a moment. Wait for it instead of failing. */
 async function loudspeaker(wanted: () => boolean) {
   for (let attempt = 0; ; attempt++) {
+    await earsClosed();
     try { await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldRouteThroughEarpiece: false }); return; }
     catch (problem) { if (attempt >= 7 || !wanted()) throw problem; await new Promise(resolve => setTimeout(resolve, 700)); }
   }

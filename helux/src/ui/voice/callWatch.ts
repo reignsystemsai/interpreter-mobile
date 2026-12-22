@@ -48,6 +48,13 @@ export function report(w: Watched, summary?: string): string {
   if (!spoke(w)) return `Someone or something picked up for ${who}, but nobody spoke, sir. I can't confirm they got the message.`;
   return `Daisy's call with ${who} is done, sir. ${summary?.trim() || 'They answered and she finished the call.'}`.slice(0, 420);
 }
+/** Said when a call ends. The message itself is only read out if he says yes. */
+export const offer = (w: Watched) => `Your call with ${/\d{4}/.test(w.name) ? 'that number' : w.name} is done, sir. Would you like me to read the message out loud?`;
+/** "Read me the message", "read the transcript": only about the call he just had. */
+export function asksToRead(said: string): 'message' | 'all' | undefined {
+  if (words(said) > 9 || !/\bread\b/i.test(said) || /\b(?:don't|do not|no|text|email|yesterday|last)\b/i.test(said.replace(/[’]/g, "'"))) return;
+  return /\b(?:transcript|conversation|whole|everything|word for word)\b/i.test(said) ? 'all' : /\b(?:message|it|that|(?:she|he|they) said|out loud)\b/i.test(said) ? 'message' : undefined;
+}
 export const clock = (from?: number, to = Date.now()) => { const s = from ? Math.max(0, Math.floor((to - from) / 1000)) : 0; return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 export const conversation = (w: Watched) => w.lines.map(l => `${l.role === 'daisy' ? 'Daisy' : w.name}: ${l.text}`).join('\n');

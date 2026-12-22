@@ -20,6 +20,10 @@ function release(speech: typeof Speech) {
   });
 }
 
+// The iPhone refuses to play his voice while this app is still listening for his name, so his ears close before he speaks.
+let closeEars: (() => void) | undefined;
+export async function earsClosed() { closeEars?.(); await letGo; }
+
 /** What was said after his name, or undefined if his name wasn't said. */
 export function afterName(said: string): string | undefined {
   const last = [...said.matchAll(NAME)].pop();
@@ -37,15 +41,17 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
     if (!on || !requireOptionalNativeModule('ExpoSpeechRecognition')) return;
     const speech = (require('expo-speech-recognition') as { ExpoSpeechRecognitionModule: typeof Speech }).ExpoSpeechRecognitionModule;
     let closed = false, running = false, starting = false, failures = 0;
+    let heldUntil = 0;
     let onPhone = false, lastSound = 0, lastLevel = 0, moving = 0;
     let settle: ReturnType<typeof setTimeout> | undefined, retry: ReturnType<typeof setTimeout> | undefined;
     try { onPhone = speech.supportsOnDeviceRecognition(); } catch { /* use regular recognition */ }
 
     const start = async () => {
-      if (closed || running || starting || AppState.currentState !== 'active') return;
+      if (closed || running || starting || Date.now() < heldUntil || AppState.currentState !== 'active') return;
       starting = true;
       try {
         await micFree();
+        if (Date.now() < heldUntil) return;
         if (!(await speech.getPermissionsAsync()).granted || closed || AppState.currentState !== 'active') return;
         running = true; lastSound = moving = Date.now();
         speech.start({
@@ -83,6 +89,8 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
       speech.addListener('volumechange', ({ value }) => { lastSound = Date.now(); if (value !== lastLevel) { lastLevel = value; moving = lastSound; } }),
       AppState.addEventListener('change', state => { if (state === 'active') void start(); else if (running) speech.abort(); }),
     ];
+    const hold = () => { heldUntil = Date.now() + 8000; clearTimeout(settle); if (running) { running = false; release(speech); } };
+    closeEars = hold;
     void start();
     // Another sound (his entrance, a video) can leave the engine "listening" to nothing. No sound coming in means start over.
     const pulse = setInterval(() => {
@@ -95,6 +103,7 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
     }, 1000);
     return () => {
       closed = true;
+      if (closeEars === hold) closeEars = undefined;
       clearInterval(pulse); clearTimeout(settle); clearTimeout(retry);
       subscriptions.forEach(s => s.remove());
       if (running) release(speech);
