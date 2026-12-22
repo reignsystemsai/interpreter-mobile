@@ -56,10 +56,12 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux, fetchHeluxVoice, watchCall, callSummary, type Order, type VoiceInput } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux, fetchHeluxVoice, watchCall, callSummary, currentLists, listSeen, saveList, stopList, type Order, type VoiceInput } from './workspace/helixCore';
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
 import { CALL_DOCK, CallGlass, CallTab } from './voice/CallGlass';
+import { ListGlass, ListTab } from './voice/ListGlass';
+import { inList, savedLine, type ListView, type Plan, type SentList } from './voice/callList';
 import { afterCall, asksToHide, asksToRead, conversation, offer, asksToSee, follow, isOver, report as callReport, spoke, withoutTranscript, type Watched } from './voice/callWatch';
 
 const DEMO_CONTACTS = ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 'Taylor Brooks', 'Chris Morgan', 'Jamie Cole', 'Riley Hart', 'Morgan Diaz']
@@ -362,7 +364,7 @@ function HeluxWorkspace({ preferences, update }: {
         const heardYou = gate(level, now);
         if (heardYou === 'waiting') { if (now - quietSince.current > 30000) { debugLog('mic.quiet', { loudest: Math.round(loudest) }); endConversation('quiet'); return; } continue; }
         spokeAt ||= now;
-        if (heardYou === 'finished' || now - spokeAt > 45000) break;
+        if (heardYou === 'finished' || now - spokeAt > 90000) break; // long enough to give him a whole list
       }
       const uri = await closeMic();
       if (turn !== talkTurn.current || !uri) return;
@@ -944,11 +946,12 @@ function HeluxWorkspace({ preferences, update }: {
   const takeOrder = () => { const o = pendingOrder.current; pendingOrder.current = null; return o && Date.now() - pendingAt.current < 120000 ? o : null; };
   const showOrder = (o: Order) => {
     pendingOrder.current = o; pendingAt.current = Date.now();
+    if (o.kind === 'list' && o.list) { o.list = { ...o.list, id: o.list.id ?? randomUUID() }; openList({ stage: 'ready', plan: o.list }); return; }
     if (o.kind !== 'call') return;
     if (watchedRef.current?.status !== 'ready') beforeOrder.current = watchedRef.current;
     setWatched({ id: 'ready', name: o.name, startedAt: Date.now(), status: 'ready', lines: [], message: o.message }); openTranscript();
   };
-  const dropOrder = () => { pendingOrder.current = null; if (watchedRef.current?.status === 'ready') { setShowCall(false); setWatched(beforeOrder.current); } };
+  const dropOrder = () => { pendingOrder.current = null; if (listRef.current?.stage === 'ready') { setShowList(false); setList(null); void refreshLists(); } if (watchedRef.current?.status === 'ready') { setShowCall(false); setWatched(beforeOrder.current); } };
   /** People saved on this phone that fit "inspector fort lauderdale": name, company, job, city and your own groups all count. */
   const searchContacts = (query: string) => {
     const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1 && !/^(?:the|in|at|my|from|for|of|and|contact|contacts)$/.test(w));
@@ -971,7 +974,41 @@ function HeluxWorkspace({ preferences, update }: {
   const setWatched = (w: Watched | null) => { watchedRef.current = w; setWatchedState(w); };
   const [showCall, setShowCall] = useState(false);
   const [tabStays, setTabStays] = useState(''); // a finished call stays one tap away for two minutes
-  const openTranscript = () => { if (flowRef.current) closeFlow(); setPlaces(null); setPane(null); navigate('home'); setShowCall(true); };
+  const openTranscript = () => { if (flowRef.current) closeFlow(); setPlaces(null); setPane(null); setShowList(false); navigate('home'); setShowCall(true); };
+  // Calls and texts that go out together. The server sends them; this only shows how they stand.
+  const [list, setListState] = useState<ListView | null>(null);
+  const listRef = useRef<ListView | null>(null);
+  const setList = (v: ListView | null) => { listRef.current = v; setListState(v); };
+  const [showList, setShowList] = useState(false);
+  const openList = (v: ListView) => { setList(v); if (flowRef.current) closeFlow(); setPlaces(null); setPane(null); setShowCall(false); navigate('home'); setShowList(true); };
+  const hideList = () => { setShowList(false); const v = listRef.current; if (v?.stage === 'saved' && v.list.status !== 'scheduled' && v.list.status !== 'running') { void listSeen(v.list.id).catch(() => undefined).then(() => refreshLists()); setList(null); } };
+  /** Results open by themselves, once, when he comes back. A list still waiting stays as one small tab. */
+  const refreshLists = async () => {
+    if (listRef.current?.stage === 'ready') return;
+    const open = await currentLists().catch(() => undefined);
+    if (!open || (listRef.current as ListView | null)?.stage === 'ready') return; // couldn't check, or he started a new one meanwhile
+    const old = listRef.current?.stage === 'saved' ? listRef.current.list : undefined, next = open.find(l => l.id === old?.id) ?? open[0];
+    if (!next) { setShowList(false); setList(null); return; }
+    setList({ stage: 'saved', list: next });
+    if (next.status === 'done' && resultsShown.current !== next.id && !(watchedRef.current && !watchedRef.current.endedAt) && !flowRef.current && !busyTalking.current && !callIsOpen.current) { resultsShown.current = next.id; openList({ stage: 'saved', list: next }); }
+  };
+  const resultsShown = useRef('');
+  const callIsOpen = useRef(false); callIsOpen.current = callOpen || !!incoming;
+  const listMoving = list?.stage === 'saved' && (list.list.status === 'running' || (list.list.status === 'scheduled' && Date.parse(list.list.run_at) < Date.now() + 60000));
+  const refreshRef = useRef(refreshLists); refreshRef.current = refreshLists;
+  useEffect(() => {
+    if (!profile) return;
+    void refreshRef.current();
+    const sub = AppState.addEventListener('change', s => { if (s === 'active') void refreshRef.current(); });
+    const slow = setInterval(() => { if (AppState.currentState === 'active' && listRef.current?.stage === 'saved') void refreshRef.current(); }, 45000);
+    return () => { sub.remove(); clearInterval(slow); };
+  }, [profile]);
+  useEffect(() => { if (!listMoving) return; const t = setInterval(() => { if (AppState.currentState === 'active') void refreshRef.current(); }, 5000); return () => clearInterval(t); }, [listMoving]);
+  const trimList = async (id: string, items?: string[]) => {
+    try { const l: SentList = await stopList(id, items); if (l.status === 'cancelled') { setShowList(false); setList(null); void refreshLists(); } else setList({ stage: 'saved', list: l }); }
+    catch (problem) { report(problem); }
+  };
+  const tryAgain = (plan: Plan) => { const v = listRef.current; if (v?.stage === 'saved') void listSeen(v.list.id).catch(() => undefined); showOrder({ kind: 'list', name: plan.label, phone: '', email: '', message: '', list: plan }); };
   const [savedCall, setSavedCall] = useState('');
   const readOffer = useRef(0); // when he asked "would you like me to read the message out loud?"
   const wrapUp = useRef<ReturnType<typeof afterCall>>(undefined); // asked for while the call was still going
@@ -1035,6 +1072,12 @@ function HeluxWorkspace({ preferences, update }: {
     if (placing) { setWatched({ id: 'placing', name: o.name, startedAt: placing, status: 'queued', lines: [] }); openTranscript(); debugLog('glass.open'); }
     const placingOver = () => { if (watchedRef.current?.id === 'placing') { setShowCall(false); setWatched(null); } };
     try {
+      if (o.kind === 'list' && o.list) {
+        const saved = await saveList(o.list.id ?? randomUUID(), o.list); // the same id every time, so a yes and a tap together still make one list
+        noteOrder(`Doug said yes; the list is saved (list_id ${saved.id}) and will go out ${o.list.run_at ?? 'now'}.`);
+        openList({ stage: 'saved', list: saved });
+        await say(savedLine(saved, !o.list.run_at)); return;
+      }
       if (o.kind === 'connect') { noteOrder('Doug said yes; his phone is dialing them.'); await say(`Calling ${o.name}.`); dial(o.phone, 'voice', o.name); return; }
       if (o.kind === 'text') { await sendSpokenText(profile!, o.phone.startsWith('+') ? o.phone.replace(/[^+\d]/g, '') : normalizeForText(o.phone), o.message); noteOrder('Doug said yes; the text was sent.'); await say('Sent, sir.'); return; }
       const reply = await orderDaisy(o.kind === 'call' ? `Call ${o.name} at ${o.phone} and tell them: ${o.message}` : `Email ${o.name}${o.email ? ` at ${o.email}` : ''} and say: ${o.message}`, randomUUID());
@@ -1049,7 +1092,7 @@ function HeluxWorkspace({ preferences, update }: {
       await say(reply.answer.slice(0, 400));
       if (reply.draftId) await say('When it looks right, say send it.');
     } catch (problem) {
-      placingOver();
+      placingOver(); if (listRef.current?.stage === 'ready') { setShowList(false); setList(null); void refreshLists(); }
       debugLog('order.failed', { kind: o.kind, message: String(problem).slice(0, 160) });
       noteOrder('Doug said yes, but it did NOT go through: ' + String(problem).slice(0, 120));
       report(problem); await say("That didn't go through. The reason is on your screen.");
@@ -1068,7 +1111,7 @@ function HeluxWorkspace({ preferences, update }: {
       let here = await Promise.race([talkWhere.current ?? Promise.resolve(undefined), wait(600).then(() => undefined)]);
       if (!here && (await Location.getForegroundPermissionsAsync()).status === 'undetermined') here = await where(); // asked once
       let next: VoiceInput | undefined = input;
-      for (let step = 0; next && step < 4; step++) {
+      for (let step = 0; next && step < 8; step++) {
       const asking: VoiceInput = next; next = undefined;
       await talkToHelux(asking, worldState.current, here, line => {
         if (!live()) return false;
@@ -1100,7 +1143,8 @@ function HeluxWorkspace({ preferences, update }: {
           if (isStop(question) || GOODBYE.test(question)) { ended = 'bye'; return false; }
           if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
         } else if (line.t === 'order') { showOrder(line.order);
-        } else if (line.t === 'contacts') { next = { resume: line.resume, contacts: searchContacts(line.query) };
+        } else if (line.t === 'contacts') { next = { resume: line.resume, contacts: searchContacts(line.query), groups: (line.queries ?? [line.query]).map(searchContacts) };
+        } else if (line.t === 'lists_changed') { void refreshLists();
         } else if (line.t === 'say') {
           if (!line.audio) return true;
           if (!spoke) { spoke = true; setThinking(false); debugLog('talk.voice', { ms: Date.now() - sent }); mouth = voiceOutput.talk(); saying.current = ''; }
@@ -1418,8 +1462,8 @@ function HeluxWorkspace({ preferences, update }: {
       ])} />;
   } else if (tab === 'home') {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
-      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={showCall || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
-      small={heluxWaiting} away={!!helping} holdDocked={showCall} dockAt={showCall ? CALL_DOCK : categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
+      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={showCall || showList || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
+      small={heluxWaiting} away={!!helping} holdDocked={showCall || showList} dockAt={showCall || showList ? CALL_DOCK : categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
       intro={intro} mic={speechMenu || holdTalk || thinking || handsFree} speaking={voiceOutput.speaking} pressed={holdTalk} onHold={holdH}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
@@ -1479,6 +1523,12 @@ function HeluxWorkspace({ preferences, update }: {
       onCancel={() => { tap(); voiceOutput.stop(); talkTurn.current++; dropOrder(); noteOrder('NOT sent: Doug tapped Cancel.'); endConversation('cancel'); }}
       onGo={() => { tap(); const o = takeOrder(); voiceOutput.stop(); talkTurn.current++; setThinking(false); endConversation('tapped call'); if (o) void carryOut(o); else dropOrder(); }} />}
     {watched && !showCall && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && (!watched.endedAt || tabStays === watched.id) && <CallTab call={watched} onOpen={openTranscript} />}
+    {showList && list && !callOpen && tab === 'home' && !flow && !places && !callNotes && <ListGlass view={list} onClose={() => { tap(); hideList(); }}
+      onYes={() => { tap(); const plan = list.stage === 'ready' ? list.plan : undefined; pendingOrder.current = null; voiceOutput.stop(); talkTurn.current++; setThinking(false); endConversation('tapped list'); if (plan) void carryOut({ kind: 'list', name: plan.label, phone: '', email: '', message: '', list: plan }); }}
+      onCancel={() => { tap(); if (list.stage === 'ready') { voiceOutput.stop(); talkTurn.current++; dropOrder(); noteOrder('NOT scheduled: Doug tapped Cancel.'); endConversation('cancel'); } else void trimList(list.list.id); }}
+      onTakeOff={item => { tap(); if (list.stage === 'saved') void trimList(list.list.id, [item.id]); }} onAgain={plan => { tap(); tryAgain(plan); }} />}
+    {list?.stage === 'saved' && !showList && !showCall && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && !(watched && (!watched.endedAt || tabStays === watched.id))
+      && inList(list.list).length > 0 && <ListTab view={list} onOpen={() => openList(list)} />}
     {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
       onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={closeHelp} />}
     {searching && profile && <SearchGlass profile={profile} nameFor={phone => rowForPhone(phone)?.name}

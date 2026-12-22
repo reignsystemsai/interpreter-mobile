@@ -40,6 +40,8 @@ export const COMMANDS: { group: string; items: [string, string][] }[] = [
     ['“Helux, how many DPA ready leads do we have?”', 'Live count from PREPHUB'],
     ['“Start calling them”', 'Dials each one, one after another'],
     ['“Have Daisy call [name]”', 'Daisy makes the call'],
+    ['“At 8 a.m. call [name] and tell them…, call [name]…, and text [name]…”', 'One list, one yes. It all goes out at that time'],
+    ['“Take [name] off the list” · “Cancel the list”', 'Any time before it goes out'],
     ['“Have Daisy email [name]”', 'Daisy drafts it — say “send it”'],
     ['“Has Daisy called them?”', 'What Daisy did and when'],
     ['“Read me the transcripts”', 'Helux reads Daisy’s calls'],

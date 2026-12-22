@@ -4,6 +4,7 @@ import { fetch as streamingFetch } from 'expo/fetch';
 import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 import type { LiveCall } from '../voice/callWatch';
+import type { Plan, SentList } from '../voice/callList';
 
 const url = process.env.EXPO_PUBLIC_HELIX_SUPABASE_URL || 'https://fklchtsxahepzfzgcqdp.supabase.co';
 // Publishable (public) key — safe in the app; fallback so Android builds (production env) have it too.
@@ -68,9 +69,6 @@ export async function signOutOfHelixCore() {
   if (error) throw error;
 }
 
-type SmsRequest = { to: string; body: string };
-type SmsReply = { state?: { sms?: SmsRequest | null }; speech?: string };
-
 async function coreRequest(body: Record<string, unknown>, token: string) {
   const response = await fetch(url + '/functions/v1/helix-core', {
     method: 'POST',
@@ -85,18 +83,10 @@ async function coreRequest(body: Record<string, unknown>, token: string) {
 }
 
 export async function sendPlainText(to: string, body: string) {
-  if (!/^\+1\d{10}$/.test(to)) throw new Error('Helix Core currently sends SMS to North American numbers.');
+  if (!/^\+1\d{10}$/.test(to)) throw new Error('Texts only go to US numbers.');
   if (body.length > 900) throw new Error('SMS must be 900 characters or fewer.');
-  const token = await ownerAuth();
-  const prepared = await (await coreRequest({ action: 'text_prepare', to, message: body, state: {} }, token)).json() as SmsReply;
-  if (prepared.state?.sms?.to !== to || prepared.state.sms.body !== body) {
-    throw new Error(prepared.speech || 'Helix Core did not prepare this message.');
-  }
   // The composer invokes this only after the user sees and confirms the exact recipient and message.
-  const sent = await (await coreRequest({
-    action: 'turn', text: 'confirmed', confidence: 1, in_window: true, state: prepared.state,
-  }, token)).json() as SmsReply;
-  if (sent.speech !== 'Sent, sir.') throw new Error(sent.speech || 'Helix Core did not confirm delivery.');
+  await lists({ action: 'text', to, message: body });
 }
 
 export async function fetchHeluxVoice(text: string) {
@@ -189,9 +179,10 @@ export async function askHelixWorld(question: string, state: unknown, location?:
 }
 
 /** One call, text or email he has prepared. Nothing goes out until Doug says yes. */
-export type Order = { kind: 'call' | 'connect' | 'text' | 'email'; name: string; phone: string; email: string; message: string };
-export type VoiceInput = { audio: string } | { text: string } | { resume: unknown; contacts: { name: string; group: string; phone: string }[] };
-type VoiceLine = { t: 'heard'; text: string } | { t: 'order'; order: Order } | { t: 'contacts'; query: string; resume: unknown } | { t: 'say'; text: string; audio: string } | { t: 'error'; error: string }
+export type Order = { kind: 'call' | 'connect' | 'text' | 'email' | 'list'; name: string; phone: string; email: string; message: string; list?: Plan };
+type Found = { name: string; group: string; phone: string }[];
+export type VoiceInput = { audio: string } | { text: string } | { resume: unknown; contacts: Found; groups: Found[] };
+type VoiceLine = { t: 'heard'; text: string } | { t: 'order'; order: Order } | { t: 'contacts'; query: string; queries?: string[]; resume: unknown } | { t: 'lists_changed' } | { t: 'say'; text: string; audio: string } | { t: 'error'; error: string }
   | { t: 'done'; speech: string; cards: PlaceCard[]; state: unknown };
 
 /**
@@ -208,7 +199,7 @@ export async function talkToHelux(input: VoiceInput, state: unknown, location: {
     const response = await streamingFetch(url + '/functions/v1/helux-voice', {
       method: 'POST', signal: hangUp.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ ...input, state, location, local_time }),
+      body: JSON.stringify({ ...input, state, location, local_time, lists: true, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     });
     if (response.status === 401 || response.status === 403) throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
     if (!response.ok || !response.body) throw new Error(`Helux could not answer right now. (${response.status})`);
@@ -227,6 +218,22 @@ export async function talkToHelux(input: VoiceInput, state: unknown, location: {
     }
   } finally { clearTimeout(limit); }
 }
+
+/** Calls and texts that go out together, now or at a set time. The server sends them, so this phone can be off. */
+async function lists<T>(body: Record<string, unknown>): Promise<T> {
+  const token = await ownerAuth(), stop = new AbortController(), limit = setTimeout(() => stop.abort(), 30000);
+  try {
+    const response = await fetch(url + '/functions/v1/helix-lists', { method: 'POST', signal: stop.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+    const data = await response.json().catch(() => ({})) as T & { error?: string };
+    if (!response.ok) throw new Error(data.error || 'Your lists are unavailable right now.');
+    return data;
+  } finally { clearTimeout(limit); }
+}
+export async function saveList(id: string, plan: Plan) { return (await lists<{ list: SentList }>({ action: 'create', list: { ...plan, id } })).list; }
+export async function currentLists() { return (await lists<{ lists: SentList[] }>({ action: 'current' })).lists; }
+export async function stopList(id: string, items?: string[]) { return (await lists<{ list: SentList }>(items ? { action: 'remove', list_id: id, item_ids: items } : { action: 'cancel', list_id: id })).list; }
+export async function listSeen(id: string) { await lists({ action: 'seen', list_id: id }); }
 
 export type DaisyReply = { answer: string; draftId?: string; draftKind?: string; callId?: string };
 /**

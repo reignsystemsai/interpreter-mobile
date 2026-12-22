@@ -3,7 +3,7 @@ const YES = /^(?:(?:yes|yeah|yep|yup|yah|sure|okay|ok|alright|all right|absolute
 const FILLER = /^(?:(?:please|thank you|thanks|now|sir|helix|helux|hey|and)[\s,.!]*)+$/i;
 const NO = /^(?:no|nope|nah|cancel|never ?mind|don't|do not|forget it|stop)\b[.!,\s]*(?:[\w']+[.!,\s]*){0,3}$/i;
 /** "Have her make that call", "place it", "let's send that": telling him to do it is a yes. */
-const DO = /^(?:(?:yes|yeah|okay|ok|sure|please|helix|helux|and|then|just|go ahead and|you can|let's|i want you to)[\s,]+)*(?:(?:have|let|tell) (?:her|him|them|daisy) (?:to )?)?(?:do|make|place|send|start|go ahead with|go ahead and (?:do|make|place|send))(?: (?:that|the|this|it))?(?: (?:phone )?(?:call|text|message|email))?(?: (?:now|please|sir|for me|right now|helix))*$/i;
+const DO = /^(?:(?:yes|yeah|okay|ok|sure|sir|please|helix|helux|and|then|just|go ahead and|you can|let's|i want you to)[\s,]+)*(?:(?:have|let|tell) (?:her|him|them|daisy) (?:to )?)?(?:do|make|place|send|start|schedule|go ahead with|go ahead and (?:do|make|place|send|schedule))(?: (?:that|the|this|it|them|everything))?(?: (?:all(?: of)?(?: (?:it|them|the))?(?: (?:two|three|four|five|six|seven|eight|nine|ten|\d{1,2}))?(?: of them)?))?(?: (?:(?:phone )?(?:call|text|message|email|list)s?))?(?: (?:now|please|sir|for me|right now|helix))*$/i;
 const CHANGE = /\b(?:but|except|instead|actually|change|wait|hold on|not|don't|didn't|isn't|no|never|cancel|stop|wrong)\b/i;
 const isYes = (s: string) => (YES.test(s) && !FILLER.test(s)) || (/\s/.test(s) && DO.test(s));
 export function orderReply(words: string): 'yes' | 'no' | 'other' {

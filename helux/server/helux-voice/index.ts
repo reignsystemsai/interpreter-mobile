@@ -2,7 +2,8 @@
 // It can search the web and read the business (helux_read views: SELECT only, nothing can be changed there).
 // Calls, texts and emails are only PREPARED here: the phone reads them back and sends nothing until Doug says yes.
 // Streams: he starts talking as soon as the first sentence is ready, while the rest is still being worked out.
-// Reply lines (one JSON per line): heard, say {text, audio}, contacts {query, resume}, order {order}, done {speech, cards, state}, error.
+// Lists of calls and texts (now or at a set time) are prepared here too; helix-lists sends them after his yes.
+// Reply lines (one JSON per line): heard, say {text, audio}, contacts {query, queries, resume}, order {order}, lists_changed, done {speech, cards, state}, error.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -20,6 +21,7 @@ const SYSTEM = [
   "Customers sometimes text private details. Never read out Social Security digits, birth dates, passwords or card numbers; just say they sent their details.",
   "For recommendations, look at the real numbers first, then give your honest best idea and why.",
   "To call, text or email someone use place_order. First get the right person: business_lookup for customers, leads, partners and realtors; find_contact for people saved in his phone (including by trade or city, like the inspector in Fort Lauderdale). If more than one person fits, ask which. Never invent a phone number, email or message; if he didn't say what to tell them, ask. place_order only prepares it: the phone reads it back and he says yes. Never say it was sent or done.",
+  "When he wants more than one call or text, or wants any of them to go out at a set time, use prepare_list once with everything in it. Look everyone up first, all together (several find_contact or business_lookup calls at once). Give each person only what he said for them, with nothing added. If someone's number or message is missing, ask for just that; keep the rest. Times are Miami time (miamiTime) unless he says 'my time' or names a place; phoneTimeZone is where his phone is. Work out the date from miamiTime: '8 a.m.' said at night means the coming morning. If he gave no time and didn't say now, ask when. A list you just prepared is written in this conversation as '(List shown to Doug, waiting for his yes: …)'. Until a note says it was saved, it isn't in scheduled_lists: to take someone off it, add to it or change its time, call prepare_list again with the complete corrected list. If a note says it was saved, or he means an earlier one, look it up in scheduled_lists: use trim_list to take people off or cancel it, or prepare_list with replaces = its list_id to add to it or change its time. Emails can't go in a list yet.",
   "Reign (often heard as Rain) is his coding agent. When Doug tells you to have Reign look into, fix, build or change something, use hand_to_reign and write him a complete job: what is wrong or wanted, what Doug said, what you already know, how to tell it works. It starts right away; Reign prepares the change for Doug's approval and nothing goes live by itself. Tell Doug it's with Reign. When he asks how it's going or what Reign found, look in agent_jobs and say only what it shows.",
   "If he says a call or text didn't arrive, look up what happened first (daisy_calls, texts_sent) and tell him. no-answer means the phone company rang it and nobody picked up. Don't prepare it again unless he asks.",
   "You can't change websites, apps or records yourself (Reign does that), or yet read Lifestyle 6, email or bank accounts. If he asks, say that part isn't connected yet.",
@@ -45,12 +47,18 @@ leadleve_members(id,name,industry,company,owner_name,status,plan_status,city,sta
 leadleve_leads(id,member,name,phone,email,city,state,stage['new'|'not_engaged'|'ready'|'dpa'|'archived'...],credit_score,calls_made,texts_sent,emails_sent,sent_to_member_et,last_activity_et,completed_et,closed_et,archived_et) -- Bobby: member ilike '%bobby%'
 leadleve_bookings(member,client,phone,industry,meeting_type,status,starts_et,booked_et,first_called_et,first_connected_et,canceled_et,cancel_reason)
 leadleve_calls(member,client,client_phone,status,duration_sec,summary,transcript,started_et)  leadleve_texts(member,client,client_phone,direction,body,status,at_et)  realtors(name,company,phone,email,kind,active,on_hold)
+scheduled_lists(list_id,label,list_status['scheduled'|'running'|'done'|'cancelled'],goes_out_et,item_id,pos,kind['call'|'text'],name,phone,message,status['waiting'|'claimed'|'calling'|'done'|'no_answer'|'failed'|'unsure'|'removed'],result,started_et,finished_et) -- calls and texts he set to go out together or later, and how each went; never cast to json
 agent_jobs(id,agent,request,state['queued'|'blocked'|'in_progress'|'awaiting_approval'|'completed'...],progress,evidence,created_et,updated_et) -- jobs given to Reign and the other agents; newest first; progress is what they reported`;
 const LOOKUP = { name: "business_lookup", description: TABLES, input_schema: { type: "object", properties: { sql: { type: "string" } }, required: ["sql"] } };
 const CONTACT = { name: "find_contact", description: "Search the contacts saved in Doug's iPhone by name, trade, company or city. Returns name, group and phone.",
   input_schema: { type: "object", properties: { words: { type: "string", description: "A few key words, e.g. 'inspector fort lauderdale'" } }, required: ["words"] } };
 const ORDER = { name: "place_order", description: "Prepare one call, text or email for Doug to confirm. call = Daisy calls them and gives the message. connect = Doug's own phone dials them so he can talk. text = a text from his DPA number. email = Daisy drafts it.",
   input_schema: { type: "object", properties: { kind: { type: "string", enum: ["call", "connect", "text", "email"] }, name: { type: "string" }, phone: { type: "string", description: "From a lookup, or exactly as Doug said it" }, email: { type: "string" }, message: { type: "string", description: "What to say, with every detail and feeling Doug gave. For a call, Daisy speaks it about Doug, so write 'Doug says thank you for…' and 'he', never 'I', with no greeting and no introduction. For a text or email, write it as Doug himself." } }, required: ["kind", "name"] } };
+const LIST = { name: "prepare_list", description: "Prepare several calls and texts together, or any that go out later, for Doug to approve once. Nothing is saved or sent until he says yes.",
+  input_schema: { type: "object", properties: { label: { type: "string", description: "Two or three words, e.g. 'Morning list'" }, when: { type: "string", description: "Local date and time in time_zone, YYYY-MM-DDTHH:MM, or 'now'" }, time_zone: { type: "string", description: "IANA name. America/New_York unless he said otherwise" }, replaces: { type: "string", description: "list_id of the saved list this one takes the place of" },
+    items: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["call", "text"] }, name: { type: "string" }, phone: { type: "string", description: "From a lookup, or exactly as Doug said it" }, message: ORDER.input_schema.properties.message }, required: ["kind", "name", "phone", "message"] } } }, required: ["label", "when", "items"] } };
+const TRIM = { name: "trim_list", description: "Take people off a saved list, or cancel all of it. Only when Doug himself asks. It can only stop things from going out.",
+  input_schema: { type: "object", properties: { list_id: { type: "string" }, item_ids: { type: "array", items: { type: "string" } }, cancel_all: { type: "boolean" } }, required: ["list_id"] } };
 const REIGN = { name: "hand_to_reign", description: "Give Reign, the coding agent, one job. Only when Doug himself asks for it in this conversation. area: website = dpahelpcenter.com, PREPHUB and the Manager; daisy = Daisy's phone calls; leadleve; lifestyle6; helux = this phone app.",
   input_schema: { type: "object", properties: { kind: { type: "string", enum: ["change", "investigate"], description: "change = code a fix or change; investigate = find out and report only" }, area: { type: "string", enum: ["website", "daisy", "leadleve", "lifestyle6", "helux"] }, job: { type: "string" } }, required: ["kind", "area", "job"] } };
 const REPOS: Record<string, string> = { website: "DPAHelpCenter", daisy: "helux-ai-workforce", leadleve: "prephub-workspace", lifestyle6: "lifestylesix", helux: "interpreter-mobile" };
@@ -79,6 +87,47 @@ function readCards(raw: string) {
     return [{ title, details, place: place && url ? place : "", url }];
   });
 }
+/** "8:00 on the 22nd in Miami" as an exact moment. */
+export function momentOf(local: string, tz: string): Date | undefined {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(local)) return;
+  const want = Date.parse(local + ":00Z"); if (!Number.isFinite(want)) return;
+  const shown = (t: number) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(t).map(x => [x.type, x.value])); return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`); };
+  try { let t = want; for (let i = 0; i < 2; i++) t += want - shown(t); return new Date(t); } catch { return; }
+}
+const place = (tz: string) => tz === "America/New_York" ? "Miami" : tz.split("/").pop()!.replace(/_/g, " ");
+/** Checks a list the brain wrote. Everything must be complete, and every number must be one that was really seen. */
+export function checkList(i: any, known: string, now = Date.now()) {
+  const problems: string[] = [], tz = clip(i?.time_zone, 50) || "America/New_York", soon = clip(i?.when, 20).toLowerCase() === "now";
+  const at = soon ? undefined : momentOf(clip(i?.when, 20), tz);
+  if (!soon && !at) problems.push("when must be 'now' or YYYY-MM-DDTHH:MM with a valid time_zone.");
+  if (at && at.getTime() < now + 30000) problems.push("That time has already passed. Use the next one he could mean, or ask.");
+  if (at && at.getTime() > now + 60 * 86400000) problems.push("Lists can go out up to 60 days from now.");
+  const raw = Array.isArray(i?.items) ? i.items : [];
+  if (!raw.length || raw.length > 25) problems.push("A list holds 1 to 25 calls and texts.");
+  const items = raw.slice(0, 25).map((x: any) => {
+    const kind = x?.kind === "text" ? "text" : "call", name = clip(x?.name, 80) || "them", message = clip(x?.message, 900), d = clip(x?.phone, 30).replace(/\D/g, "");
+    const phone = d.length === 10 ? "+1" + d : d.length === 11 && d[0] === "1" ? "+" + d : clip(x?.phone, 30).startsWith("+") && d.length >= 8 && d.length <= 15 && d[0] !== "1" ? "+" + d : "";
+    if (!phone || !known.includes(d.slice(-10))) problems.push(`No confirmed number for ${name}. Look them up or ask Doug.`);
+    else if (kind === "text" && !/^\+1\d{10}$/.test(phone)) problems.push(`Texts only go to US numbers; ${name} would need a call.`);
+    if (!message) problems.push(`What should ${name} be told? Ask Doug.`);
+    return { kind, name, phone, message };
+  });
+  const twice = items.find((a: any, n: number) => items.some((b: any, m: number) => m < n && a.phone && a.phone === b.phone && a.kind === b.kind));
+  if (twice) problems.push(`${twice.name}'s number is on the list twice for a ${twice.kind}. Combine them or fix the number.`);
+  return { problems, list: { label: clip(i?.label, 60) || "Your list", run_at: at?.toISOString() ?? null, tz, items } };
+}
+const join = (a: string[]) => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a.at(-1);
+/** What he hears. The full messages are on his screen. */
+export function listLine(l: ReturnType<typeof checkList>["list"], now = Date.now()) {
+  const by = (k: string) => l.items.filter((x: any) => x.kind === k).map((x: any) => x.name), calls = by("call"), texts = by("text");
+  const day = (t: number) => new Date(t).toLocaleDateString("en-US", { timeZone: l.tz, weekday: "long", month: "long", day: "numeric" });
+  const t = l.run_at ? Date.parse(l.run_at) : 0, clock = t ? new Date(t).toLocaleTimeString("en-US", { timeZone: l.tz, hour: "numeric", minute: "2-digit" }).replace(":00", "").replace("AM", "a.m.").replace("PM", "p.m.") : "";
+  const when = !t ? "Right now" : `${day(t) === day(now) ? "Today" : day(t) === day(now + 86400000) ? "Tomorrow" : day(t)} at ${clock} ${place(l.tz)} time`;
+  const miami = Number(new Date(t || now).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }));
+  const early = miami < 8 || miami >= 21 ? " That's outside 8 a.m. to 9 p.m. in Miami." : "";
+  const what = [calls.length ? `Daisy calls ${join(calls)}` : "", texts.length ? `${calls.length ? "I text" : "I'll text"} ${join(texts)}` : ""].filter(Boolean).join(", and ");
+  return `${when}, ${what}.${early} It's all on your screen. ${t ? "Schedule it?" : "Send them?"}`;
+}
 function base64(bytes: Uint8Array) {
   let s = ""; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(s);
@@ -106,7 +155,7 @@ const claude = (key: string, model: string, messages: any[], tools: unknown[], s
   method: "POST", signal: AbortSignal.any([stop, AbortSignal.timeout(60000)]),
   headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
   // The rules and table list never change, so they are cached: quicker and cheaper.
-  body: JSON.stringify({ model, max_tokens: 1500, stream: true, system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }], messages: plain(messages), tools, ...(model === BACKUP ? {} : { output_config: { effort: "low" } }), ...(last ? { tool_choice: { type: "none" } } : {}) }),
+  body: JSON.stringify({ model, max_tokens: 5000, stream: true, system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }], messages: plain(messages), tools, ...(model === BACKUP ? {} : { output_config: { effort: "low" } }), ...(last ? { tool_choice: { type: "none" } } : {}) }),
 }).catch(() => null);
 
 // A sign-in that was just checked stays good for a few minutes on this server, so each answer doesn't wait for it again.
@@ -157,13 +206,13 @@ Deno.serve(async (req: Request) => {
           form.append("model", "gpt-4o-mini-transcribe");
           form.append("language", "en");
           form.append("prompt", "Doug is talking to his assistant Helux. Names: Helux, Daisy, PREPHUB, DPA, LeadLeve, Bobby.");
-          const t = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { authorization: "Bearer " + oa }, body: form, signal: AbortSignal.timeout(15000) }).catch(() => null);
+          const t = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { authorization: "Bearer " + oa }, body: form, signal: AbortSignal.timeout(30000) }).catch(() => null);
           if (!t?.ok) throw new Error("I couldn't hear that clearly.");
-          heard = clip((await t.json()).text, 700);
+          heard = clip((await t.json()).text, 4000); // a whole list of calls can be one long breath
           mark("heard");
         }
         const resume = Array.isArray(body.resume?.messages) ? body.resume : undefined; // coming back with the contacts he asked for
-        const question = heard || clip(body.text, 700);
+        const question = heard || clip(body.text, 4000);
         if (!resume) send({ t: "heard", text: heard });
         const old = Array.isArray(body.state?.history) ? body.state.history.slice(-10) : [];
         if (!question && !resume) {
@@ -172,11 +221,15 @@ Deno.serve(async (req: Request) => {
         }
         const loc = body.location && Number.isFinite(body.location.lat)
           ? { near: clip(body.location.near, 160) || undefined, lat: body.location.lat, lon: body.location.lon } : undefined;
-        const input = resume ? String(resume.input) : JSON.stringify({ question, localTime: clip(body.local_time, 80) || undefined, location: loc });
+        const input = resume ? String(resume.input) : JSON.stringify({ question, localTime: clip(body.local_time, 80) || undefined, location: loc,
+          ...(body.lists ? { miamiTime: new Date().toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "full", timeStyle: "short" }), phoneTimeZone: clip(body.time_zone, 50) || undefined } : {}) });
         const messages: any[] = resume ? resume.messages : [...old, { role: "user", content: input }];
-        if (resume) messages.push({ role: "user", content: [...(resume.results ?? []), { type: "tool_result", tool_use_id: resume.waiting, content: JSON.stringify(Array.isArray(body.contacts) ? body.contacts.slice(0, 12) : []) }] });
+        if (resume) messages.push({ role: "user", content: [...(resume.results ?? []), ...(Array.isArray(resume.waiting) ? resume.waiting : [resume.waiting]).slice(0, 25).map((id: string, n: number) => {
+          const found = Array.isArray(body.groups) ? body.groups[n] : n ? undefined : body.contacts;
+          return { type: "tool_result", tool_use_id: id, content: JSON.stringify(Array.isArray(found) ? found.slice(0, 12) : []) }; })] });
 
-        let model = FAST, all = "", spoken = 0, first = !resume, searches = 0, lookups = 0, reigned = false, sawBusiness = !!resume?.sawBusiness;
+        let memo = resume ? clip(resume.memo, 400) : ""; // what he should remember that wasn't said out loud
+        let model = FAST, all = "", spoken = 0, first = !resume, searches = 0, lookups = 0, reigned = false, trimmed = false, sawBusiness = !!resume?.sawBusiness;
         const talk = (end: boolean) => {
           const mk = all.indexOf("###");
           const speech = mk >= 0 ? all.slice(0, mk) : all;
@@ -193,7 +246,7 @@ Deno.serve(async (req: Request) => {
         for (let round = 0; ; round++) {
           // Once customer records are in hand, web search is off for the rest of this answer, so nothing private can leave through it.
           const last = round >= 7;
-          const tools = [LOOKUP, CONTACT, ORDER, REIGN, ...(sawBusiness ? [] : [WEB])];
+          const tools = [LOOKUP, CONTACT, ORDER, ...(body.lists ? [LIST, TRIM] : []), REIGN, ...(sawBusiness ? [] : [WEB])];
           let r = await claude(key, model, messages, tools, stopper.signal, last);
           if (r && !r.ok && (r.status === 400 || r.status === 404) && model !== BACKUP) {
             console.warn(JSON.stringify({ event: "helux_brain_fast_model_refused", status: r.status, body: (await r.text()).slice(0, 300) }));
@@ -218,7 +271,7 @@ Deno.serve(async (req: Request) => {
               if (e.type === "content_block_start") {
                 blocks[e.index] = { ...e.content_block, json: "" };
                 if (e.content_block?.type === "server_tool_use") { working(); searches++; mark("search"); }
-                if (e.content_block?.type === "tool_use") { if (e.content_block.name !== "place_order") working(); mark("lookup"); }
+                if (e.content_block?.type === "tool_use") { if (!["place_order", "prepare_list"].includes(e.content_block.name)) working(); mark("lookup"); }
               }
               const b = blocks[e.index];
               if (e.type === "content_block_delta" && b) {
@@ -243,7 +296,7 @@ Deno.serve(async (req: Request) => {
           const known = JSON.stringify(messages).replace(/\D/g, "");
           messages.push({ role: "assistant", content });
 
-          const order = uses.find(u => u.name === "place_order");
+          const order = uses.some(u => u.name === "prepare_list") ? undefined : uses.find(u => u.name === "place_order");
           if (order) {
             const o = order.input ?? {};
             const kind = clip(o.kind, 10), name = clip(o.name, 80), phone = clip(o.phone, 30), email = clip(o.email, 120), message = clip(o.message, 900);
@@ -263,9 +316,33 @@ Deno.serve(async (req: Request) => {
             if (!missing) send({ t: "order", order: { kind, name, phone, email, message } });
             break;
           }
-          const results: any[] = []; let ask: any;
+          const results: any[] = []; const asks: any[] = [];
+          const planned = uses.find(u => u.name === "prepare_list");
+          if (planned) {
+            const { problems, list } = checkList(planned.input, known);
+            const replaces = /^[0-9a-f-]{36}$/i.test(clip(planned.input?.replaces, 40)) ? clip(planned.input.replaces, 40) : undefined;
+            if (!problems.length) {
+              const line = listLine(list);
+              say(line); all += line; spoken = all.length;
+              memo = `(List shown to Doug, waiting for his yes: ${JSON.stringify({ ...list, replaces })})`;
+              send({ t: "order", order: { kind: "list", name: list.label, phone: "", email: "", message: "", list: { ...list, replaces } } });
+              break;
+            }
+            for (const u of uses) results.push({ type: "tool_result", tool_use_id: u.id, is_error: true, content: u === planned ? "Not prepared yet. " + problems.join(" ") : "Do this one step at a time." });
+            messages.push({ role: "user", content: results });
+            continue;
+          }
           await Promise.all(uses.map(async u => {
-            if (u.name === "find_contact") { if (!ask) { ask = u; return; } results.push({ type: "tool_result", tool_use_id: u.id, content: "Ask for one search at a time." }); return; }
+            if (u.name === "find_contact") { if (!asks.length || body.lists) { asks.push(u); return; } results.push({ type: "tool_result", tool_use_id: u.id, content: "Ask for one search at a time." }); return; }
+            if (u.name === "trim_list") {
+              const wants = /\b(?:cancel|remove|take|drop|delete|scratch|skip|stop|leave|don't|do not|forget|clear|kill|pull)\b/i.test(question.replace(/[’]/g, "'"));
+              const r = !wants ? null : await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/helix-lists", { method: "POST", signal: AbortSignal.timeout(12000), headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
+                body: JSON.stringify({ action: u.input?.cancel_all ? "cancel" : "remove", list_id: u.input?.list_id, item_ids: u.input?.item_ids }) }).catch(() => null);
+              const d = await r?.json().catch(() => null);
+              if (r?.ok && d?.removed) { trimmed = true; send({ t: "lists_changed" }); }
+              results.push({ type: "tool_result", tool_use_id: u.id, is_error: !r?.ok || !d?.removed, content: !wants ? "Nothing changed. Ask Doug to confirm what to take off." : r?.ok ? d?.removed ? `Taken off: ${d.removed}. Still going: ${JSON.stringify((d.list?.items ?? []).filter((x: any) => x.status === "waiting").map((x: any) => x.name))}. A call already under way can't be pulled back.` : "Nothing changed: those already went out or aren't on that list." : "It didn't work: " + (d?.error ?? "try again") });
+              return;
+            }
             if (u.name === "hand_to_reign") {
               const repo = REPOS[clip(u.input?.area, 20)], job = clip(u.input?.job, 1600);
               const words = [question, ...old.filter((m: any) => m?.role === "user").slice(-1).map((m: any) => { try { return JSON.parse(m.content).question ?? ""; } catch { return ""; } })].join(" ");
@@ -280,9 +357,10 @@ Deno.serve(async (req: Request) => {
             const { data, error } = await admin.rpc("helux_business_lookup", { q: clip(u.input?.sql, 4000) });
             results.push({ type: "tool_result", tool_use_id: u.id, is_error: !!error, content: error ? String(error.message).slice(0, 400) : JSON.stringify(data).slice(0, 24000) });
           }));
-          if (ask) {
+          if (asks.length) {
             await speaking;
-            send({ t: "contacts", query: clip(ask.input?.words, 120), resume: { messages, results, waiting: ask.id, input, sawBusiness } });
+            const queries = asks.map(a => clip(a.input?.words, 120));
+            send({ t: "contacts", query: queries[0], ...(body.lists ? { queries } : {}), resume: { messages, results, waiting: body.lists ? asks.map(a => a.id) : asks[0].id, input, sawBusiness, memo } });
             return;
           }
           messages.push({ role: "user", content: results });
@@ -294,12 +372,12 @@ Deno.serve(async (req: Request) => {
         if (!speech) say(cards.length ? "Here's what I found, sir." : "I couldn't find that, sir.");
         const before = resume && Array.isArray(body.state?.history) ? body.state.history : old;
         const history = [...before, { role: "user", content: input },
-          { role: "assistant", content: (speech || "Here's what I found, sir.") + (cards.length ? `\n${MARK}\n` + JSON.stringify(cards.map(c => ({ title: c.title, target: c.place }))) : "") }].slice(-10);
+          { role: "assistant", content: (speech || "Here's what I found, sir.") + (memo ? "\n" + memo : "") + (cards.length ? `\n${MARK}\n` + JSON.stringify(cards.map(c => ({ title: c.title, target: c.place }))) : "") }].slice(-10);
         // Cards can show while he is still talking.
         send({ t: "done", speech, cards, state: { history } });
         await speaking;
         mark("end");
-        console.info(JSON.stringify({ event: "helux_brain_ok", model, searches, lookups, reigned, located: !!loc?.near, cards: cards.length, ms: marks }));
+        console.info(JSON.stringify({ event: "helux_brain_ok", model, searches, lookups, reigned, listed: memo.startsWith("(List"), trimmed, located: !!loc?.near, cards: cards.length, ms: marks }));
       } catch (problem) {
         await speaking.catch(() => undefined);
         console.warn(JSON.stringify({ event: "helux_brain_failed", message: String(problem).slice(0, 200), ms: marks }));
