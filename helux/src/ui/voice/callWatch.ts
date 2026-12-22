@@ -46,3 +46,16 @@ export function report(w: Watched, summary?: string): string {
   return `Daisy's call with ${who} is done, sir. ${summary?.trim() || 'They answered and she finished the call.'}`.slice(0, 420);
 }
 export const clock = (from?: number, to = Date.now()) => { const s = from ? Math.max(0, Math.floor((to - from) / 1000)) : 0; return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+export const conversation = (w: Watched) => w.lines.map(l => `${l.role === 'daisy' ? 'Daisy' : w.name}: ${l.text}`).join('\n');
+/** What he wants done with the call he's on or just had. Only short orders about that call; everything else is a normal question. */
+export function afterCall(said: string): { save?: boolean; notes?: boolean; email?: boolean } | undefined {
+  const t = said.replace(/[’]/g, "'"), n = words(t);
+  if (n > 60 || /\b(?:have|tell|ask|get|let)\s+daisy\b|\b(?:last week|yesterday|this morning)\b/i.test(t)) return;
+  const about = /\b(?:conversation|call|transcript|discussion)\b/i.test(t);
+  const business = /\bbusiness\s+(?:conversation|call|meeting|discussion)\b/i.test(t) && !/\b(?:not|wasn't|isn't)\s+(?:a\s+)?business\b/i.test(t);
+  const wants = /\b(?:summar\w+|key points?|important (?:dates?|points?|times?)|call notes|take notes|scan)\b/i.test(t);
+  const mail = /\b(?:e-?mail|send)\b/i.test(t);
+  if (business || (about && wants) || (about && mail && /\b(?:e-?mail|send)\s+(?:me|it to me|this to me|that to me)\b/i.test(t))) return { notes: true, email: mail || business };
+  return about && n <= 9 && /^(?:\W*(?:okay|ok|yes|please|helix|helux|can you|could you|go ahead and)\W+)*(?:save|keep)\b/i.test(t) ? { save: true } : undefined;
+}

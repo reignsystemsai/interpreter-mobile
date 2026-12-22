@@ -29,13 +29,14 @@ function Words({ text, fresh, style }: { text: string; fresh: boolean; style: ob
   return <Text style={style} accessibilityLabel={text}>{text.slice(0, shown)}<Text style={{ color: 'transparent' }}>{text.slice(shown)}</Text></Text>;
 }
 
-export function CallGlass({ call, onClose }: { call: Watched; onClose: () => void }) {
+export function CallGlass({ call, onClose, saved, onSave, onNotes }: { call: Watched; onClose: () => void; saved: boolean; onSave: () => void; onNotes: () => void }) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const open = useRef(new Animated.Value(0)).current;
   const scan = useRef(new Animated.Value(0)).current;
   const beat = useRef(new Animated.Value(0)).current;
   const scroll = useRef<ScrollView>(null);
+  const atEnd = useRef(true); // scrolled up to reread: new words don't pull him back down
   const already = useRef(call.lines.length).current;
   const [height, setHeight] = useState(0);
   const [still, setStill] = useState(false);
@@ -97,7 +98,8 @@ export function CallGlass({ call, onClose }: { call: Watched; onClose: () => voi
         <Pressable onPress={onClose} hitSlop={14} style={{ padding: 4 }} accessibilityRole="button" accessibilityLabel="Hide the transcript"><Ionicons name="chevron-down" size={24} color={soft} /></Pressable>
       </View>
 
-      <ScrollView ref={scroll} onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })} showsVerticalScrollIndicator={false}
+      <ScrollView ref={scroll} scrollEventThrottle={60} onContentSizeChange={() => { if (atEnd.current) scroll.current?.scrollToEnd({ animated: true }); }}
+        onScroll={({ nativeEvent: e }) => { atEnd.current = e.contentOffset.y + e.layoutMeasurement.height > e.contentSize.height - 48; }} showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 10, paddingBottom: 26, gap: 18 }}>
         {!call.lines.length && !!waiting && <Text style={{ color: soft, fontFamily: 'InterRegular', fontSize: 15.5 }}>{waiting}</Text>}
         {call.lines.map((l, i) => { const daisy = l.role === 'daisy'; return <View key={i} style={{ gap: 4, alignSelf: daisy ? 'flex-start' : 'flex-end', maxWidth: '88%' }}>
@@ -105,6 +107,12 @@ export function CallGlass({ call, onClose }: { call: Watched; onClose: () => voi
           <Words text={l.text} fresh={i >= already} style={[{ color: daisy ? '#DCE7FF' : ink, fontFamily: 'InterRegular', fontSize: 17, lineHeight: 24, textAlign: daisy ? 'left' : 'right' }, daisy ? { ...glow, textShadowRadius: 9 } : { textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 5 }]} />
         </View>; })}
         {!!call.outcome && <Text style={[{ color: failed ? '#FFC2C8' : theme.light, fontFamily: 'InterMedium', fontSize: 15.5, lineHeight: 22, paddingTop: 4 }, glow]}>{call.outcome}</Text>}
+        {over && call.lines.length > 0 && <View style={{ gap: 4, paddingTop: 2 }}>
+          {([['bookmark-outline', saved ? 'Saved' : 'Save conversation', onSave, saved], ['mail-outline', 'Email me the key points', onNotes, false]] as const).map(([icon, label, press, off]) =>
+            <Pressable key={icon} onPress={press} disabled={off} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, opacity: pressed || off ? 0.55 : 1 })}>
+              <Ionicons name={off ? 'checkmark' : icon} size={20} color={ink} /><Text style={{ color: ink, fontFamily: 'InterMedium', fontSize: 16 }}>{label}</Text>
+            </Pressable>)}
+        </View>}
       </ScrollView>
     </View>
   </Animated.View>;
