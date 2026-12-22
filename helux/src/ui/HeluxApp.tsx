@@ -131,7 +131,15 @@ function HeluxWorkspace({ preferences, update }: {
   const [speechMenu, setSpeechMenu] = useState(false);
   const [nickname, setNickname] = useState('');
   const report = useCallback((problem: unknown) => {
-    setError(problem instanceof Error ? problem.message : 'Something went wrong. Please try again.');
+    const said = problem instanceof Error ? problem.message : 'Something went wrong. Please try again.';
+    // The iPhone's own audio codes mean something else has the sound (a call, Siri, another app). Nothing for him to fix.
+    if (/OSStatus|561017449|561015905|audio session|session activation/i.test(said)) {
+      debugLog('audio.busy', { message: said.slice(0, 120) });
+      const line = 'Another call or app is using your phone’s sound.';
+      setError(line); setTimeout(() => setError(e => e === line ? '' : e), 5000);
+      return;
+    }
+    setError(said);
   }, []);
   const { classic, translator, switchStage, switchNotice } = usePhoneCalls(profile, report);
   const contacts = useContacts();

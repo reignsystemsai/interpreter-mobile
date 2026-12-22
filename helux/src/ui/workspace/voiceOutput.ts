@@ -4,6 +4,14 @@ import { File, Paths } from 'expo-file-system';
 import { useEffect, useRef, useState } from 'react';
 import { fetchHeluxVoice } from './helixCore';
 
+/** A phone call, Siri or another app can hold the iPhone's sound for a moment. Wait for it instead of failing. */
+async function loudspeaker(wanted: () => boolean) {
+  for (let attempt = 0; ; attempt++) {
+    try { await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldRouteThroughEarpiece: false }); return; }
+    catch (problem) { if (attempt >= 7 || !wanted()) throw problem; await new Promise(resolve => setTimeout(resolve, 700)); }
+  }
+}
+
 export function useHeluxVoiceOutput() {
   const [level, setLevel] = useState(0);
   const [speaking, setSpeaking] = useState(false);
@@ -67,7 +75,7 @@ export function useHeluxVoiceOutput() {
         queue = (queue ?? (async () => {
           if (ticket !== sequence.current) return;
           // Recording mode sends sound to the iPhone's earpiece. Playback mode uses the loudspeaker at full media volume.
-          await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldRouteThroughEarpiece: false });
+          await loudspeaker(() => ticket === sequence.current);
           if (ticket === sequence.current) setSpeaking(true);
         })()).then(() => playClip(ticket, audio));
       },
