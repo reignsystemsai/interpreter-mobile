@@ -2,6 +2,7 @@ name: Helux phone builds and updates
 
 # Runs only when the merge into helux/app-review says what to do, so nothing spends a paid build by accident:
 #   "[build]"  in the commit message -> new iPhone build (ios-review) + Android APK (android-apk-helux)  (paid)
+#   "[update] [build-android]"        -> free update to iPhone + one new Android APK only  (one paid build)
 #   "[update]" in the commit message -> free over-the-air update to both phones (channels helux-review, helux-android)
 # Helux folder only. Uses the repo's existing EXPO_TOKEN secret. Doesn't wait for builds to finish.
 on:
@@ -52,7 +53,7 @@ jobs:
         working-directory: helux
         run: eas build --platform ios --profile ios-review --non-interactive --no-wait --message "helux/app-review@${GITHUB_SHA::7}"
       - name: Start Android APK build
-        if: contains(github.event.head_commit.message, '[build]')
+        if: contains(github.event.head_commit.message, '[build]') || contains(github.event.head_commit.message, '[build-android]')
         working-directory: helux
         run: eas build --platform android --profile android-apk-helux --non-interactive --no-wait --message "helux/app-review@${GITHUB_SHA::7}"
       - name: Send iPhone update
