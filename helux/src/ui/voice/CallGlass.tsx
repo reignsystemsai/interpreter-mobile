@@ -5,7 +5,6 @@ import { AccessibilityInfo, Animated, Easing, Pressable, ScrollView, StyleSheet,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHeluxTheme } from '../theme';
 import { clock, stage, type Watched } from './callWatch';
-import { PLUS_ZONE } from './HeluxPlus';
 
 /*
  * Daisy's call, live. Helix shrinks and floats up; under him a clear, borderless pane of frosted light opens and the
@@ -16,6 +15,7 @@ import { PLUS_ZONE } from './HeluxPlus';
 export const CALL_DOCK = { y: 142, scale: 0.62 };
 const ink = '#FFFFFF';
 const soft = 'rgba(255,255,255,0.62)';
+const EDGE = [1, 0.75, 0.5, 0.27];
 const BARS = [0.45, 0.8, 1, 0.65, 0.9, 0.5, 0.75];
 
 /** New words type themselves in; lines already there never replay. */
@@ -62,16 +62,21 @@ export function CallGlass({ call, onClose }: { call: Watched; onClose: () => voi
   const waiting = word === 'Dialing' ? 'Daisy is placing the call…' : word === 'Ringing' ? 'Ringing their phone…'
     : word === 'Live' ? 'Connected. Listening for the first words…' : '';
 
-  return <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 36, opacity: open,
+  return <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 62, opacity: open,
     transform: [{ translateY: open.interpolate({ inputRange: [0, 1], outputRange: [46, 0] }) }, { scale: open.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) }] }]}>
     <View onLayout={e => setHeight(e.nativeEvent.layout.height)}
-      style={{ position: 'absolute', top: Math.max(228, safe.top + 172), left: 14, right: 14, bottom: PLUS_ZONE + safe.bottom + 16, borderRadius: 34, overflow: 'hidden', backgroundColor: `rgba(${theme.rgb},0.05)` }}>
-      <BlurView intensity={22} tint="dark" style={StyleSheet.absoluteFill} />
-      {/* Light falling through the glass, brightest at the top. */}
-      {[0.07, 0.05, 0.035, 0.02].map((a, i) => <View key={i} pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 34 * (i + 1) * 1.6, backgroundColor: `rgba(${theme.rgb},${a})` }} />)}
+      style={{ position: 'absolute', top: Math.max(228, safe.top + 172), left: 14, right: 14, bottom: Math.max(12, safe.bottom - 8), borderRadius: 36, overflow: 'hidden' }}>
+      {/* Frosted at the edges, clear through the middle: thin sheets of blur overlap and build up toward the rim. */}
+      {EDGE.map((e, i) => <View key={i} pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <BlurView intensity={7} tint="default" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: `${e * 26}%` }} />
+        <BlurView intensity={7} tint="default" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: `${e * 20}%` }} />
+        <BlurView intensity={5} tint="default" style={{ position: 'absolute', top: `${e * 26}%`, bottom: `${e * 20}%`, left: 0, width: `${e * 9}%` }} />
+        <BlurView intensity={5} tint="default" style={{ position: 'absolute', top: `${e * 26}%`, bottom: `${e * 20}%`, right: 0, width: `${e * 9}%` }} />
+      </View>)}
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { experimental_backgroundImage: `radial-gradient(ellipse 82% 58% at 50% 54%, rgba(${theme.rgb},0) 34%, rgba(${theme.rgb},0.08) 66%, rgba(${theme.rgb},0.24) 100%)` }]} />
       {!over && !still && height > 0 && <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 64,
         opacity: scan.interpolate({ inputRange: [0, 0.12, 0.85, 1], outputRange: [0, 1, 1, 0] }),
-        transform: [{ translateY: scan.interpolate({ inputRange: [0, 1], outputRange: [-64, height - 40] }) }] }}>
+        transform: [{ translateY: scan.interpolate({ inputRange: [0, 1], outputRange: [-64, height + 20] }) }] }}>
         {[0.02, 0.05, 0.1, 0.17].map((a, i) => <View key={i} style={{ height: 15, backgroundColor: `rgba(${theme.rgb},${a})` }} />)}
         <View style={{ height: 1.5, backgroundColor: theme.light, opacity: 0.75, shadowColor: theme.accent, shadowOpacity: 1, shadowRadius: 9, shadowOffset: { width: 0, height: 0 } }} />
       </Animated.View>}
@@ -97,7 +102,7 @@ export function CallGlass({ call, onClose }: { call: Watched; onClose: () => voi
         {!call.lines.length && !!waiting && <Text style={{ color: soft, fontFamily: 'InterRegular', fontSize: 15.5 }}>{waiting}</Text>}
         {call.lines.map((l, i) => { const daisy = l.role === 'daisy'; return <View key={i} style={{ gap: 4, alignSelf: daisy ? 'flex-start' : 'flex-end', maxWidth: '88%' }}>
           <Text style={{ color: daisy ? theme.light : soft, fontFamily: 'InterSemibold', fontSize: 12, textAlign: daisy ? 'left' : 'right' }}>{daisy ? 'Daisy' : /\d{4}/.test(call.name) ? 'Them' : call.name.split(' ')[0]}</Text>
-          <Words text={l.text} fresh={i >= already} style={[{ color: daisy ? '#DCE7FF' : ink, fontFamily: 'InterRegular', fontSize: 17, lineHeight: 24, textAlign: daisy ? 'left' : 'right' }, daisy ? { ...glow, textShadowRadius: 9 } : null]} />
+          <Words text={l.text} fresh={i >= already} style={[{ color: daisy ? '#DCE7FF' : ink, fontFamily: 'InterRegular', fontSize: 17, lineHeight: 24, textAlign: daisy ? 'left' : 'right' }, daisy ? { ...glow, textShadowRadius: 9 } : { textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 5 }]} />
         </View>; })}
         {!!call.outcome && <Text style={[{ color: failed ? '#FFC2C8' : theme.light, fontFamily: 'InterMedium', fontSize: 15.5, lineHeight: 22, paddingTop: 4 }, glow]}>{call.outcome}</Text>}
       </ScrollView>
