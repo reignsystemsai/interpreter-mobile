@@ -930,6 +930,17 @@ function HeluxWorkspace({ preferences, update }: {
     try { return (await Location.getForegroundPermissionsAsync()).status === 'granted' ? await where() : undefined; } catch { return undefined; }
   };
   const pendingOrder = useRef<Order | null>(null);
+  const pendingAt = useRef(0);
+  const beforeOrder = useRef<Watched | null>(null); // the last call, put back if this one is cancelled
+  /** An order waits for one yes, for two minutes at most. After that a stray "yes" can't send it. */
+  const takeOrder = () => { const o = pendingOrder.current; pendingOrder.current = null; return o && Date.now() - pendingAt.current < 120000 ? o : null; };
+  const showOrder = (o: Order) => {
+    pendingOrder.current = o; pendingAt.current = Date.now();
+    if (o.kind !== 'call') return;
+    if (watchedRef.current?.status !== 'ready') beforeOrder.current = watchedRef.current;
+    setWatched({ id: 'ready', name: o.name, startedAt: Date.now(), status: 'ready', lines: [], message: o.message }); openTranscript();
+  };
+  const dropOrder = () => { pendingOrder.current = null; if (watchedRef.current?.status === 'ready') { setShowCall(false); setWatched(beforeOrder.current); } };
   /** People saved on this phone that fit "inspector fort lauderdale": name, company, job, city and your own groups all count. */
   const searchContacts = (query: string) => {
     const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1 && !/^(?:the|in|at|my|from|for|of|and|contact|contacts)$/.test(w));
@@ -1052,13 +1063,14 @@ function HeluxWorkspace({ preferences, update }: {
           if (!question || isEcho(question)) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
           debugLog('talk.heard', { text: question.slice(0, 120), ms: Date.now() - sent, located: !!here });
           // "Yes" to what he just read back sends it; "no" drops it; anything else is a change, so he works it out again.
-          const waitingOrder = pendingOrder.current;
-          pendingOrder.current = null;
+          const waitingOrder = takeOrder();
+          if (!waitingOrder) dropOrder();
           if (waitingOrder) {
             showIt = waitingOrder.kind === 'call' && asksToSee(question);
-            if (showIt && !withoutTranscript(question)) { pendingOrder.current = waitingOrder; view = 'confirm'; return false; } // he asked to see it but hasn't said yes to the call
+            if (showIt && !withoutTranscript(question)) { showOrder(waitingOrder); view = 'confirm'; return false; } // he asked to see it but hasn't said yes to the call
             const answer = orderReply(showIt ? withoutTranscript(question) : question);
             if (answer === 'yes') { approved = waitingOrder; return false; }
+            dropOrder();
             noteOrder('NOT sent: Doug did not say yes to this.');
             if (answer === 'no') { dropped = true; return false; }
           }
@@ -1067,7 +1079,7 @@ function HeluxWorkspace({ preferences, update }: {
           if (daisyDraft.current && /^(send it|go ahead|yes|do it|approve it?)\b/i.test(question)) { order = question; return false; }
           if (isStop(question) || GOODBYE.test(question)) { ended = 'bye'; return false; }
           if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
-        } else if (line.t === 'order') { pendingOrder.current = line.order;
+        } else if (line.t === 'order') { showOrder(line.order);
         } else if (line.t === 'contacts') { next = { resume: line.resume, contacts: searchContacts(line.query) };
         } else if (line.t === 'say') {
           if (!line.audio) return true;
@@ -1273,10 +1285,10 @@ function HeluxWorkspace({ preferences, update }: {
     () => { voiceOutput.stop(); talkTurn.current++; reading.current++; dialQueue.current = []; setThinking(false); setTalkedOver(true); void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); },
     what => {
       setTalkedOver(false);
-      if (what === 'stop') { if (handsFreeRef.current) goHandsFree(false); return; } // asleep until he hears his name
+      if (what === 'stop') { dropOrder(); if (handsFreeRef.current) goHandsFree(false); return; } // asleep until he hears his name
       quietSince.current = Date.now(); goHandsFree(true); talkWhere.current = whereIfAllowed();
-      if (/\w+\s+\w+/.test(what.ask)) void askAloud({ text: what.ask }); else void listenOn();
-    });
+      if (/\w+\s+\w+/.test(what.ask) || (pendingOrder.current && orderReply(what.ask) !== 'other')) void askAloud({ text: what.ask }); else void listenOn();
+    }, words => !!pendingOrder.current && orderReply(words) === 'yes');
   const waiting = talkFree.current && preferences.voiceCommands && voiceGate === 'granted'
     && !holdTalk && !handsFree && !thinking && !voiceOutput.speaking && !talkedOver;
   useWakeName(waiting, wakeUp);
@@ -1438,7 +1450,9 @@ function HeluxWorkspace({ preferences, update }: {
     {screen}
     {places && !callOpen && <PlacesGlass listening={handsFree && !thinking && !voiceOutput.speaking} places={places} onClose={() => setPlaces(null)} />}
     {showCall && watched && !callOpen && tab === 'home' && !flow && !places && <CallGlass key={watched.startedAt} call={watched} onClose={() => setShowCall(false)} saved={savedCall === watched.id}
-      onSave={() => { if (keepCall()) tap(); }} onNotes={() => { tap(); void finishCall({ notes: true, email: true }).then(announce); }} />}
+      onSave={() => { if (keepCall()) tap(); }} onNotes={() => { tap(); void finishCall({ notes: true, email: true }).then(line => announce(line)); }}
+      onCancel={() => { tap(); voiceOutput.stop(); talkTurn.current++; dropOrder(); noteOrder('NOT sent: Doug tapped Cancel.'); endConversation('cancel'); }}
+      onGo={() => { tap(); const o = takeOrder(); voiceOutput.stop(); talkTurn.current++; setThinking(false); endConversation('tapped call'); if (o) void carryOut(o); else dropOrder(); }} />}
     {watched && !showCall && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && (!watched.endedAt || tabStays === watched.id) && <CallTab call={watched} onOpen={openTranscript} />}
     {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
       onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={closeHelp} />}

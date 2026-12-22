@@ -1,7 +1,7 @@
 /** Following one of Daisy's calls from this phone: what Doug asks for, what is happening, and what to tell him after. */
 export type CallLine = { role: string; text: string; at?: string };
 export type LiveCall = { status: string; transcript: CallLine[]; result?: { duration_seconds?: number } };
-export type Watched = { id: string; name: string; startedAt: number; answeredAt?: number; endedAt?: number; status: string; lines: CallLine[]; outcome?: string; shaky?: boolean };
+export type Watched = { id: string; name: string; startedAt: number; answeredAt?: number; endedAt?: number; status: string; lines: CallLine[]; outcome?: string; shaky?: boolean; message?: string };
 
 const OVER = ['completed', 'no-answer', 'busy', 'failed', 'canceled'];
 export const isOver = (status: string) => OVER.includes(status);
@@ -21,6 +21,7 @@ export const withoutTranscript = (said: string) => said
 
 /** What the top of the bubble says right now. */
 export function stage(w: Watched): string {
+  if (w.status === 'ready') return 'Ready to call';
   if (w.status === 'completed') return 'Call ended';
   if (w.status === 'no-answer') return 'No answer';
   if (w.status === 'busy') return 'Line busy';

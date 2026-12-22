@@ -252,9 +252,9 @@ Deno.serve(async (req: Request) => {
               : kind !== "connect" && !message ? `What would you like me to tell ${name || "them"}, sir?` : "";
             // Written here, not by the model, so what he hears is exactly what will go out.
             const last4 = phone.replace(/\D/g, "").slice(-4).split("").join(" ");
-            const intro = kind === "call" ? `Daisy will call ${name}, number ending ${last4}, and say:` : kind === "text" ? `Text to ${name}, number ending ${last4}:` : "";
+            const intro = kind === "call" ? `Daisy will call ${name}, number ending ${last4}, ${message.length > 140 ? "and give them your message. It's on your screen." : "and say:"}` : kind === "text" ? `Text to ${name}, number ending ${last4}:` : "";
             const line = missing || (kind === "connect" ? `I'll dial ${name}, number ending ${last4}. Go ahead?`
-              : kind === "call" ? `Daisy will call ${name}, number ending ${last4}, and say: ${message} Go ahead?`
+              : kind === "call" ? `Daisy will call ${name}, number ending ${last4}, ${message.length > 140 ? "and give them your message. It's on your screen." : "and say: " + message} Go ahead?`
               : kind === "text" ? `Text to ${name}, number ending ${last4}: ${message} Send it?`
               : `Daisy will draft an email to ${name}: ${message} Go ahead?`);
             // Spoken in pieces so he starts right away; the words are exactly the same.

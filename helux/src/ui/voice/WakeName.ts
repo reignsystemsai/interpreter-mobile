@@ -106,9 +106,9 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
  * While `on` (he is talking) the phone keeps listening through his voice; the iPhone cancels his own sound out.
  * `hush` fires the moment his name or a stop command is heard; `done` follows with 'stop' or the words after his name.
  */
-export function useTalkOver(on: boolean, saying: () => string, hush: () => void, done: (what: 'stop' | { ask: string }) => void) {
-  const calls = useRef({ saying, hush, done });
-  calls.current = { saying, hush, done };
+export function useTalkOver(on: boolean, saying: () => string, hush: () => void, done: (what: 'stop' | { ask: string }) => void, isYes?: (words: string) => boolean) {
+  const calls = useRef({ saying, hush, done, isYes });
+  calls.current = { saying, hush, done, isYes };
   useEffect(() => {
     if (!on || !requireOptionalNativeModule('ExpoSpeechRecognition')) return;
     const speech = (require('expo-speech-recognition') as { ExpoSpeechRecognitionModule: typeof Speech }).ExpoSpeechRecognitionModule;
@@ -137,7 +137,7 @@ export function useTalkOver(on: boolean, saying: () => string, hush: () => void,
     const subscriptions = [
       speech.addListener('result', ({ isFinal, results }) => {
         if (closed) return;
-        const what = overHim(results[0]?.transcript ?? '', calls.current.saying());
+        const what = overHim(results[0]?.transcript ?? '', calls.current.saying(), calls.current.isYes);
         if (!what) return;
         if (!hushed) { hushed = true; calls.current.hush(); }
         clearTimeout(settle);
