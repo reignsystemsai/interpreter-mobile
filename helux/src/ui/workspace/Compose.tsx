@@ -5,7 +5,7 @@ import { useRef, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput } from 'react-native';
 import { Copy, glass, muted, Pill } from '../folder2/Design';
 import { Action, Sheet } from '../folder2/Sheets';
-import { OwnerSessionRequired, plainTextConfigured, sendPlainText, signInToHelixCore } from './helixCore';
+import { plainTextConfigured, sendPlainText } from './helixCore';
 
 export type Address = { phone: string; label?: string; body?: string; callId?: string };
 export type TextRoute = 'encrypted' | 'plain';
@@ -19,9 +19,6 @@ export function Compose({ address, profile, normalize, onClose }: {
   const [problem, setProblem] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
-  const [ownerSignIn, setOwnerSignIn] = useState(false);
-  const [email, setEmail] = useState(profile.email);
-  const [password, setPassword] = useState('');
   const pending = useRef<{ destination: string; body: string; id: string } | null>(null);
   const inFlight = useRef(false);
   const limit = route === 'plain' ? 900 : 2000;
@@ -34,7 +31,6 @@ export function Compose({ address, profile, normalize, onClose }: {
     setStatus('');
     try { await action(); }
     catch (error) {
-      if (error instanceof OwnerSessionRequired) setOwnerSignIn(true);
       setProblem(error instanceof Error ? error.message : 'Unable to send text.');
     } finally {
       inFlight.current = false;
@@ -81,27 +77,15 @@ export function Compose({ address, profile, normalize, onClose }: {
         {address.label && <Copy title size={18}>{address.label}</Copy>}
         <TextInput accessibilityLabel="Recipient phone number" placeholder="Recipient phone number" placeholderTextColor={muted}
           style={styles.field} value={number} onChangeText={setNumber} editable={!busy} keyboardType="phone-pad" />
-        <Pill selected={route === 'encrypted'} onPress={() => { setRoute('encrypted'); setOwnerSignIn(false); }}
+        <Pill selected={route === 'encrypted'} onPress={() => setRoute('encrypted')}
           disabled={busy} icon="lock-closed-outline">Private Helux text</Pill>
         <Pill selected={route === 'plain'} onPress={() => setRoute('plain')} disabled={busy} icon="chatbubble-outline">Plain SMS</Pill>
         <TextInput accessibilityLabel="Text message" placeholder="Message" placeholderTextColor={muted}
           style={[styles.field, { minHeight: 106 }]} value={draft} onChangeText={setDraft} editable={!busy} multiline maxLength={limit} />
         <Action disabled={busy || !draft.trim() || !number.trim() || (route === 'plain' && !plainTextConfigured)}
           onPress={confirm}>{busy ? 'Sending…' : route === 'plain' ? 'Review SMS' : 'Send private text'}</Action>
-        {route === 'plain' && !plainTextConfigured && <Copy color={muted}>Helix Core owner sign-in is unavailable in this build.</Copy>}
+        {route === 'plain' && !plainTextConfigured && <Copy color={muted}>SMS is unavailable in this build.</Copy>}
         {Boolean(problem || status) && <Copy>{problem || status}</Copy>}
-        {ownerSignIn && <>
-          <TextInput accessibilityLabel="Helix Core owner email" autoCapitalize="none" keyboardType="email-address"
-            value={email} onChangeText={setEmail} style={styles.field} />
-          <TextInput accessibilityLabel="Helix Core password" placeholder="Helix Core password" placeholderTextColor={muted}
-            secureTextEntry value={password} onChangeText={setPassword} style={styles.field} />
-          <Action disabled={!email || !password || busy} onPress={() => { void run(async () => {
-            await signInToHelixCore(email, password);
-            setPassword('');
-            setOwnerSignIn(false);
-            setStatus('Signed in. Review the SMS to send it.');
-          }); }}>Sign in to Helix Core</Action>
-        </>}
       </ScrollView>
     </KeyboardAvoidingView>
   </Sheet>;

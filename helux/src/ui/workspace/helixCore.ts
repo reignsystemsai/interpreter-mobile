@@ -1,3 +1,4 @@
+import { getSupabase } from '@reign/phone-engine/src/services/supabase';
 import { randomUUID } from 'expo-crypto';
 import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
@@ -19,25 +20,38 @@ const auth = key ? createClient(url, key, {
 
 export const plainTextConfigured = Boolean(auth);
 
-export class OwnerSessionRequired extends Error {}
+/** This phone isn't one of the owner's phones, so the brain won't answer it. */
+export class PhoneNotConnected extends Error {}
+
+/**
+ * No sign-on: the phone was registered when Helux was set up, and that registration is what connects it.
+ * helux-phone-session recognizes the owner's phones and hands back the session; it then stays on the phone.
+ */
+let connecting: Promise<string> | undefined;
+async function connectPhone(): Promise<string> {
+  const { data: { session: phone } } = await getSupabase().auth.getSession();
+  if (!phone) throw new Error('Finish setting up Helux on this phone first.');
+  const response = await fetch(url + '/functions/v1/helux-phone-session', {
+    method: 'POST', headers: { Authorization: `Bearer ${phone.access_token}` },
+  });
+  const data = await response.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; error?: string };
+  if (response.status === 401 || response.status === 403) throw new PhoneNotConnected(data.error || "This phone isn't connected to Helux's brain.");
+  if (!response.ok || !data.access_token || !data.refresh_token) throw new Error(data.error || 'Helux could not connect right now.');
+  const { error } = await auth!.setSession({ access_token: data.access_token, refresh_token: data.refresh_token });
+  if (error) throw error;
+  return data.access_token;
+}
 
 async function ownerAuth() {
-  if (!auth) throw new Error('Helix Core sign-in is unavailable in this build.');
+  if (!auth) throw new Error('Helux could not connect in this build.');
   const { data: { session } } = await auth.getSession();
-  if (!session) throw new OwnerSessionRequired('Sign in to Helix Core to send an SMS.');
-  return session.access_token;
+  if (session) return session.access_token;
+  connecting ??= connectPhone().finally(() => { connecting = undefined; });
+  return connecting;
 }
 
-/** True once the owner has signed in on this phone (Helux's brain and voice both need it). */
-export async function ownerSignedIn() {
-  try { await ownerAuth(); return true; } catch (problem) { return !(problem instanceof OwnerSessionRequired); }
-}
-
-export async function signInToHelixCore(email: string, password: string) {
-  if (!auth) throw new Error('Helix Core sign-in is unavailable in this build.');
-  const { error } = await auth.signInWithPassword({ email: email.trim(), password });
-  if (error) throw new Error('Helix Core could not sign you in. Check your owner account email and password.');
-}
+/** Called when Helux opens so the first question doesn't wait. Failures show when you actually talk to him. */
+export function warmUpHelux() { void ownerAuth().catch(() => undefined); }
 
 export async function signOutOfHelixCore() {
   if (!auth) return;
@@ -55,7 +69,7 @@ async function coreRequest(body: Record<string, unknown>, token: string) {
     body: JSON.stringify(body),
   });
   if (response.status === 401 || response.status === 403) {
-    throw new OwnerSessionRequired('An approved Helix Core owner account is required for SMS.');
+    throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
   }
   if (!response.ok) throw new Error('Helix Core could not complete the request.');
   return response;
@@ -91,7 +105,7 @@ export async function askHeluxCrm(question: string, context: string[], history: 
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ question, context, history }),
   });
-  if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can reach PREPHUB.');
+  if (response.status === 401 || response.status === 403) throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
   if (!response.ok) throw new Error('PREPHUB is unavailable right now.');
   const data = await response.json() as Partial<CrmReply>;
   return { speech: data.speech || 'Done.', context: data.context ?? [], dial: data.dial ?? [], read: data.read ?? '' };
@@ -155,7 +169,7 @@ export async function askHelixWorld(question: string, state: unknown, location?:
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ text: question, state, location, local_time, audio }),
   });
-  if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can look things up.');
+  if (response.status === 401 || response.status === 403) throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
   if (!response.ok) {
     const why = await response.json().catch(() => ({})) as { error?: string };
     throw new Error(`${why.error || 'Helux could not look that up right now.'} (${response.status})`);
@@ -177,7 +191,7 @@ export async function orderDaisy(question: string, conversationId: string): Prom
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ action: 'report', question, request_id: randomUUID(), conversation_id: conversationId }),
   });
-  if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can reach Daisy.');
+  if (response.status === 401 || response.status === 403) throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
   const data = await response.json().catch(() => ({})) as { answer?: string; error?: string; action_drafts?: { id: string; kind: string; status: string }[] };
   if (!response.ok) throw new Error(data.error || 'Daisy is unavailable right now.');
   const draft = (data.action_drafts ?? []).find(d => d.status === 'draft');
