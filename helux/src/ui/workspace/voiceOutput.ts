@@ -41,7 +41,8 @@ export function useHeluxVoiceOutput() {
     file.write(new Uint8Array(audio));
     let player: AudioPlayer;
     try {
-      await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: true });
+      // Recording mode sends sound to the iPhone's earpiece. Playback mode uses the loudspeaker at full media volume.
+      await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldRouteThroughEarpiece: false });
       if (ticket !== sequence.current) { file.delete(); return; }
       player = createAudioPlayer(file.uri);
     } catch (error) {
@@ -68,6 +69,7 @@ export function useHeluxVoiceOutput() {
     });
     setSpeaking(true);
     const done = new Promise<void>(resolve => { finished.current = resolve; });
+    player.volume = 1;
     player.play();
     await done;
   }

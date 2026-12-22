@@ -160,7 +160,7 @@ export type WorldReply = { speech: string; cards: PlaceCard[]; state: unknown; h
  * Goes to Helix Core's brain (live web search + Google Maps links, same brain Speak Telly used). It keeps the
  * conversation in `state`, so "only four stars and up" or "directions to the first one" follow on naturally.
  */
-export async function askHelixWorld(question: string, state: unknown, location?: { lat: number; lon: number }, audio?: string): Promise<WorldReply> {
+export async function askHelixWorld(question: string, state: unknown, location?: { lat: number; lon: number; near?: string }, audio?: string): Promise<WorldReply> {
   const token = await ownerAuth();
   const local_time = new Date().toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' });
   // Helux's own brain (Claude, read-only: web search only).
