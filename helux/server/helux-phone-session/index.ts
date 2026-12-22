@@ -1,6 +1,6 @@
 // helux-phone-session — no sign-on for Doug's own phones.
 // Runs on the DPAHelpCenter project. The phone proves who it is with the private session it got when it was registered
-// in Helux; if it is one of the two phones listed here, it gets the owner session Helux's brain, voice and Daisy need.
+// in Helux; if it is a phone listed here, it gets the owner session Helux's brain, voice and Daisy need.
 // Any other phone (registration is open) gets nothing: this session can read leads, text and order calls.
 // To disconnect a lost phone: remove its id below, redeploy, and sign the owner account out of other sessions.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -9,7 +9,6 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const OWNER = "d8bc7e10-8004-4d5e-b429-719242a57251";
 const PHONES = new Map([
   ["1bc43a11-34d2-48d9-a1bf-5c9126db42ed", "iPhone"],
-  ["e218345e-f634-4e30-8462-e0d2d5a7f831", "Android"],
 ]);
 // Helux's phone backend (public address and publishable key, the same ones inside the app).
 const PHONE_URL = "https://dgiwbhgxjqisroilttok.supabase.co";
