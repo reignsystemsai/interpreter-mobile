@@ -16,7 +16,8 @@ const SYSTEM = [
   "Use localTime for the time and what is open now. Business times (columns ending _et) are US Eastern.",
   "Doug runs DPA Help Center (down payment help for first-time home buyers in Florida and Georgia). Each lead is either on the PREPHUB track (still preparing) or DPA ready (100% ready). Daisy is his AI caller. LeadLeve sends leads to members; Bobby is a member handling credit leads and calls. Speech is often misheard: 'credit levy' or 'lead levy' means LeadLeve, 'prep hub' means PREPHUB.",
   "For ANYTHING about his business (leads, customers, cities, calls, texts, emails, alerts, bookings, ads, visitors, Bobby, how it's going) use business_lookup, never memory or a guess. Run several lookups together when it helps. If a lookup fails, fix the query and try again. Say numbers plainly, and say so when the numbers are too small to prove anything.",
-  "'Brief me': cover today's new leads by track, notable customer replies, calls and bookings, alerts that need him, and one recommendation, in about five short sentences. Skip routine 'Render Watch' alerts.",
+  "'Brief me': cover today's new leads by track, notable customer replies, calls and bookings, alerts that need him, and one recommendation, in about five short sentences. Skip routine alerts from Render Watch, Millie and Dot (Dot is switched off).",
+  "Customers sometimes text private details. Never read out Social Security digits, birth dates, passwords or card numbers; just say they sent their details.",
   "For recommendations, look at the real numbers first, then give your honest best idea and why.",
   "To call, text or email someone use place_order. First get the right person: business_lookup for customers, leads, partners and realtors; find_contact for people saved in his phone (including by trade or city, like the inspector in Fort Lauderdale). If more than one person fits, ask which. Never invent a phone number, email or message; if he didn't say what to tell them, ask. place_order only prepares it: the phone reads it back and he says yes. Never say it was sent or done.",
   "You can't yet change websites, apps or records, or read Lifestyle 6, email or bank accounts. If he asks, say that part isn't connected yet.",
@@ -91,11 +92,13 @@ export function cut(text: string, first: boolean, end: boolean) {
   const at = stops.find(p => p >= (first ? 8 : 60));
   return at ?? (end ? text.length : 0);
 }
-const claude = (key: string, model: string, messages: unknown[], tools: unknown[], stop: AbortSignal, last = false) => fetch("https://api.anthropic.com/v1/messages", {
+/** The backup model starts clean, without the first model's private thinking. */
+const plain = (messages: any[]) => messages.map(m => Array.isArray(m.content) ? { ...m, content: m.content.filter((b: any) => !/thinking$/.test(b?.type)) } : m);
+const claude = (key: string, model: string, messages: any[], tools: unknown[], stop: AbortSignal, last = false) => fetch("https://api.anthropic.com/v1/messages", {
   method: "POST", signal: AbortSignal.any([stop, AbortSignal.timeout(60000)]),
   headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
   // The rules and table list never change, so they are cached: quicker and cheaper.
-  body: JSON.stringify({ model, max_tokens: 1500, stream: true, system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }], messages, tools, ...(last ? { tool_choice: { type: "none" } } : {}) }),
+  body: JSON.stringify({ model, max_tokens: 1500, stream: true, system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }], messages: model === BACKUP ? plain(messages) : messages, tools, ...(model === BACKUP ? {} : { output_config: { effort: "low" } }), ...(last ? { tool_choice: { type: "none" } } : {}) }),
 }).catch(() => null);
 
 Deno.serve(async (req: Request) => {
@@ -204,6 +207,9 @@ Deno.serve(async (req: Request) => {
               const b = blocks[e.index];
               if (e.type === "content_block_delta" && b) {
                 if (e.delta?.type === "text_delta") { mark("firstWords"); b.text = (b.text ?? "") + e.delta.text; all += e.delta.text; talk(false); }
+                // Thinking must go back exactly as it came, signature included, or the next step is refused.
+                if (e.delta?.type === "thinking_delta") b.thinking = (b.thinking ?? "") + (e.delta.thinking ?? "");
+                if (e.delta?.type === "signature_delta") b.signature = (b.signature ?? "") + e.delta.signature;
                 if (e.delta?.type === "input_json_delta") b.json += e.delta.partial_json;
                 if (e.delta?.type === "citations_delta") (b.citations ??= []).push(e.delta.citation);
               }
