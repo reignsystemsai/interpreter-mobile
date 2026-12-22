@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import type { ExpoSpeechRecognitionModule as Speech } from 'expo-speech-recognition';
 import { debugLog } from './debugLog';
+import { overHim } from './interrupt';
 
 // The iPhone often writes his name a little differently.
 const NAME = /\b(?:(?:hey|hi|okay|ok|yo)\s+)?(?:helux|helix|he\s?lux|he\s?lix|felix|heelix|hellix|helics|heliks|hilux|hey\s?lux|hey\s?lix|hello\s?lux)\b[,.!?\s]*/gi;
@@ -72,6 +73,62 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
       closed = true;
       clearTimeout(settle); clearTimeout(retry);
       subscriptions.forEach(s => s.remove());
+      if (running) speech.abort();
+    };
+  }, [on]);
+}
+
+/**
+ * While `on` (he is talking) the phone keeps listening through his voice; the iPhone cancels his own sound out.
+ * `hush` fires the moment his name or a stop command is heard; `done` follows with 'stop' or the words after his name.
+ */
+export function useTalkOver(on: boolean, saying: () => string, hush: () => void, done: (what: 'stop' | { ask: string }) => void) {
+  const calls = useRef({ saying, hush, done });
+  calls.current = { saying, hush, done };
+  useEffect(() => {
+    if (!on || !requireOptionalNativeModule('ExpoSpeechRecognition')) return;
+    const speech = (require('expo-speech-recognition') as { ExpoSpeechRecognitionModule: typeof Speech }).ExpoSpeechRecognitionModule;
+    let closed = false, running = false, hushed = false, tries = 0, onPhone = false;
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    try { onPhone = speech.supportsOnDeviceRecognition(); } catch { /* use regular recognition */ }
+    const finish = (what: 'stop' | { ask: string }) => {
+      if (closed) return;
+      closed = true; clearTimeout(settle);
+      debugLog('talk.over', { stop: what === 'stop', more: what !== 'stop' && what.ask.length > 0 });
+      if (running) speech.abort();
+      calls.current.done(what);
+    };
+    const start = async () => {
+      try {
+        if (closed || running || !(await speech.getPermissionsAsync()).granted || closed) return;
+        running = true;
+        speech.start({
+          lang: 'en-US', continuous: true, interimResults: true, requiresOnDeviceRecognition: onPhone, iosVoiceProcessingEnabled: true,
+          contextualStrings: ['Helix', 'Helix stop', "Helix that's enough", 'Helix as you were'],
+          iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'mixWithOthers'], mode: 'default' },
+        });
+      } catch (problem) { running = false; debugLog('talk.over.error', { message: String(problem).slice(0, 120) }); }
+    };
+    const subscriptions = [
+      speech.addListener('result', ({ isFinal, results }) => {
+        if (closed) return;
+        const what = overHim(results[0]?.transcript ?? '', calls.current.saying());
+        if (!what) return;
+        if (!hushed) { hushed = true; calls.current.hush(); }
+        clearTimeout(settle);
+        if ('stop' in what) { finish('stop'); return; }
+        if (isFinal && what.ask) finish(what); else settle = setTimeout(() => finish(what), what.ask ? 1000 : 1200);
+      }),
+      speech.addListener('error', ({ error, message }) => {
+        if (closed || error === 'aborted' || error === 'no-speech' || error === 'speech-timeout') return;
+        debugLog('talk.over.error', { error, message });
+      }),
+      speech.addListener('end', () => { running = false; if (hushed) { clearTimeout(settle); settle = setTimeout(() => finish({ ask: '' }), 300); } else if (!closed && tries++ < 6) settle = setTimeout(() => { void start(); }, 300); }),
+    ];
+    const first = setTimeout(() => { void start(); }, 350); // a two-word answer is over before anyone could interrupt it
+    return () => {
+      closed = true; clearTimeout(first); clearTimeout(settle);
+      subscriptions.forEach(x => x.remove());
       if (running) speech.abort();
     };
   }, [on]);

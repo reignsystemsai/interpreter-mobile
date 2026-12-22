@@ -28,7 +28,8 @@ import { VoiceButton } from './voice/VoiceButton';
 import { File } from 'expo-file-system';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { debugLog } from './voice/debugLog';
-import { speechGate, useWakeName } from './voice/WakeName';
+import { speechGate, useTalkOver, useWakeName } from './voice/WakeName';
+import { isStop } from './voice/interrupt';
 import { requireOptionalNativeModule } from 'expo';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
@@ -40,8 +41,8 @@ import { HeluxPlus } from './voice/HeluxPlus';
 import { SearchGlass } from './voice/SearchGlass';
 import { HelpGlass, type Helping } from './voice/HelpGlass';
 import { CommandsGlass } from './voice/CommandsGlass';
-import { AiCallStrip, CallNotesGlass } from './voice/AiCallGlass';
-import { loadNotes, pollLive, startListening, stopListening, type CallNotes, type Live } from './voice/aiCall';
+import { AiCallStrip, CallNotesGlass, mailNotes, SavedCallsGlass } from './voice/AiCallGlass';
+import { pollLive, saveCall, startListening, stopListening, writeCallNotes, type CallNotes, type Live } from './voice/aiCall';
 import { COMMANDS } from './voice/commands';
 import { AI_NOTICE } from './voice/aiNotice';
 import * as LocalAuthentication from 'expo-local-authentication';
@@ -55,9 +56,11 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux, fetchHeluxVoice, type Order, type VoiceInput } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux, fetchHeluxVoice, watchCall, callSummary, type Order, type VoiceInput } from './workspace/helixCore';
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
+import { CALL_DOCK, CallGlass } from './voice/CallGlass';
+import { afterCall, asksToHide, asksToSee, follow, isOver, report as callReport, spoke, withoutTranscript, type Watched } from './voice/callWatch';
 
 const DEMO_CONTACTS = ['Mom', 'Dad', 'Alex Rivera', 'Jordan Lee', 'Sam Carter', 'Taylor Brooks', 'Chris Morgan', 'Jamie Cole', 'Riley Hart', 'Morgan Diaz']
   .map((name, i) => ({ name, phone: `(305) 555-01${String(10 + i * 7).padStart(2, '0')}` }));
@@ -148,6 +151,7 @@ function HeluxWorkspace({ preferences, update }: {
   const [aiStarting, setAiStarting] = useState(false);
   const [aiOn, setAiOn] = useState(false);
   const [callNotes, setCallNotes] = useState<CallNotes | 'writing' | null>(null);
+  const [savedList, setSavedList] = useState(false);
   const aiPeer = useRef('');
   const language = preferences.language;
   const myLanguage: CallLanguage = language === 'English' ? 'Spanish' : 'English';
@@ -256,6 +260,10 @@ function HeluxWorkspace({ preferences, update }: {
   // Hands-free: once you've talked to him, he keeps listening after each answer. A quiet spell, "that's all" or a tap ends it.
   const [handsFree, setHandsFree] = useState(false);
   const handsFreeRef = useRef(false);
+  const busyTalking = useRef(false); // working out an answer or saying one
+  const onScreen = useRef(true);
+  const saying = useRef(''); // the words coming out of his mouth, so he never mistakes himself for you
+  const [talkedOver, setTalkedOver] = useState(false);
   const talkFree = useRef(false); // false during calls, texting, memos… when the microphone belongs to something else
   const quietSince = useRef(0); // after 30 seconds of quiet he goes back to sleep and waits for his name
   const goHandsFree = (on: boolean) => { handsFreeRef.current = on; setHandsFree(on); };
@@ -569,6 +577,7 @@ function HeluxWorkspace({ preferences, update }: {
   const say = async (line: string) => {
     if (holdRef.current) return; // never talk while you're talking
     setThinking(false);
+    saying.current = line;
     await voiceOutput.speak(line).catch(report);
   };
   const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -911,8 +920,64 @@ function HeluxWorkspace({ preferences, update }: {
     const last = (worldState.current as { history?: { role: string; content: string }[] } | undefined)?.history?.at(-1);
     if (last?.role === 'assistant' && typeof last.content === 'string') last.content += `\n(What happened, ${new Date().toLocaleTimeString()}: ${note})`;
   };
+  // Daisy's call, followed from here: he can watch the words, and either way he is told how it ended.
+  const [watched, setWatchedState] = useState<Watched | null>(null);
+  const watchedRef = useRef<Watched | null>(null);
+  const setWatched = (w: Watched | null) => { watchedRef.current = w; setWatchedState(w); };
+  const [showCall, setShowCall] = useState(false);
+  const offered = useRef(false); // he was just asked "would you like to see the transcript?"
+  const openTranscript = () => { offered.current = false; if (flowRef.current) closeFlow(); setPlaces(null); setPane(null); navigate('home'); setShowCall(true); };
+  const [savedCall, setSavedCall] = useState('');
+  const wrapUp = useRef<ReturnType<typeof afterCall>>(undefined); // asked for while the call was still going
+  const keepCall = () => { const w = watchedRef.current; if (!w?.lines.length) return false; try { saveCall(w); setSavedCall(w.id); return true; } catch (problem) { report(problem); return false; } };
+  /** "This was a business conversation": dates, times, key points and a summary, on screen and in his email. */
+  const finishCall = async (want: NonNullable<ReturnType<typeof afterCall>>): Promise<string> => {
+    const w = watchedRef.current;
+    if (!w?.lines.length) return 'There was no conversation on that call to work from, sir.';
+    if (!w.endedAt) { wrapUp.current = { ...wrapUp.current, ...want }; return want.notes ? "Understood, sir. I'll write it up as soon as the call ends." : "I'll save it when the call ends, sir."; }
+    if (!want.notes) return keepCall() ? 'Saved, sir. It’s under Saved calls.' : "I couldn't save it just now.";
+    setShowCall(false); setPlaces(null); setCallNotes('writing');
+    try {
+      const notes = await writeCallNotes(w);
+      setSavedCall(w.id); setCallNotes(notes);
+      if (!want.email) return `Here are your notes, sir. ${notes.summary}`;
+      const to = await mailNotes(notes).catch(() => null);
+      return `${notes.summary} ${to ? 'The notes are in your email, sir.' : "The email didn't go through, sir, but your notes are on the screen and saved."}`;
+    } catch (problem) { setCallNotes(null); report(problem); return "I couldn't write the notes just now, sir. The conversation is saved."; }
+  };
+  /** Tells him something he didn't just ask for: waits for a gap, then picks the conversation back up. */
+  const announce = async (line: string) => {
+    for (let i = 0; i < 60 && (holdRef.current || busyTalking.current); i++) await wait(500);
+    if (!onScreen.current) return;
+    const free = handsFreeRef.current, turn = ++talkTurn.current;
+    if (free) await closeMic().catch(() => undefined);
+    await say(line);
+    if (free && turn === talkTurn.current) { quietSince.current = Date.now(); void listenOn(); }
+  };
+  const followCall = async (id: string, name: string) => {
+    wrapUp.current = undefined;
+    let w: Watched = { id, name, startedAt: Date.now(), status: 'queued', lines: [] }, misses = 0;
+    setWatched(w);
+    const mine = () => watchedRef.current?.id === id;
+    while (!isOver(w.status) && Date.now() - w.startedAt < 35 * 60000) {
+      await wait(1200);
+      if (!mine()) return; // a newer call took the screen
+      try { w = follow(w, await watchCall(id)); misses = 0; } catch { if (++misses >= 3) w = { ...w, shaky: true }; }
+      if (!mine()) return;
+      setWatched(w);
+    }
+    if (!isOver(w.status)) return;
+    debugLog('call.over', { status: w.status, spoke: spoke(w), lines: w.lines.length });
+    let summary: string | undefined;
+    if (w.status === 'completed' && spoke(w)) for (let i = 0; i < 6 && !summary; i++) { summary = await callSummary(id).catch(() => undefined); if (!summary) await wait(2000); }
+    const line = callReport(w, summary);
+    noteOrder('The call is over. ' + line);
+    if (mine()) setWatched({ ...w, outcome: line });
+    const later = mine() ? wrapUp.current : undefined; wrapUp.current = undefined;
+    await announce(later && w.lines.length ? await finishCall(later) : line);
+  };
   /** Doug said yes to exactly what was read back. */
-  const carryOut = async (o: Order) => {
+  const carryOut = async (o: Order, showIt = false) => {
     debugLog('order.go', { kind: o.kind });
     try {
       if (o.kind === 'connect') { noteOrder('Doug said yes; his phone is dialing them.'); await say(`Calling ${o.name}.`); dial(o.phone, 'voice', o.name); return; }
@@ -920,7 +985,13 @@ function HeluxWorkspace({ preferences, update }: {
       const reply = await orderDaisy(o.kind === 'call' ? `Call ${o.name} at ${o.phone} and tell them: ${o.message}` : `Email ${o.name}${o.email ? ` at ${o.email}` : ''} and say: ${o.message}`, randomUUID());
       daisyDraft.current = reply.draftId ?? null;
       noteOrder(`Doug said yes; Daisy was given the order and answered: ${reply.answer.slice(0, 200)}`);
-      await say(o.kind === 'call' && !reply.draftId && /\bcalling\b/i.test(reply.answer) ? `Daisy is calling ${o.name} now, sir. Ask me how it went.` : reply.answer.slice(0, 400));
+      if (o.kind === 'call' && reply.callId) {
+        void followCall(reply.callId, o.name);
+        if (showIt) { openTranscript(); await say(`Daisy is calling ${o.name} now, sir.`); }
+        else { offered.current = true; await say(`Daisy is calling ${o.name} now, sir. Would you like to see the transcript?`); }
+        return;
+      }
+      await say(reply.answer.slice(0, 400));
       if (reply.draftId) await say('When it looks right, say send it.');
     } catch (problem) {
       debugLog('order.failed', { kind: o.kind, message: String(problem).slice(0, 160) });
@@ -935,7 +1006,7 @@ function HeluxWorkspace({ preferences, update }: {
     const turn = talkTurn.current;
     const sent = Date.now();
     const live = () => turn === talkTurn.current && !holdRef.current;
-    let question = 'text' in input ? input.text : '', order = '', ended: 'miss' | 'bye' | undefined, approved: Order | undefined, dropped = false, spoke = false, failed: Error | undefined;
+    let question = 'text' in input ? input.text : '', order = '', view: 'show' | 'hide' | 'skip' | 'confirm' | undefined, showIt = false, wrap: ReturnType<typeof afterCall>, ended: 'miss' | 'bye' | undefined, approved: Order | undefined, dropped = false, spoke = false, failed: Error | undefined;
     let mouth: ReturnType<typeof voiceOutput.talk> | undefined;
     try {
       let here = await Promise.race([talkWhere.current ?? Promise.resolve(undefined), wait(600).then(() => undefined)]);
@@ -953,19 +1024,26 @@ function HeluxWorkspace({ preferences, update }: {
           const waitingOrder = pendingOrder.current;
           pendingOrder.current = null;
           if (waitingOrder) {
-            const answer = orderReply(question);
+            showIt = waitingOrder.kind === 'call' && asksToSee(question);
+            if (showIt && !withoutTranscript(question)) { pendingOrder.current = waitingOrder; view = 'confirm'; return false; } // he asked to see it but hasn't said yes to the call
+            const answer = orderReply(showIt ? withoutTranscript(question) : question);
             if (answer === 'yes') { approved = waitingOrder; return false; }
             noteOrder('NOT sent: Doug did not say yes to this.');
             if (answer === 'no') { dropped = true; return false; }
           }
+          const asked = offered.current; offered.current = false;
+          if (watchedRef.current && (asksToHide(question) || asksToSee(question))) { view = asksToHide(question) ? 'hide' : 'show'; return false; }
+          if (watchedRef.current && !waitingOrder && (wrap = afterCall(question))) return false;
+          if (asked) { const answer = orderReply(question); if (answer !== 'other') { view = answer === 'yes' ? 'show' : 'skip'; return false; } }
           if (daisyDraft.current && /^(send it|go ahead|yes|do it|approve it?)\b/i.test(question)) { order = question; return false; }
-          if (GOODBYE.test(question)) { ended = 'bye'; return false; }
+          if (isStop(question) || GOODBYE.test(question)) { ended = 'bye'; return false; }
           if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
         } else if (line.t === 'order') { pendingOrder.current = line.order;
         } else if (line.t === 'contacts') { next = { resume: line.resume, contacts: searchContacts(line.query) };
         } else if (line.t === 'say') {
           if (!line.audio) return true;
-          if (!spoke) { spoke = true; setThinking(false); debugLog('talk.voice', { ms: Date.now() - sent }); mouth = voiceOutput.talk(); }
+          if (!spoke) { spoke = true; setThinking(false); debugLog('talk.voice', { ms: Date.now() - sent }); mouth = voiceOutput.talk(); saying.current = ''; }
+          saying.current += ' ' + line.text;
           mouth!.add(Uint8Array.from(atob(line.audio), c => c.charCodeAt(0)));
         } else if (line.t === 'done') {
           worldState.current = line.state;
@@ -981,11 +1059,16 @@ function HeluxWorkspace({ preferences, update }: {
         return true;
       });
       }
-    } catch (problem) { if (!order && !ended && !approved && !dropped) failed = problem instanceof Error ? problem : new Error(String(problem)); }
+    } catch (problem) { if (!order && !ended && !approved && !dropped && !view && !wrap) failed = problem instanceof Error ? problem : new Error(String(problem)); }
     if (!live()) return 'stop';
     if (ended) return ended;
     if (dropped) { await say('Okay, I won’t.'); return 'more'; }
-    if (approved) { await carryOut(approved); return 'more'; }
+    if (approved) { await carryOut(approved, showIt); return 'more'; }
+    if (wrap) { if (wrap.notes && watchedRef.current?.endedAt) await say('One moment, sir.'); const line = await finishCall(wrap); if (live()) await say(line); return 'more'; }
+    if (view === 'show') { openTranscript(); return 'more'; }
+    if (view === 'hide') { setShowCall(false); return 'more'; }
+    if (view === 'confirm') { await say(`I'll show it as it happens. Say yes and Daisy will call ${pendingOrder.current?.name ?? 'them'}.`); return 'more'; }
+    if (view === 'skip') { await say("Okay, sir. I'll tell you how it goes."); return 'more'; }
     if (order) { await askHelux(order); return 'more'; }
     await mouth?.end();
     if (failed && live()) {
@@ -1043,6 +1126,7 @@ function HeluxWorkspace({ preferences, update }: {
     try {
       const reply = await orderDaisy(`${/mail/i.test(verb) ? 'Email' : 'Call'} ${rest}`, daisyConvo.current);
       daisyDraft.current = reply.draftId ?? null;
+      if (reply.callId) { void followCall(reply.callId, rest.split(/\s+(?:and|to|at)\s+/i)[0]!.slice(0, 40)); offered.current = true; await say('Daisy is calling now, sir. Would you like to see the transcript?'); return; }
       await say(reply.answer.length > 400 ? reply.answer.slice(0, 400) : reply.answer);
       if (reply.draftId) await say("When it looks right, say “send it”.");
     } catch (problem) {
@@ -1152,9 +1236,20 @@ function HeluxWorkspace({ preferences, update }: {
     : dictating ? 'dictate' : speechMenu ? 'menu' : null, // always-on listening paused: hold the H to talk
     heard, () => setSpeechMenu(false));
   // Say his name any time Helux is open and he isn't busy. "Voice commands" in Settings turns this off.
+  busyTalking.current = thinking || voiceOutput.speaking; onScreen.current = !callOpen && !incoming;
   talkFree.current = !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
+  // Talk over him: "Helix, stop", "Helix, that's enough", "Helix, as you were" and he goes silent on the spot.
+  useTalkOver((voiceOutput.speaking || talkedOver) && talkFree.current && preferences.voiceCommands && voiceGate === 'granted' && !holdTalk && Platform.OS === 'ios',
+    () => saying.current,
+    () => { voiceOutput.stop(); talkTurn.current++; reading.current++; dialQueue.current = []; setThinking(false); setTalkedOver(true); void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); },
+    what => {
+      setTalkedOver(false);
+      if (what === 'stop') { offered.current = false; if (handsFreeRef.current) goHandsFree(false); return; } // asleep until he hears his name
+      quietSince.current = Date.now(); goHandsFree(true); talkWhere.current = whereIfAllowed();
+      if (/\w+\s+\w+/.test(what.ask)) void askAloud({ text: what.ask }); else void listenOn();
+    });
   const waiting = talkFree.current && preferences.voiceCommands && voiceGate === 'granted'
-    && !holdTalk && !handsFree && !thinking && !voiceOutput.speaking;
+    && !holdTalk && !handsFree && !thinking && !voiceOutput.speaking && !talkedOver;
   useWakeName(waiting, wakeUp);
   // The iPhone stops hearing him once the screen locks, so keep it on while he's waiting or talking with you.
   const stayOn = waiting || handsFree;
@@ -1257,8 +1352,8 @@ function HeluxWorkspace({ preferences, update }: {
       ])} />;
   } else if (tab === 'home') {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
-      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
-      small={heluxWaiting} away={!!helping} dockAt={categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
+      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={showCall || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
+      small={heluxWaiting} away={!!helping} holdDocked={showCall} dockAt={showCall ? CALL_DOCK : categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
       intro={intro} mic={speechMenu || holdTalk || thinking || handsFree} speaking={voiceOutput.speaking} pressed={holdTalk} onHold={holdH}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
@@ -1313,6 +1408,8 @@ function HeluxWorkspace({ preferences, update }: {
   return <View style={{ flex: 1 }} {...swiper.panHandlers}>
     {screen}
     {places && !callOpen && <PlacesGlass listening={handsFree && !thinking && !voiceOutput.speaking} places={places} onClose={() => setPlaces(null)} />}
+    {showCall && watched && !callOpen && tab === 'home' && !flow && !places && <CallGlass key={watched.id} call={watched} onClose={() => setShowCall(false)} saved={savedCall === watched.id}
+      onSave={() => { if (keepCall()) tap(); }} onNotes={() => { tap(); void finishCall({ notes: true, email: true }).then(announce); }} />}
     {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
       onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={closeHelp} />}
     {searching && profile && <SearchGlass profile={profile} nameFor={phone => rowForPhone(phone)?.name}
@@ -1387,6 +1484,7 @@ function HeluxWorkspace({ preferences, update }: {
     </Sheet>}
     {aiOn && callOpen && <AiCallStrip live={aiLive} starting={aiStarting} peer={aiPeer.current} />}
     {callNotes && !callOpen && <CallNotesGlass notes={callNotes} onClose={() => setCallNotes(null)} />}
+    {savedList && !callNotes && !callOpen && <SavedCallsGlass onOpen={setCallNotes} onClose={() => setSavedList(false)} />}
     {/* The plus is the way around the phone: same spot, on top of every screen. */}
     {!callOpen && <HeluxPlus onPress={openMenu} />}
     {false && !callOpen && (voiceGate === 'ask' || voiceGate === 'settings') && <VoiceButton settings={voiceGate === 'settings'} onPress={() => { void activateVoice(); }} />}
@@ -1413,7 +1511,7 @@ function HeluxWorkspace({ preferences, update }: {
         <Action onPress={() => navigate('recents')}>Recents</Action>
         <Action onPress={() => navigate('keypad')}>Keypad</Action>
         <Action onPress={() => setPane('tutorial')}>Commands</Action>
-        <Action onPress={() => { close(); const last = loadNotes()[0]; if (last) setCallNotes(last); else void say('No call notes yet. Turn on AI-assisted calls from Categories.'); }}>Call notes</Action>
+        <Action onPress={() => { close(); setSavedList(true); }}>Saved calls</Action>
         <Action onPress={() => { close(); setSearching(true); }}>Search messages</Action>
         <Action onPress={listen}>Speak a command</Action>
         <Action onPress={() => navigate('settings')}>Settings</Action>

@@ -1,6 +1,7 @@
 import { phoneRpc } from '@reign/phone-engine/src/services/supabase';
 import { File, Paths } from 'expo-file-system';
 import { heluxCrmUrl, ownerToken } from '../workspace/helixCore';
+import { conversation, type Watched } from './callWatch';
 
 /**
  * AI-assisted business calls (skeleton). When it's on, Helux asks for a listen-only pass to the call, hands it
@@ -53,6 +54,25 @@ const file = () => new File(Paths.document, 'helux-call-notes.json');
 export function loadNotes(): CallNotes[] { try { const f = file(); return f.exists ? JSON.parse(f.textSync()) as CallNotes[] : []; } catch { return []; } }
 function saveNotes(list: CallNotes[]) { const f = file(); if (!f.exists) f.create(); f.write(JSON.stringify(list)); }
 
+const keep = (n: CallNotes) => saveNotes([n, ...loadNotes().filter(x => x.id !== n.id)].slice(0, 200));
+/** Keeps one of Daisy's calls on this phone, word for word. Notes already written for it stay. */
+export function saveCall(w: Watched): CallNotes {
+  const was = loadNotes().find(n => n.id === w.id);
+  const saved: CallNotes = { id: w.id, at: new Date(w.answeredAt ?? w.startedAt).toISOString(), with: w.name, summary: was?.summary || w.outcome || '',
+    key_points: was?.key_points ?? [], dates: was?.dates ?? [], notes: was?.notes ?? [], next_steps: was?.next_steps ?? [], transcript: conversation(w) };
+  keep(saved); return saved;
+}
+/** Reads the finished call for dates, times, key points and next steps, and keeps the result with the conversation. */
+export async function writeCallNotes(w: Watched): Promise<CallNotes> {
+  const saved = saveCall(w); // the words are safe even if the write-up fails
+  const response = await fetch(heluxCrmUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await ownerToken()}` },
+    body: JSON.stringify({ action: 'call_summary', transcript: saved.transcript, names: `Daisy (calling for Doug) and ${w.name}` }) });
+  const found = await response.json().catch(() => ({})) as Partial<CallNotes>;
+  if (!response.ok || !found.summary) throw new Error('The notes could not be written just now. The conversation is saved.');
+  const notes: CallNotes = { ...saved, summary: found.summary, key_points: found.key_points ?? [], dates: found.dates ?? [], notes: found.notes ?? [], next_steps: found.next_steps ?? [] };
+  keep(notes); return notes;
+}
+
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 export function notesHtml(n: CallNotes) {
   const list = (title: string, items: string[]) => items.length ? `<h3>${title}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : '';
@@ -64,5 +84,6 @@ export function notesHtml(n: CallNotes) {
 <h3>Summary</h3><p>${esc(n.summary)}</p>
 ${list('Key points', n.key_points)}${list('Dates', n.dates.map(d => `${d.title} — ${when(d)}`))}
 ${list('Notes', n.notes)}${list('Next steps', n.next_steps)}
+${n.transcript ? `<h3>Full conversation</h3>${n.transcript.split('\n').map(l => `<p style="margin:0 0 8px">${esc(l)}</p>`).join('')}` : ''}
 <p style="color:#99a;font-size:11px;margin-top:28px">Written by Helux AI from the call. AI can be wrong — check anything important.</p></body></html>`;
 }

@@ -7,7 +7,7 @@ import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHeluxTheme } from '../theme';
 import { emailCallNotes } from '../workspace/helixCore';
-import { notesHtml, type CallDate, type CallNotes, type Live } from './aiCall';
+import { loadNotes, notesHtml, type CallDate, type CallNotes, type Live } from './aiCall';
 import { PLUS_ZONE } from './HeluxPlus';
 
 /*
@@ -63,11 +63,40 @@ export function AiCallStrip({ live, starting, peer }: { live: Live | null; start
   </View>;
 }
 
+/** Emails the notes with a PDF. If the PDF can't be made, the email still goes. Gives back the address, or null. */
+export async function mailNotes(notes: CallNotes) {
+  const html = notesHtml(notes);
+  const pdf = await Print.printToFileAsync({ html, base64: true }).catch(() => undefined);
+  return emailCallNotes(`Helux call notes — ${notes.with}`, html, pdf?.base64 ?? '', `Helux call notes - ${notes.with}.pdf`);
+}
+
+/** Every saved call, newest first. */
+export function SavedCallsGlass({ onOpen, onClose }: { onOpen: (n: CallNotes) => void; onClose: () => void }) {
+  const safe = useSafeAreaInsets();
+  const [list] = useState(loadNotes);
+  return <View style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
+    <BlurView intensity={34} tint="dark" style={StyleSheet.absoluteFill} />
+    <View style={{ flexDirection: 'row', alignItems: 'center', paddingTop: safe.top + 14, paddingHorizontal: 22 }}>
+      <Text style={{ flex: 1, fontFamily: 'SpaceGroteskSemibold', fontSize: 28, color: ink }}>Saved calls</Text>
+      <Pressable onPress={onClose} hitSlop={12} style={{ padding: 4 }} accessibilityLabel="Close"><Ionicons name="close" size={24} color={soft} /></Pressable>
+    </View>
+    <ScrollView contentContainerStyle={{ padding: 22, paddingBottom: PLUS_ZONE + safe.bottom + 40, gap: 22 }} showsVerticalScrollIndicator={false}>
+      {!list.length && <Text style={{ color: soft, fontSize: 15.5 }}>No saved calls yet. After a call, say “save this conversation.”</Text>}
+      {list.map(n => <Pressable key={n.id} onPress={() => onOpen(n)} accessibilityRole="button" style={({ pressed }) => ({ gap: 3, opacity: pressed ? 0.6 : 1 })}>
+        <Text style={{ color: ink, fontFamily: 'SpaceGroteskSemibold', fontSize: 19 }} numberOfLines={1}>{n.with}</Text>
+        <Text style={{ color: soft, fontSize: 13 }}>{new Date(n.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</Text>
+        {!!n.summary && <Text style={{ color: soft, fontSize: 14.5, lineHeight: 20 }} numberOfLines={2}>{n.summary}</Text>}
+      </Pressable>)}
+    </ScrollView>
+  </View>;
+}
+
 export function CallNotesGlass({ notes, onClose }: { notes: CallNotes | 'writing'; onClose: () => void }) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const [status, setStatus] = useState('');
   const [added, setAdded] = useState<string[]>([]);
+  const [whole, setWhole] = useState(false);
   const section = (title: string, items: string[]) => items.length ? <View style={{ gap: 6 }}>
     <Text style={s.label}>{title}</Text>
     {items.map((i, k) => <Text key={k} style={s.line}>•  {i}</Text>)}
@@ -95,12 +124,14 @@ export function CallNotesGlass({ notes, onClose }: { notes: CallNotes | 'writing
         </View>}
         {section('NOTES', notes.notes)}
         {section('NEXT STEPS', notes.next_steps)}
+        {!!notes.transcript && <Pressable onPress={() => setWhole(o => !o)} hitSlop={8} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text style={{ color: ink, fontSize: 15.5, fontFamily: 'InterMedium' }}>Full conversation</Text><Ionicons name={whole ? 'chevron-up' : 'chevron-down'} size={18} color={soft} />
+        </Pressable>}
+        {whole && notes.transcript!.split('\n').map((l, k) => <Text key={k} selectable style={s.line}>{l}</Text>)}
         <Pressable onPress={async () => {
           setStatus('Making the PDF…');
           try {
-            const html = notesHtml(notes);
-            const pdf = await Print.printToFileAsync({ html, base64: true });
-            const to = await emailCallNotes(`Helux call notes — ${notes.with}`, html, pdf.base64 ?? '', `Helux call notes - ${notes.with}.pdf`);
+            const to = await mailNotes(notes);
             setStatus(to ? `Emailed to ${to}.` : 'Couldn’t email it. Try again.');
           } catch { setStatus('Couldn’t email it just now.'); }
         }} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 }}>

@@ -3,6 +3,7 @@ import { randomUUID } from 'expo-crypto';
 import { fetch as streamingFetch } from 'expo/fetch';
 import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
+import type { LiveCall } from '../voice/callWatch';
 
 const url = process.env.EXPO_PUBLIC_HELIX_SUPABASE_URL || 'https://fklchtsxahepzfzgcqdp.supabase.co';
 // Publishable (public) key — safe in the app; fallback so Android builds (production env) have it too.
@@ -220,7 +221,7 @@ export async function talkToHelux(input: VoiceInput, state: unknown, location: {
   } finally { clearTimeout(limit); }
 }
 
-export type DaisyReply = { answer: string; draftId?: string; draftKind?: string };
+export type DaisyReply = { answer: string; draftId?: string; draftKind?: string; callId?: string };
 /**
  * "Helux, have Daisy call / email Maria" — the order goes to Daisy in PREPHUB (manager-daisy), with Doug's owner
  * sign-in. Daisy's own rules apply (contact hours, do-not-call, script review). A call she can place goes out;
@@ -236,7 +237,25 @@ export async function orderDaisy(question: string, conversationId: string): Prom
   const data = await response.json().catch(() => ({})) as { answer?: string; error?: string; action_drafts?: { id: string; kind: string; status: string }[] };
   if (!response.ok) throw new Error(data.error || 'Daisy is unavailable right now.');
   const draft = (data.action_drafts ?? []).find(d => d.status === 'draft');
-  return { answer: data.answer || 'Daisy has it.', draftId: draft?.id, draftKind: draft?.kind };
+  const placed = (data.action_drafts ?? []).find(d => d.kind === 'call' && d.status === 'submitted');
+  return { answer: data.answer || 'Daisy has it.', draftId: draft?.id, draftKind: draft?.kind, callId: placed?.id };
+}
+async function daisyCall<T>(action: 'call_live' | 'action_details', actionId: string): Promise<T> {
+  const token = await ownerAuth(), stop = new AbortController(), limit = setTimeout(() => stop.abort(), 9000);
+  try {
+    const response = await fetch(url + '/functions/v1/manager-daisy', { method: 'POST', signal: stop.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action, action_id: actionId }) });
+    if (!response.ok) throw new Error(`Daisy's call could not be read. (${response.status})`);
+    return await response.json() as T;
+  } finally { clearTimeout(limit); }
+}
+/** One of Daisy's calls as it happens: status and every word so far. */
+export async function watchCall(actionId: string) { return (await daisyCall<{ call: LiveCall }>('call_live', actionId)).call; }
+/** What came out of a finished call, once Daisy has written it up. */
+export async function callSummary(actionId: string): Promise<string | undefined> {
+  const { action } = await daisyCall<{ action?: { result?: { summary?: string } } }>('action_details', actionId);
+  const summary = action?.result?.summary?.trim();
+  return summary && summary !== 'Call queued' ? summary : undefined;
 }
 /** Doug's "send it" / "go ahead" for a draft Daisy prepared. */
 export async function approveDaisy(actionId: string): Promise<string> {
