@@ -25,10 +25,10 @@ import { Backdrop, Copy, glass, muted } from './folder2/Design';
 import { loadDetails, loadPreferences, readNickname, saveDetails, saveNickname, savePreferences } from './folder2/preferences';
 import { enableVoiceCommands, useVoiceCommands, voicePermission, type Heard } from './folder2/VoiceCommands';
 import { VoiceButton } from './voice/VoiceButton';
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { debugLog } from './voice/debugLog';
-import { speechGate, useTalkOver, useWakeName } from './voice/WakeName';
+import { micFree, speechGate, useTalkOver, useWakeName } from './voice/WakeName';
 import { isStop } from './voice/interrupt';
 import { requireOptionalNativeModule } from 'expo';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
@@ -236,7 +236,7 @@ function HeluxWorkspace({ preferences, update }: {
       const Updates = await import('expo-updates');
       if (!Updates.isEnabled) return;
       const r = await Updates.checkForUpdateAsync();
-      if (r.isAvailable) { await Updates.fetchUpdateAsync(); await Updates.reloadAsync(); }
+      if (r.isAvailable) { await Updates.fetchUpdateAsync(); await Updates.reloadAsync({ reloadScreenOptions: { backgroundColor: '#000000', fade: true, spinner: { enabled: false } } }); }
     } catch { /* stay on what we have */ } })();
   }, []);
   const [voiceGate, setVoiceGate] = useState<'granted' | 'ask' | 'settings' | 'none' | null>(null);
@@ -278,6 +278,7 @@ function HeluxWorkspace({ preferences, update }: {
     for (let attempt = 0; ; attempt++) {
       if (!wanted()) return false;
       try {
+        await micFree();
         await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
         await talkRec.prepareToRecordAsync();
         if (!wanted()) return false;
@@ -323,20 +324,35 @@ function HeluxWorkspace({ preferences, update }: {
     const turn = ++talkTurn.current;
     const mine = () => turn === talkTurn.current && talkFree.current;
     goHandsFree(true);
+    warmUpHelux();
     talkWhere.current = whereIfAllowed();
     try {
       await wait(120); // let his last word leave the speaker
       if (!await openMic(mine)) { if (turn === talkTurn.current) endConversation('busy'); return; }
-      const gate = speechGate();
-      let spokeAt = 0;
+      let gate = speechGate();
+      let spokeAt = 0, loudest = -160, top = -160, checkAt = Date.now() + 2500, reopened = 0;
       for (;;) {
         await wait(80);
         if (turn !== talkTurn.current) return; // you pressed the H, or something newer took over
         const now = Date.now();
         const status = talkRec.getStatus();
         if (!talkFree.current || !status.isRecording) { endConversation('busy'); return; }
-        const heardYou = gate(status.metering ?? -160, now);
-        if (heardYou === 'waiting') { if (now - quietSince.current > 30000) { endConversation('quiet'); return; } continue; }
+        const level = status.metering ?? -160;
+        loudest = Math.max(loudest, level); top = Math.max(top, level);
+        // A live microphone always picks up a little room noise. Dead silence means it opened deaf: open it again.
+        if (!spokeAt && now > checkAt) {
+          if (top < -90 && reopened < 4) {
+            reopened++; debugLog('mic.deaf', { top: Math.round(top), reopened });
+            await closeMic().catch(() => undefined);
+            await wait(250);
+            if (!await openMic(mine)) { if (turn === talkTurn.current) endConversation('busy'); return; }
+            gate = speechGate();
+          }
+          checkAt = Date.now() + 2500; top = -160;
+          continue;
+        }
+        const heardYou = gate(level, now);
+        if (heardYou === 'waiting') { if (now - quietSince.current > 30000) { debugLog('mic.quiet', { loudest: Math.round(loudest) }); endConversation('quiet'); return; } continue; }
         spokeAt ||= now;
         if (heardYou === 'finished' || now - spokeAt > 45000) break;
       }
@@ -358,7 +374,7 @@ function HeluxWorkspace({ preferences, update }: {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       wasHandsFree.current = handsFreeRef.current || voiceOutput.speaking || thinking;
       voiceOutput.stop();
-      const turn = ++talkTurn.current; setThinking(false);
+      const turn = ++talkTurn.current; setThinking(false); warmUpHelux();
       pressedAt.current = Date.now(); talkStarted.current = 0; quietSince.current = Date.now();
       talkWhere.current = whereIfAllowed(); // looked up while you talk, so it's ready when you let go
       holdRef.current = true; setHoldTalk(true);
@@ -403,19 +419,29 @@ function HeluxWorkspace({ preferences, update }: {
   };
   /** He heard his name. With a question after it he answers; with just the name he says "Yes, sir?" and listens. */
   const yesSir = useRef<Uint8Array | undefined>(undefined);
+  // Kept on the phone, so "Yes, sir?" comes back the moment he hears his name.
+  const readyYesSir = async () => {
+    if (yesSir.current) return yesSir.current;
+    const kept = new File(Paths.document, 'helix-yes-sir.mp3');
+    if (kept.exists && kept.size > 500) return yesSir.current = await kept.bytes();
+    const audio = new Uint8Array(await (await fetchHeluxVoice('Yes, sir?')).arrayBuffer());
+    if (audio.length > 500) { yesSir.current = audio; try { if (!kept.exists) kept.create(); kept.write(audio); } catch { /* next time */ } }
+    return audio;
+  };
+  useEffect(() => { if (profile) void readyYesSir().catch(() => undefined); }, [profile]);
   const wakeUp = (rest: string) => {
     if (!talkFree.current || holdRef.current || handsFreeRef.current) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const turn = ++talkTurn.current;
     quietSince.current = Date.now();
-    goHandsFree(true);
+    goHandsFree(true); warmUpHelux();
     talkWhere.current = whereIfAllowed();
     void (async () => {
       if (/\w+\s+\w+/.test(rest)) { await askAloud({ text: rest }); return; }
       try {
-        yesSir.current ??= new Uint8Array(await (await fetchHeluxVoice('Yes, sir?')).arrayBuffer());
+        const yes = await readyYesSir();
         if (turn !== talkTurn.current) return;
-        const mouth = voiceOutput.talk(); mouth.add(yesSir.current); await mouth.end();
+        const mouth = voiceOutput.talk(); saying.current = 'Yes, sir?'; mouth.add(yes); await mouth.end();
         quietSince.current = Date.now();
       } catch { /* the buzz already told you he's listening */ }
       if (turn === talkTurn.current) await listenOn();

@@ -109,6 +109,9 @@ const claude = (key: string, model: string, messages: any[], tools: unknown[], s
   body: JSON.stringify({ model, max_tokens: 1500, stream: true, system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }], messages: plain(messages), tools, ...(model === BACKUP ? {} : { output_config: { effort: "low" } }), ...(last ? { tool_choice: { type: "none" } } : {}) }),
 }).catch(() => null);
 
+// A sign-in that was just checked stays good for a few minutes on this server, so each answer doesn't wait for it again.
+const checked = new Map<string, number>();
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return reply({});
   const t0 = Date.now();
@@ -117,13 +120,18 @@ Deno.serve(async (req: Request) => {
   if (!key || !oa) return reply({ error: "Helux's brain key isn't set yet." }, 503);
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-  const { data: { user } } = await admin.auth.getUser(jwt);
-  if (!user) return reply({ error: "sign in" }, 401);
-  const [{ data: owner }, body] = await Promise.all([
-    admin.from("manager_members").select("role,active").eq("user_id", user.id).maybeSingle(),
-    req.json().catch(() => ({})),
-  ]);
-  if (!owner?.active || owner.role !== "owner") return reply({ error: "owner only" }, 403);
+  if (!jwt) return reply({ error: "sign in" }, 401);
+  const incoming = req.json().catch(() => ({}));
+  if ((checked.get(jwt) ?? 0) < Date.now()) {
+    const { data: { user } } = await admin.auth.getUser(jwt);
+    if (!user) return reply({ error: "sign in" }, 401);
+    const { data: owner } = await admin.from("manager_members").select("role,active").eq("user_id", user.id).maybeSingle();
+    if (!owner?.active || owner.role !== "owner") return reply({ error: "owner only" }, 403);
+    if (checked.size > 50) checked.clear();
+    checked.set(jwt, Date.now() + 4 * 60000);
+  }
+  const body: any = await incoming;
+  if (body?.warm) return reply({ ok: true });
 
   const stopper = new AbortController();
   const encoder = new TextEncoder();
@@ -244,11 +252,14 @@ Deno.serve(async (req: Request) => {
               : kind !== "connect" && !message ? `What would you like me to tell ${name || "them"}, sir?` : "";
             // Written here, not by the model, so what he hears is exactly what will go out.
             const last4 = phone.replace(/\D/g, "").slice(-4).split("").join(" ");
+            const intro = kind === "call" ? `Daisy will call ${name}, number ending ${last4}, and say:` : kind === "text" ? `Text to ${name}, number ending ${last4}:` : "";
             const line = missing || (kind === "connect" ? `I'll dial ${name}, number ending ${last4}. Go ahead?`
               : kind === "call" ? `Daisy will call ${name}, number ending ${last4}, and say: ${message} Go ahead?`
               : kind === "text" ? `Text to ${name}, number ending ${last4}: ${message} Send it?`
               : `Daisy will draft an email to ${name}: ${message} Go ahead?`);
-            say(line); all += line; spoken = all.length;
+            // Spoken in pieces so he starts right away; the words are exactly the same.
+            if (!missing && intro) { say(intro); say(line.slice(intro.length)); } else say(line);
+            all += line; spoken = all.length;
             if (!missing) send({ t: "order", order: { kind, name, phone, email, message } });
             break;
           }

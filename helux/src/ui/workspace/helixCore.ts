@@ -53,7 +53,14 @@ async function ownerAuth() {
 }
 
 /** Called when Helux opens so the first question doesn't wait. Failures show when you actually talk to him. */
-export function warmUpHelux() { void ownerAuth().catch(() => undefined); }
+let warmedAt = 0;
+/** Opens the line to his brain while you're still talking, so the answer doesn't wait for a sign-in check. */
+export function warmUpHelux() {
+  if (Date.now() - warmedAt < 45000) return;
+  warmedAt = Date.now();
+  void ownerAuth().then(token => fetch(url + '/functions/v1/helux-voice', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{"warm":true}' }))
+    .catch(() => { warmedAt = 0; });
+}
 
 export async function signOutOfHelixCore() {
   if (!auth) return;
