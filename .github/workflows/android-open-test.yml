@@ -15,8 +15,6 @@ jobs:
       matrix:
         include:
           - { app: helux, project: a501def7-fb94-491d-85d0-465cbc4434b8, package: ai.reign.helux, version: '10' }
-          - { app: helux, project: a501def7-fb94-491d-85d0-465cbc4434b8, package: ai.reign.helux, version: '9' }
-          - { app: leadleve, project: f01a094e-4275-4247-9d07-ab049625310a, package: com.leadleve.app, version: '7' }
     name: ${{ matrix.app }} build ${{ matrix.version }}
     steps:
       - uses: actions/checkout@v5

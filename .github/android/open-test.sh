@@ -16,6 +16,8 @@ adb exec-out screencap -p > "$OUT/$PKG-1.png"
 adb shell input keyevent KEYCODE_HOME; sleep 4; open; sleep 10; check "back from the background"
 adb shell am force-stop "$PKG"; sleep 2; open; sleep 25; check "second open"
 adb exec-out screencap -p > "$OUT/$PKG-2.png"
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/$PKG-ui.xml" >/dev/null 2>&1
+echo "---- words on the screen"; grep -oE '(text|content-desc)="[^"]+"' "$OUT/$PKG-ui.xml" | sort -u | head -40
 adb logcat -d -b crash > "$OUT/$PKG-crash.txt"
 adb logcat -d > "$OUT/$PKG-full.txt"
 adb shell dumpsys activity exit-info "$PKG" > "$OUT/$PKG-exit.txt"
