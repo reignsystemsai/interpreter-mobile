@@ -41,7 +41,10 @@ module.exports = {
     'expo-secure-store',
     'expo-audio',
     'expo-asset',
-    ['expo-image-picker', { photosPermission: 'Allow Helux to choose photos for your profile and contacts.', cameraPermission: false, microphonePermission: false }],
+    ['expo-image-picker', {
+      photosPermission: 'Allow Helux to choose photos for your profile and contacts.',
+      // Never set these to false: on Android that REMOVES the microphone and camera from the whole app.
+      cameraPermission: 'Allow camera access during video calls.', microphonePermission: 'Allow the microphone for Helux voice commands and calls.' }],
     ['expo-speech-recognition', {
       microphonePermission: 'Allow the microphone for Helux voice commands.',
       speechRecognitionPermission: 'Allow Helux to recognize voice commands on this device.',

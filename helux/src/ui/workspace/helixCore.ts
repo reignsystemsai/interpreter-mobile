@@ -28,6 +28,11 @@ async function ownerAuth() {
   return session.access_token;
 }
 
+/** True once the owner has signed in on this phone (Helux's brain and voice both need it). */
+export async function ownerSignedIn() {
+  try { await ownerAuth(); return true; } catch (problem) { return !(problem instanceof OwnerSessionRequired); }
+}
+
 export async function signInToHelixCore(email: string, password: string) {
   if (!auth) throw new Error('Helix Core sign-in is unavailable in this build.');
   const { error } = await auth.signInWithPassword({ email: email.trim(), password });
@@ -151,7 +156,10 @@ export async function askHelixWorld(question: string, state: unknown, location?:
     body: JSON.stringify({ text: question, state, location, local_time, audio }),
   });
   if (response.status === 401 || response.status === 403) throw new OwnerSessionRequired('Sign in to Helix Core so Helux can look things up.');
-  if (!response.ok) throw new Error('Helux could not look that up right now.');
+  if (!response.ok) {
+    const why = await response.json().catch(() => ({})) as { error?: string };
+    throw new Error(`${why.error || 'Helux could not look that up right now.'} (${response.status})`);
+  }
   const data = await response.json() as { speech?: string; cards?: PlaceCard[]; state?: unknown; heard?: string };
   const cards = (data.cards ?? []).filter(c => c && c.title).slice(0, 4);
   return { speech: data.speech || (cards.length ? 'Here’s what I found.' : 'I couldn’t find that.'), cards, state: data.state ?? state, heard: (data as { heard?: string }).heard };

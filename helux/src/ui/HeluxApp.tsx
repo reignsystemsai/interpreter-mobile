@@ -52,7 +52,7 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signInToHelixCore, signOutOfHelixCore, suggestReplies } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, ownerSignedIn, signInToHelixCore, signOutOfHelixCore, suggestReplies } from './workspace/helixCore';
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
 
@@ -261,6 +261,13 @@ function HeluxWorkspace({ preferences, update }: {
               [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } }]);
             return;
           }
+          // His brain and his voice both need the one-time owner sign-in, so ask for it on screen before recording.
+          if (!await ownerSignedIn()) {
+            debugLog('talk.signin');
+            holdRef.current = false; setHoldTalk(false); setOwnerSheet(true);
+            return;
+          }
+          if (!holdRef.current) return;
           await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
           await talkRec.prepareToRecordAsync();
           if (!holdRef.current) return;
@@ -756,7 +763,8 @@ function HeluxWorkspace({ preferences, update }: {
     try {
       const { status } = await Location.getForegroundPermissionsAsync();
       if (status !== 'granted' && (await Location.requestForegroundPermissionsAsync()).status !== 'granted') return undefined;
-      const pos = await Location.getLastKnownPositionAsync() ?? await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const pos = await Location.getLastKnownPositionAsync()
+        ?? await Promise.race([Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }), wait(3000).then(() => null)]);
       return pos ? { lat: pos.coords.latitude, lon: pos.coords.longitude } : undefined;
     } catch { return undefined; }
   };
@@ -764,8 +772,13 @@ function HeluxWorkspace({ preferences, update }: {
     if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question || 'Listening…' } : p);
     try {
       const reply = await askHelixWorld(question, worldState.current, await where(), audio);
-      if (audio) { question = reply.heard || ''; debugLog('talk.heard', { text: question.slice(0, 120) });
-        const d = question.match(DAISY); if (d) { await askDaisy(d[1]!, d[2]!); return; } }
+      if (audio) {
+        question = reply.heard || ''; debugLog('talk.heard', { text: question.slice(0, 120) });
+        // Orders for Daisy, PREPHUB questions and "send it" go down the same path as typed or always-on commands.
+        if (question && (daisyDraft.current || DAISY.test(question) || (!placesRef.current && CRM.test(question)))) {
+          await askHelux(question); return;
+        }
+      }
       worldState.current = reply.state;
       if (reply.cards.length) {
         if (flowRef.current) closeFlow();
@@ -776,7 +789,9 @@ function HeluxWorkspace({ preferences, update }: {
     } catch (problem) {
       setPlaces(p => p ? { ...p, busy: false, live: undefined } : p);
       debugLog('brain.error', { message: problem instanceof Error ? problem.message : String(problem) });
-      await say(problem instanceof Error && /sign in/i.test(problem.message) ? (setOwnerSheet(true), 'Sign in once with your PREPHUB owner login so I can look things up.') : "I couldn't look that up just now.");
+      if (problem instanceof Error && /sign in/i.test(problem.message)) { setOwnerSheet(true); return; } // he can't speak until you sign in
+      if (audio) report(problem); // show the reason on screen, not only out loud
+      await say("I couldn't look that up just now.");
     } finally {
       followUntil.current = Date.now() + 25000;
     }
