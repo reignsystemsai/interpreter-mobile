@@ -17,7 +17,7 @@ const ink = '#FFFFFF';
 const soft = 'rgba(255,255,255,0.68)';
 const directionsUrl = (c: PlaceCard) => 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(c.place || c.title);
 
-export function PlacesGlass({ places, onClose }: { places: Places; onClose: () => void }) {
+export function PlacesGlass({ places, onClose, listening }: { places: Places; onClose: () => void; listening?: boolean }) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const v = useRef(new Animated.Value(0)).current;
@@ -31,6 +31,7 @@ export function PlacesGlass({ places, onClose }: { places: Places; onClose: () =
     <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 14, paddingBottom: PLUS_ZONE + safe.bottom + 30, gap: 14 }} showsVerticalScrollIndicator={false}>
       <Text style={{ color: '#9DBBFF', fontSize: 11, letterSpacing: 2, fontFamily: 'InterSemibold' }}>HELUX</Text>
       <Text style={{ color: ink, fontSize: 16, lineHeight: 22 }}>{places.busy ? 'Looking…' : places.speech}</Text>
+      {listening && !places.busy && <Text style={{ color: soft, fontSize: 14 }}>Listening… just keep talking.</Text>}
       {!!places.live && <View style={{ alignSelf: 'flex-end', maxWidth: '86%', paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18, borderBottomRightRadius: 6,
         backgroundColor: `rgba(${theme.rgb},0.85)` }}><Text style={{ color: ink, fontSize: 15.5 }}>{places.live}</Text></View>}
       {places.cards.map((c, i) => <Pressable key={i} onPress={() => { if (c.url) void Linking.openURL(c.url); }}

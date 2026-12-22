@@ -28,6 +28,8 @@ import { VoiceButton } from './voice/VoiceButton';
 import { File } from 'expo-file-system';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { debugLog } from './voice/debugLog';
+import { speechGate, useWakeName } from './voice/WakeName';
+import { requireOptionalNativeModule } from 'expo';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
 import { addOwn, loadBook, place, rename, spokenCategory, type Book, type Category } from './voice/contactBook';
@@ -52,7 +54,7 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux, fetchHeluxVoice } from './workspace/helixCore';
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
 
@@ -244,34 +246,124 @@ function HeluxWorkspace({ preferences, update }: {
   // Hold the H to talk: Helux RECORDS while you hold (like a voice memo) and his brain hears the recording.
   // No phone speech engine in the way — that was what kept missing your words.
   // Voice-sized audio (about a tenth of music quality) so it uploads fast.
-  const talkRec = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, sampleRate: 22050, numberOfChannels: 1, bitRate: 32000 });
+  const talkRec = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, sampleRate: 22050, numberOfChannels: 1, bitRate: 32000, isMeteringEnabled: true });
   const talkWhere = useRef<Promise<Awaited<ReturnType<typeof where>>>>(undefined);
   const talkStarted = useRef(0);
   // Each hold is a new turn: Helux goes quiet while you talk, and an older answer never plays over a newer question.
   const talkTurn = useRef(0);
   const [thinking, setThinking] = useState(false);
+  // Hands-free: once you've talked to him, he keeps listening after each answer. A quiet spell, "that's all" or a tap ends it.
+  const [handsFree, setHandsFree] = useState(false);
+  const handsFreeRef = useRef(false);
+  const talkFree = useRef(false); // false during calls, texting, memos… when the microphone belongs to something else
+  const quietSince = useRef(0); // after 30 seconds of quiet he goes back to sleep and waits for his name
+  const goHandsFree = (on: boolean) => { handsFreeRef.current = on; setHandsFree(on); };
+  // One thing touches the microphone at a time, in order.
+  const micJob = useRef<Promise<unknown>>(Promise.resolve());
+  const useMic = <T,>(job: () => Promise<T>): Promise<T> => {
+    const next = micJob.current.catch(() => undefined).then(job);
+    micJob.current = next.catch(() => undefined);
+    return next;
+  };
+  const openMic = (wanted: () => boolean) => useMic(async () => {
+    for (let attempt = 0; ; attempt++) {
+      if (!wanted()) return false;
+      try {
+        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+        await talkRec.prepareToRecordAsync();
+        if (!wanted()) return false;
+        talkRec.record();
+        return true;
+      } catch (problem) { if (attempt >= 2) throw problem; await wait(250); } // the wake-up listener may still be letting go of the mic
+    }
+  });
+  const closeMic = () => useMic(async () => {
+    if (talkRec.isRecording) await talkRec.stop();
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    return talkRec.uri;
+  });
+  const endConversation = (why: string) => {
+    if (!handsFreeRef.current) return;
+    debugLog('convo.end', { why });
+    talkTurn.current++;
+    goHandsFree(false); setThinking(false);
+    void closeMic().catch(() => undefined);
+  };
+  const endRef = useRef(endConversation);
+  endRef.current = endConversation;
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => { if (state === 'background') endRef.current('left the app'); });
+    return () => sub.remove();
+  }, []);
+  /** Asks him one thing, lets him answer, then listens for what you say next. */
+  const askAloud = async (input: { audio: string } | { text: string }) => {
+    const turn = talkTurn.current;
+    let next: 'more' | 'miss' | 'bye' | 'stop' = 'stop';
+    setThinking(true);
+    try { next = await talkWorld(input); }
+    catch (e) { debugLog('talk.error', { at: 'answer', message: String(e) }); }
+    finally { if (turn === talkTurn.current) setThinking(false); }
+    if (turn !== talkTurn.current) return;
+    if (next !== 'miss') quietSince.current = Date.now(); // background noise doesn't restart the clock
+    if (next === 'bye' || next === 'stop') endConversation(next);
+    else void listenOn();
+  };
+  /** Listens without a button: starts when you talk, sends when you stop. */
+  const listenOn = async () => {
+    if (!talkFree.current) { endConversation('busy'); return; }
+    const turn = ++talkTurn.current;
+    const mine = () => turn === talkTurn.current && talkFree.current;
+    goHandsFree(true);
+    talkWhere.current = whereIfAllowed();
+    try {
+      await wait(120); // let his last word leave the speaker
+      if (!await openMic(mine)) { if (turn === talkTurn.current) endConversation('busy'); return; }
+      const gate = speechGate();
+      let spokeAt = 0;
+      for (;;) {
+        await wait(80);
+        if (turn !== talkTurn.current) return; // you pressed the H, or something newer took over
+        const now = Date.now();
+        const status = talkRec.getStatus();
+        if (!talkFree.current || !status.isRecording) { endConversation('busy'); return; }
+        const heardYou = gate(status.metering ?? -160, now);
+        if (heardYou === 'waiting') { if (now - quietSince.current > 30000) { endConversation('quiet'); return; } continue; }
+        spokeAt ||= now;
+        if (heardYou === 'finished' || now - spokeAt > 45000) break;
+      }
+      const uri = await closeMic();
+      if (turn !== talkTurn.current || !uri) return;
+      const audio = await new File(uri).base64();
+      debugLog('talk.sent', { handsFree: true, ms: Date.now() - spokeAt, kb: Math.round(audio.length / 1365) });
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      await askAloud({ audio });
+    } catch (e) {
+      debugLog('talk.error', { at: 'hands-free', message: String(e) });
+      if (turn === talkTurn.current) endConversation('mic');
+    }
+  };
+  const pressedAt = useRef(0);
+  const wasHandsFree = useRef(false);
   const holdH = (down: boolean) => {
     if (down) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      wasHandsFree.current = handsFreeRef.current || voiceOutput.speaking || thinking;
       voiceOutput.stop();
-      talkTurn.current++; setThinking(false);
+      const turn = ++talkTurn.current; setThinking(false);
+      pressedAt.current = Date.now(); talkStarted.current = 0; quietSince.current = Date.now();
       talkWhere.current = whereIfAllowed(); // looked up while you talk, so it's ready when you let go
       holdRef.current = true; setHoldTalk(true);
       void (async () => {
         try {
           const perm = await requestRecordingPermissionsAsync();
-          debugLog('talk.permission', { granted: perm.granted, canAskAgain: perm.canAskAgain });
           if (!perm.granted) {
+            debugLog('talk.permission', { granted: false, canAskAgain: perm.canAskAgain });
             holdRef.current = false; setHoldTalk(false);
             Alert.alert('Turn on the microphone', 'Settings → Apps → Helux → Permissions → Microphone → Allow.',
               [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } }]);
             return;
           }
-          if (!holdRef.current) return;
-          await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-          await talkRec.prepareToRecordAsync();
-          if (!holdRef.current) return;
-          talkRec.record(); talkStarted.current = Date.now();
+          if (await openMic(() => holdRef.current && turn === talkTurn.current)) talkStarted.current = Date.now();
         } catch (e) { debugLog('talk.error', { at: 'start', message: String(e) }); holdRef.current = false; setHoldTalk(false); }
       })();
       return;
@@ -280,19 +372,44 @@ function HeluxWorkspace({ preferences, update }: {
     holdRef.current = false;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setHoldTalk(false);
+    const turn = talkTurn.current;
     void (async () => {
       try {
-        if (!talkStarted.current) return;
-        const held = Date.now() - talkStarted.current; talkStarted.current = 0;
-        await talkRec.stop();
-        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
-        if (held < 500 || !talkRec.uri) { void say('Hold me while you talk, then let go.'); return; }
-        const audio = await new File(talkRec.uri).base64();
+        const tapped = Date.now() - pressedAt.current < 400;
+        const uri = await closeMic();
+        if (turn !== talkTurn.current) return;
+        // A quick tap: starts a hands-free conversation, or ends the one you're in.
+        if (tapped || !talkStarted.current) {
+          if (wasHandsFree.current) { goHandsFree(false); debugLog('convo.end', { why: 'tap' }); } else await listenOn();
+          return;
+        }
+        const held = Date.now() - talkStarted.current;
+        if (!uri) return;
+        const audio = await new File(uri).base64();
         debugLog('talk.sent', { ms: held, kb: Math.round(audio.length / 1365) });
-        const turn = talkTurn.current;
-        setThinking(true);
-        try { await talkWorld(audio); } finally { if (turn === talkTurn.current) setThinking(false); }
-      } catch (e) { debugLog('talk.error', { at: 'stop', message: String(e) }); void say("I couldn't hear that. Try again."); }
+        goHandsFree(true);
+        await askAloud({ audio });
+      } catch (e) { debugLog('talk.error', { at: 'stop', message: String(e) }); goHandsFree(false); void say("I couldn't hear that. Try again."); }
+    })();
+  };
+  /** He heard his name. With a question after it he answers; with just the name he says "Yes, sir?" and listens. */
+  const yesSir = useRef<Uint8Array | undefined>(undefined);
+  const wakeUp = (rest: string) => {
+    if (!talkFree.current || holdRef.current || handsFreeRef.current) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const turn = ++talkTurn.current;
+    quietSince.current = Date.now();
+    goHandsFree(true);
+    talkWhere.current = whereIfAllowed();
+    void (async () => {
+      if (/\w+\s+\w+/.test(rest)) { await askAloud({ text: rest }); return; }
+      try {
+        yesSir.current ??= new Uint8Array(await (await fetchHeluxVoice('Yes, sir?')).arrayBuffer());
+        if (turn !== talkTurn.current) return;
+        const mouth = voiceOutput.talk(); mouth.add(yesSir.current); await mouth.end();
+        quietSince.current = Date.now();
+      } catch { /* the buzz already told you he's listening */ }
+      if (turn === talkTurn.current) await listenOn();
     })();
   };
   const micTries = useRef(0);
@@ -776,21 +893,24 @@ function HeluxWorkspace({ preferences, update }: {
   const whereIfAllowed = async () => {
     try { return (await Location.getForegroundPermissionsAsync()).status === 'granted' ? await where() : undefined; } catch { return undefined; }
   };
-  /** Hold-to-talk: he starts speaking with his first sentence while the rest is still coming. */
-  const talkWorld = async (audio: string) => {
+  const GOODBYE = /^(?:(?:no|okay|ok|alright|all right|thanks|thank you)[,.!\s]+)*(?:that's all|that is all|that's it|that'll be all|goodbye|good bye|bye|good ?night|stop(?: listening)?|go to sleep|never ?mind|i'm done|we're done|thank you|thanks)(?:[,\s]+(?:helix|helux|sir|for now|now|thanks|thank you|bye))*[.!\s]*$/i;
+  /** Talking: he starts speaking with his first sentence while the rest is still coming. */
+  const talkWorld = async (input: { audio: string } | { text: string }): Promise<'more' | 'miss' | 'bye' | 'stop'> => {
     const turn = talkTurn.current;
     const sent = Date.now();
     const live = () => turn === talkTurn.current && !holdRef.current;
-    let question = '', order = '', spoke = false, failed: Error | undefined;
+    let question = 'text' in input ? input.text : '', order = '', ended: 'miss' | 'bye' | undefined, spoke = false, failed: Error | undefined;
     let mouth: ReturnType<typeof voiceOutput.talk> | undefined;
     try {
       let here = await Promise.race([talkWhere.current ?? Promise.resolve(undefined), wait(600).then(() => undefined)]);
       if (!here && (await Location.getForegroundPermissionsAsync()).status === 'undetermined') here = await where(); // asked once
-      await talkToHelux(audio, worldState.current, here, line => {
+      await talkToHelux(input, worldState.current, here, line => {
         if (!live()) return false;
         if (line.t === 'heard') {
-          question = line.text;
+          question = line.text || question;
+          if (!question) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
           debugLog('talk.heard', { text: question.slice(0, 120), ms: Date.now() - sent, located: !!here });
+          if (GOODBYE.test(question)) { ended = 'bye'; return false; }
           // Orders for Daisy, PREPHUB questions and "send it" go to the business side instead.
           if (question && (daisyDraft.current || DAISY.test(question) || (!placesRef.current && CRM.test(question)))) { order = question; return false; }
           if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
@@ -800,6 +920,9 @@ function HeluxWorkspace({ preferences, update }: {
           mouth!.add(Uint8Array.from(atob(line.audio), c => c.charCodeAt(0)));
         } else if (line.t === 'done') {
           worldState.current = line.state;
+          // He remembers what's on the screen, so "which of these is best?" doesn't need another search.
+          const last = (line.state as { history?: { role: string; content: string }[] } | undefined)?.history?.at(-1);
+          if (last?.role === 'assistant' && line.cards.length) last.content += '\n(Shown to Doug: ' + line.cards.map((c, i) => `${i + 1}. ${c.title}: ${c.details.join(', ')}`).join('; ') + ')';
           if (line.cards.length) {
             if (flowRef.current) closeFlow();
             navigate('home');
@@ -808,16 +931,19 @@ function HeluxWorkspace({ preferences, update }: {
         } else failed = new Error(line.error);
         return true;
       });
-    } catch (problem) { if (!order) failed = problem instanceof Error ? problem : new Error(String(problem)); }
-    if (!live()) return;
-    if (order) { await askHelux(order); return; }
+    } catch (problem) { if (!order && !ended) failed = problem instanceof Error ? problem : new Error(String(problem)); }
+    if (!live()) return 'stop';
+    if (ended) return ended;
+    if (order) { await askHelux(order); return 'more'; }
     await mouth?.end();
     if (failed && live()) {
       debugLog('brain.error', { message: failed.message });
       setPlaces(p => p ? { ...p, busy: false, live: undefined } : p);
       report(failed);
       if (!spoke) await say("I couldn't get that just now.");
+      return 'stop';
     }
+    return 'more';
   };
   const askWorld = async (question: string, audio?: string) => {
     const turn = talkTurn.current;
@@ -973,6 +1099,20 @@ function HeluxWorkspace({ preferences, update }: {
     : callOpen || voiceOutput.speaking || recordingMemo ? null
     : dictating ? 'dictate' : speechMenu ? 'menu' : null, // always-on listening paused: hold the H to talk
     heard, () => setSpeechMenu(false));
+  // Say his name any time Helux is open and he isn't busy. "Voice commands" in Settings turns this off.
+  talkFree.current = !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
+  const waiting = talkFree.current && preferences.voiceCommands && voiceGate === 'granted'
+    && !holdTalk && !handsFree && !thinking && !voiceOutput.speaking;
+  useWakeName(waiting, wakeUp);
+  // The iPhone stops hearing him once the screen locks, so keep it on while he's waiting or talking with you.
+  const stayOn = waiting || handsFree;
+  useEffect(() => {
+    if (!stayOn) return;
+    const screen = requireOptionalNativeModule<{ activate(tag: string): Promise<void>; deactivate(tag: string): Promise<void> }>('ExpoKeepAwake');
+    if (!screen) return;
+    void screen.activate('helux-voice').catch(() => undefined);
+    return () => { void screen.deactivate('helux-voice').catch(() => undefined); };
+  }, [stayOn]);
 
   const dial = (raw: string, media: CallDetail['media'], label?: string) => {
     if (!canCall) return;
@@ -1067,7 +1207,7 @@ function HeluxWorkspace({ preferences, update }: {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
       onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
       small={heluxWaiting} away={!!helping} dockAt={categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
-      intro={intro} mic={speechMenu || holdTalk || thinking} speaking={voiceOutput.speaking} pressed={holdTalk} onHold={holdH}
+      intro={intro} mic={speechMenu || holdTalk || thinking || handsFree} speaking={voiceOutput.speaking} pressed={holdTalk} onHold={holdH}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
     screen = <AgentsScreen onMenu={openMenu} onRecent={() => navigate('recents')} onInbox={() => setPane('inbox')}
@@ -1120,7 +1260,7 @@ function HeluxWorkspace({ preferences, update }: {
   };
   return <View style={{ flex: 1 }} {...swiper.panHandlers}>
     {screen}
-    {places && !callOpen && <PlacesGlass places={places} onClose={() => setPlaces(null)} />}
+    {places && !callOpen && <PlacesGlass listening={handsFree && !thinking && !voiceOutput.speaking} places={places} onClose={() => setPlaces(null)} />}
     {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
       onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={closeHelp} />}
     {searching && profile && <SearchGlass profile={profile} nameFor={phone => rowForPhone(phone)?.name}
