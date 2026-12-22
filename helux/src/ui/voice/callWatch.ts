@@ -9,7 +9,9 @@ export const isOver = (status: string) => OVER.includes(status);
 const words = (said: string) => said.trim().split(/\s+/).filter(Boolean).length;
 const TRANSCRIPT = /\btranscripts?\b/i;
 /** "Show me the transcript" (short, about the call he's on), not "find me the transcript from Jimmy's call last week". */
-export const asksToSee = (said: string) => TRANSCRIPT.test(said) && words(said) <= 9 && !asksToHide(said)
+export const asksToSee = (said: string) => /\b(?:don't|do not|can't|cannot|didn't|did not|where's|where is)\b[^.!?]{0,30}\btranscripts?\b/i.test(said.replace(/[’]/g, "'")) && !/\b(?:want|need)\b[^.!?]{0,14}\btranscripts?\b/i.test(said)
+  || said.split(/(?<=[.!?])\s+/).some(seeing); // he may be talking to someone else in the same breath
+const seeing = (said: string) => TRANSCRIPT.test(said) && words(said) <= 11 && !asksToHide(said)
   && !/\b(?:don't|do not|no|without|last|yesterday|earlier|from|with \w+'s)\b/i.test(said)
   && /\b(?:show|see|open|pull|watch|bring|put|want|with|let|give|yes|yeah|follow|read)\b|^(?:the )?(?:live )?transcript[.!]?$/i.test(said);
 export const asksToHide = (said: string) => TRANSCRIPT.test(said) && words(said) <= 8 && /\b(?:hide|close|shrink|dismiss|remove|turn off|put away|get rid of)\b/i.test(said);

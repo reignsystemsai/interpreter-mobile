@@ -117,3 +117,22 @@ export function CallGlass({ call, onClose, saved, onSave, onNotes }: { call: Wat
     </View>
   </Animated.View>;
 }
+
+/** The glass, collapsed: one small pane above the plus. Tap to open the call again. */
+export function CallTab({ call, onOpen }: { call: Watched; onOpen: () => void }) {
+  const theme = useHeluxTheme();
+  const safe = useSafeAreaInsets();
+  const [, tick] = useState(0);
+  const over = !!call.endedAt;
+  useEffect(() => { if (over) return; const t = setInterval(() => tick(n => n + 1), 1000); return () => clearInterval(t); }, [over]);
+  return <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={`Open the call with ${call.name}`}
+    style={({ pressed }) => ({ position: 'absolute', alignSelf: 'center', bottom: safe.bottom + 84, maxWidth: '86%', minHeight: 48, borderRadius: 24, overflow: 'hidden', zIndex: 61,
+      flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 20, backgroundColor: `rgba(${theme.rgb},0.16)`, opacity: pressed ? 0.6 : 1 })}>
+    <BlurView intensity={26} tint="dark" style={StyleSheet.absoluteFill} />
+    <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: over ? soft : theme.light }} />
+    <Text style={{ color: theme.light, fontFamily: 'InterSemibold', fontSize: 14 }}>{stage(call)}</Text>
+    {!!call.answeredAt && <Text style={{ color: soft, fontFamily: 'InterMedium', fontSize: 14, fontVariant: ['tabular-nums'] }}>{clock(call.answeredAt, call.endedAt)}</Text>}
+    <Text numberOfLines={1} style={{ color: ink, fontFamily: 'InterMedium', fontSize: 15, flexShrink: 1 }}>{call.name}</Text>
+    <Ionicons name="chevron-up" size={18} color={soft} />
+  </Pressable>;
+}
