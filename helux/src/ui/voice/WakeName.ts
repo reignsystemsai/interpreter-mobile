@@ -8,6 +8,18 @@ import { overHim } from './interrupt';
 // The iPhone often writes his name a little differently.
 const NAME = /\b(?:(?:hey|hi|okay|ok|yo)\s+)?(?:helux|helix|he\s?lux|he\s?lix|felix|heelix|hellix|helics|heliks|hilux|hey\s?lux|hey\s?lix|hello\s?lux)\b[,.!?\s]*/gi;
 
+/** The speech engine takes a moment to let go of the microphone. Whoever opens the mic next waits for that, or it opens deaf. */
+let letGo: Promise<void> = Promise.resolve();
+export const micFree = () => letGo;
+function release(speech: typeof Speech) {
+  letGo = new Promise(resolve => {
+    const over = () => { clearTimeout(limit); ended.remove(); setTimeout(resolve, 60); };
+    const limit = setTimeout(over, 900);
+    const ended = speech.addListener('end', over);
+    speech.abort();
+  });
+}
+
 /** What was said after his name, or undefined if his name wasn't said. */
 export function afterName(said: string): string | undefined {
   const last = [...said.matchAll(NAME)].pop();
@@ -25,7 +37,7 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
     if (!on || !requireOptionalNativeModule('ExpoSpeechRecognition')) return;
     const speech = (require('expo-speech-recognition') as { ExpoSpeechRecognitionModule: typeof Speech }).ExpoSpeechRecognitionModule;
     let closed = false, running = false, starting = false, failures = 0;
-    let onPhone = false;
+    let onPhone = false, lastSound = 0, lastLevel = 0, moving = 0;
     let settle: ReturnType<typeof setTimeout> | undefined, retry: ReturnType<typeof setTimeout> | undefined;
     try { onPhone = speech.supportsOnDeviceRecognition(); } catch { /* use regular recognition */ }
 
@@ -33,10 +45,12 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
       if (closed || running || starting || AppState.currentState !== 'active') return;
       starting = true;
       try {
+        await micFree();
         if (!(await speech.getPermissionsAsync()).granted || closed || AppState.currentState !== 'active') return;
-        running = true;
+        running = true; lastSound = moving = Date.now();
         speech.start({
           lang: 'en-US', continuous: true, interimResults: true, requiresOnDeviceRecognition: onPhone,
+          volumeChangeEventOptions: { enabled: true, intervalMillis: 400 },
           contextualStrings: ['Helix', 'Hey Helix', 'Helux', 'Daisy', 'PREPHUB'],
           iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'mixWithOthers'], mode: 'default' },
         });
@@ -48,7 +62,7 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
       closed = true;
       clearTimeout(settle);
       debugLog('wake.heard', { more: rest.length > 0, onPhone });
-      speech.abort();
+      running = false; release(speech);
       wake.current(rest);
     };
     const subscriptions = [
@@ -58,7 +72,7 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
         if (rest === undefined || closed) return;
         // Give him a beat to finish the sentence: "Helix, what time is it?"
         clearTimeout(settle);
-        if (isFinal) woke(rest); else settle = setTimeout(() => woke(rest), rest ? 1000 : 750);
+        if (isFinal) woke(rest); else settle = setTimeout(() => woke(rest), rest ? 900 : 450);
       }),
       speech.addListener('error', ({ error, message }) => {
         if (closed || error === 'aborted' || error === 'no-speech' || error === 'speech-timeout') return;
@@ -66,14 +80,24 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
         if (onPhone) onPhone = false;
       }),
       speech.addListener('end', () => { running = false; again(); }),
+      speech.addListener('volumechange', ({ value }) => { lastSound = Date.now(); if (value !== lastLevel) { lastLevel = value; moving = lastSound; } }),
       AppState.addEventListener('change', state => { if (state === 'active') void start(); else if (running) speech.abort(); }),
     ];
     void start();
+    // Another sound (his entrance, a video) can leave the engine "listening" to nothing. No sound coming in means start over.
+    const pulse = setInterval(() => {
+      if (closed || AppState.currentState !== 'active') return;
+      if (!running) { if (!starting) void start(); return; }
+      const now = Date.now();
+      if (now - lastSound < 2500 && now - moving < 6000) return;
+      debugLog('wake.deaf', { silentMs: now - lastSound, flatMs: now - moving });
+      running = false; release(speech); again();
+    }, 1000);
     return () => {
       closed = true;
-      clearTimeout(settle); clearTimeout(retry);
+      clearInterval(pulse); clearTimeout(settle); clearTimeout(retry);
       subscriptions.forEach(s => s.remove());
-      if (running) speech.abort();
+      if (running) release(speech);
     };
   }, [on]);
 }
@@ -95,11 +119,12 @@ export function useTalkOver(on: boolean, saying: () => string, hush: () => void,
       if (closed) return;
       closed = true; clearTimeout(settle);
       debugLog('talk.over', { stop: what === 'stop', more: what !== 'stop' && what.ask.length > 0 });
-      if (running) speech.abort();
+      if (running) { running = false; release(speech); }
       calls.current.done(what);
     };
     const start = async () => {
       try {
+        await micFree();
         if (closed || running || !(await speech.getPermissionsAsync()).granted || closed) return;
         running = true;
         speech.start({
@@ -125,11 +150,11 @@ export function useTalkOver(on: boolean, saying: () => string, hush: () => void,
       }),
       speech.addListener('end', () => { running = false; if (hushed) { clearTimeout(settle); settle = setTimeout(() => finish({ ask: '' }), 300); } else if (!closed && tries++ < 6) settle = setTimeout(() => { void start(); }, 300); }),
     ];
-    const first = setTimeout(() => { void start(); }, 350); // a two-word answer is over before anyone could interrupt it
+    const first = setTimeout(() => { void start(); }, 1300); // a short answer is over before anyone could interrupt it, and leaves the microphone alone
     return () => {
       closed = true; clearTimeout(first); clearTimeout(settle);
       subscriptions.forEach(x => x.remove());
-      if (running) speech.abort();
+      if (running) release(speech);
     };
   }, [on]);
 }
@@ -146,6 +171,6 @@ export function speechGate() {
     peak = Math.max(peak - 0.05, level);
     if (level > Math.max(bar - 3, peak - 22)) { quietSince = 0; return 'talking'; }
     quietSince ||= now;
-    return now - quietSince >= 950 ? 'finished' : 'talking';
+    return now - quietSince >= 800 ? 'finished' : 'talking';
   };
 }
