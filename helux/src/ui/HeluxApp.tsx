@@ -52,7 +52,7 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, warmUpHelux } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux } from './workspace/helixCore';
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
 
@@ -243,7 +243,9 @@ function HeluxWorkspace({ preferences, update }: {
   }, [loading, online, profile]);
   // Hold the H to talk: Helux RECORDS while you hold (like a voice memo) and his brain hears the recording.
   // No phone speech engine in the way — that was what kept missing your words.
-  const talkRec = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  // Voice-sized audio (about a tenth of music quality) so it uploads fast.
+  const talkRec = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, sampleRate: 22050, numberOfChannels: 1, bitRate: 32000 });
+  const talkWhere = useRef<Promise<Awaited<ReturnType<typeof where>>>>(undefined);
   const talkStarted = useRef(0);
   // Each hold is a new turn: Helux goes quiet while you talk, and an older answer never plays over a newer question.
   const talkTurn = useRef(0);
@@ -253,6 +255,7 @@ function HeluxWorkspace({ preferences, update }: {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       voiceOutput.stop();
       talkTurn.current++; setThinking(false);
+      talkWhere.current = whereIfAllowed(); // looked up while you talk, so it's ready when you let go
       holdRef.current = true; setHoldTalk(true);
       void (async () => {
         try {
@@ -288,7 +291,7 @@ function HeluxWorkspace({ preferences, update }: {
         debugLog('talk.sent', { ms: held, kb: Math.round(audio.length / 1365) });
         const turn = talkTurn.current;
         setThinking(true);
-        try { await askWorld('', audio); } finally { if (turn === talkTurn.current) setThinking(false); }
+        try { await talkWorld(audio); } finally { if (turn === talkTurn.current) setThinking(false); }
       } catch (e) { debugLog('talk.error', { at: 'stop', message: String(e) }); void say("I couldn't hear that. Try again."); }
     })();
   };
@@ -769,6 +772,52 @@ function HeluxWorkspace({ preferences, update }: {
       debugLog('talk.where', { named: !!near });
       return { lat: pos.coords.latitude, lon: pos.coords.longitude, near };
     } catch { return undefined; }
+  };
+  const whereIfAllowed = async () => {
+    try { return (await Location.getForegroundPermissionsAsync()).status === 'granted' ? await where() : undefined; } catch { return undefined; }
+  };
+  /** Hold-to-talk: he starts speaking with his first sentence while the rest is still coming. */
+  const talkWorld = async (audio: string) => {
+    const turn = talkTurn.current;
+    const sent = Date.now();
+    const live = () => turn === talkTurn.current && !holdRef.current;
+    let question = '', order = '', spoke = false, failed: Error | undefined;
+    let mouth: ReturnType<typeof voiceOutput.talk> | undefined;
+    try {
+      let here = await Promise.race([talkWhere.current ?? Promise.resolve(undefined), wait(600).then(() => undefined)]);
+      if (!here && (await Location.getForegroundPermissionsAsync()).status === 'undetermined') here = await where(); // asked once
+      await talkToHelux(audio, worldState.current, here, line => {
+        if (!live()) return false;
+        if (line.t === 'heard') {
+          question = line.text;
+          debugLog('talk.heard', { text: question.slice(0, 120), ms: Date.now() - sent, located: !!here });
+          // Orders for Daisy, PREPHUB questions and "send it" go to the business side instead.
+          if (question && (daisyDraft.current || DAISY.test(question) || (!placesRef.current && CRM.test(question)))) { order = question; return false; }
+          if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
+        } else if (line.t === 'say') {
+          if (!line.audio) return true;
+          if (!spoke) { spoke = true; setThinking(false); debugLog('talk.voice', { ms: Date.now() - sent }); mouth = voiceOutput.talk(); }
+          mouth!.add(Uint8Array.from(atob(line.audio), c => c.charCodeAt(0)));
+        } else if (line.t === 'done') {
+          worldState.current = line.state;
+          if (line.cards.length) {
+            if (flowRef.current) closeFlow();
+            navigate('home');
+            setPlaces(p => ({ question: p && !/^(?:find|show|search|look)/i.test(question) ? p.question : question, speech: line.speech, cards: line.cards }));
+          } else setPlaces(p => p ? { ...p, busy: false, live: undefined, speech: line.speech } : p);
+        } else failed = new Error(line.error);
+        return true;
+      });
+    } catch (problem) { if (!order) failed = problem instanceof Error ? problem : new Error(String(problem)); }
+    if (!live()) return;
+    if (order) { await askHelux(order); return; }
+    await mouth?.end();
+    if (failed && live()) {
+      debugLog('brain.error', { message: failed.message });
+      setPlaces(p => p ? { ...p, busy: false, live: undefined } : p);
+      report(failed);
+      if (!spoke) await say("I couldn't get that just now.");
+    }
   };
   const askWorld = async (question: string, audio?: string) => {
     const turn = talkTurn.current;

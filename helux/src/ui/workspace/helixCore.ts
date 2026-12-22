@@ -1,5 +1,6 @@
 import { getSupabase } from '@reign/phone-engine/src/services/supabase';
 import { randomUUID } from 'expo-crypto';
+import { fetch as streamingFetch } from 'expo/fetch';
 import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 
@@ -177,6 +178,43 @@ export async function askHelixWorld(question: string, state: unknown, location?:
   const data = await response.json() as { speech?: string; cards?: PlaceCard[]; state?: unknown; heard?: string };
   const cards = (data.cards ?? []).filter(c => c && c.title).slice(0, 4);
   return { speech: data.speech || (cards.length ? 'Here’s what I found.' : 'I couldn’t find that.'), cards, state: data.state ?? state, heard: (data as { heard?: string }).heard };
+}
+
+type VoiceLine = { t: 'heard'; text: string } | { t: 'say'; text: string; audio: string } | { t: 'error'; error: string }
+  | { t: 'done'; speech: string; cards: PlaceCard[]; state: unknown };
+
+/**
+ * Talking to Helux: sends what you said and hands back each line the moment it's ready, so he starts speaking while the
+ * rest of the answer is still being worked out. Return false from `onLine` to hang up.
+ */
+export async function talkToHelux(audio: string, state: unknown, location: { lat: number; lon: number; near?: string } | undefined,
+  onLine: (line: VoiceLine) => boolean): Promise<void> {
+  const token = await ownerAuth();
+  const local_time = new Date().toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const hangUp = new AbortController();
+  const limit = setTimeout(() => hangUp.abort(), 75000);
+  try {
+    const response = await streamingFetch(url + '/functions/v1/helux-voice', {
+      method: 'POST', signal: hangUp.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ audio, state, location, local_time }),
+    });
+    if (response.status === 401 || response.status === 403) throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
+    if (!response.ok || !response.body) throw new Error(`Helux could not answer right now. (${response.status})`);
+    const reader = response.body.getReader();
+    let text = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      // The server sends plain ASCII, so bytes turn straight into letters.
+      for (let i = 0; i < value.length; i += 4096) text += String.fromCharCode(...value.subarray(i, i + 4096));
+      let end: number;
+      while ((end = text.indexOf('\n')) >= 0) {
+        const line = text.slice(0, end); text = text.slice(end + 1);
+        if (line && !onLine(JSON.parse(line) as VoiceLine)) { hangUp.abort(); return; }
+      }
+    }
+  } finally { clearTimeout(limit); }
 }
 
 export type DaisyReply = { answer: string; draftId?: string; draftKind?: string };
