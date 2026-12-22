@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, StyleSheet, View, type ViewStyle } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { ORB_HTML } from './orbHtml';
@@ -57,6 +57,8 @@ export function HeluxOrb(props: HeluxOrbProps) {
   const { orb = true, big = 1, mode = 'home', topPx, label = 'HELUX', fontPx, square, color = '#2F6BFF', talking = false, level, intro, dock = false, offsetY, gone = false, tiny = false, focus = false, bare = false, dockY, dockScale, pressed = false, style } = props;
   const web = useRef<WebView>(null);
   const ready = useRef(false);
+  // Android can shut the orb's own process down to save memory. That page can't be reused, so a new one takes its place.
+  const [webKey, setWebKey] = useState(0);
 
   // Mount options are fixed per orb; changing any of them (e.g. color swap) remounts it.
   // `intro` only matters the first time the orb appears, so it is read once and never remounts the orb
@@ -83,7 +85,8 @@ export function HeluxOrb(props: HeluxOrbProps) {
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: bare ? 'transparent' : '#000' }, style]}>
       <Animated.View style={{ flex: 1, opacity: shown }}>
       <WebView
-        key={key}
+        key={`${key}#${webKey}`}
+        onRenderProcessGone={() => { ready.current = false; setWebKey(k => k + 1); }}
         ref={web}
         source={orbPage}
         originWhitelist={['*']}

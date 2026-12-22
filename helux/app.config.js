@@ -57,6 +57,7 @@ module.exports = {
     ['@livekit/react-native-expo-plugin', { android: { audioType: 'communication' } }],
     '@config-plugins/react-native-webrtc',
     './native/withIncomingCalls',
+    ['./native/withCrashReporter', { app: 'helux' }], // keep in every Android build
   ],
   extra: { ...(phone.expo.projectId ? { eas: { projectId: phone.expo.projectId } } : {}) },
 };
