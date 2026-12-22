@@ -245,10 +245,14 @@ function HeluxWorkspace({ preferences, update }: {
   // No phone speech engine in the way — that was what kept missing your words.
   const talkRec = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const talkStarted = useRef(0);
+  // Each hold is a new turn: Helux goes quiet while you talk, and an older answer never plays over a newer question.
+  const talkTurn = useRef(0);
+  const [thinking, setThinking] = useState(false);
   const holdH = (down: boolean) => {
     if (down) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       voiceOutput.stop();
+      talkTurn.current++; setThinking(false);
       holdRef.current = true; setHoldTalk(true);
       void (async () => {
         try {
@@ -282,7 +286,9 @@ function HeluxWorkspace({ preferences, update }: {
         if (held < 500 || !talkRec.uri) { void say('Hold me while you talk, then let go.'); return; }
         const audio = await new File(talkRec.uri).base64();
         debugLog('talk.sent', { ms: held, kb: Math.round(audio.length / 1365) });
-        await askWorld('', audio);
+        const turn = talkTurn.current;
+        setThinking(true);
+        try { await askWorld('', audio); } finally { if (turn === talkTurn.current) setThinking(false); }
       } catch (e) { debugLog('talk.error', { at: 'stop', message: String(e) }); void say("I couldn't hear that. Try again."); }
     })();
   };
@@ -439,7 +445,11 @@ function HeluxWorkspace({ preferences, update }: {
   };
   const tourRun = useRef(0);
   const askingTour = useRef(false);
-  const say = (line: string) => voiceOutput.speak(line).catch(report);
+  const say = async (line: string) => {
+    if (holdRef.current) return; // never talk while you're talking
+    setThinking(false);
+    await voiceOutput.speak(line).catch(report);
+  };
   const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
   const dictating = convoListening || (!!helping && helping.stage !== 'drafting') || Boolean(flow && !('demo' in flow && flow.demo) && (
     (flow.kind === 'text' && (flow.step === 'to' || flow.step === 'body'))
@@ -753,13 +763,19 @@ function HeluxWorkspace({ preferences, update }: {
       if (status !== 'granted' && (await Location.requestForegroundPermissionsAsync()).status !== 'granted') return undefined;
       const pos = await Location.getLastKnownPositionAsync()
         ?? await Promise.race([Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }), wait(3000).then(() => null)]);
-      return pos ? { lat: pos.coords.latitude, lon: pos.coords.longitude } : undefined;
+      if (!pos) return undefined;
+      const here = await Promise.race([Location.reverseGeocodeAsync(pos.coords).catch(() => []), wait(2000).then(() => [])]);
+      const near = here[0] ? [here[0].district, here[0].city, here[0].region, here[0].country].filter(Boolean).join(', ') : undefined;
+      debugLog('talk.where', { named: !!near });
+      return { lat: pos.coords.latitude, lon: pos.coords.longitude, near };
     } catch { return undefined; }
   };
   const askWorld = async (question: string, audio?: string) => {
+    const turn = talkTurn.current;
     if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question || 'Listening…' } : p);
     try {
       const reply = await askHelixWorld(question, worldState.current, await where(), audio);
+      if (turn !== talkTurn.current) { debugLog('talk.replaced'); return; }
       if (audio) {
         question = reply.heard || ''; debugLog('talk.heard', { text: question.slice(0, 120) });
         // Orders for Daisy, PREPHUB questions and "send it" go down the same path as typed or always-on commands.
@@ -775,6 +791,7 @@ function HeluxWorkspace({ preferences, update }: {
       } else setPlaces(p => p ? { ...p, busy: false, live: undefined, speech: reply.speech } : p);
       await say(reply.speech);
     } catch (problem) {
+      if (turn !== talkTurn.current) return;
       setPlaces(p => p ? { ...p, busy: false, live: undefined } : p);
       debugLog('brain.error', { message: problem instanceof Error ? problem.message : String(problem) });
       if (audio) report(problem); // show the reason on screen, not only out loud
@@ -1001,7 +1018,7 @@ function HeluxWorkspace({ preferences, update }: {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
       onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
       small={heluxWaiting} away={!!helping} dockAt={categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
-      intro={intro} mic={speechMenu || holdTalk} speaking={voiceOutput.speaking} pressed={holdTalk} onHold={holdH}
+      intro={intro} mic={speechMenu || holdTalk || thinking} speaking={voiceOutput.speaking} pressed={holdTalk} onHold={holdH}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
     screen = <AgentsScreen onMenu={openMenu} onRecent={() => navigate('recents')} onInbox={() => setPane('inbox')}
