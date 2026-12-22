@@ -187,7 +187,7 @@ type VoiceLine = { t: 'heard'; text: string } | { t: 'say'; text: string; audio:
  * Talking to Helux: sends what you said and hands back each line the moment it's ready, so he starts speaking while the
  * rest of the answer is still being worked out. Return false from `onLine` to hang up.
  */
-export async function talkToHelux(audio: string, state: unknown, location: { lat: number; lon: number; near?: string } | undefined,
+export async function talkToHelux(input: { audio: string } | { text: string }, state: unknown, location: { lat: number; lon: number; near?: string } | undefined,
   onLine: (line: VoiceLine) => boolean): Promise<void> {
   const token = await ownerAuth();
   const local_time = new Date().toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -197,7 +197,7 @@ export async function talkToHelux(audio: string, state: unknown, location: { lat
     const response = await streamingFetch(url + '/functions/v1/helux-voice', {
       method: 'POST', signal: hangUp.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ audio, state, location, local_time }),
+      body: JSON.stringify({ ...input, state, location, local_time }),
     });
     if (response.status === 401 || response.status === 403) throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
     if (!response.ok || !response.body) throw new Error(`Helux could not answer right now. (${response.status})`);
