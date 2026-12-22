@@ -27,28 +27,13 @@ export function useHeluxVoiceOutput() {
     dispose();
   }, []);
 
-  /** Speaks in Helux's one voice (Cedar). Resolves when he has finished the sentence (or was interrupted). */
-  async function speak(text: string): Promise<void> {
-    const ticket = ++sequence.current;
-    dispose();
-    setSpeaking(false);
-    setLevel(0);
-    const response = await fetchHeluxVoice(text);
-    const audio = await response.arrayBuffer();
-    if (ticket !== sequence.current) return;
+  /** Plays one piece of his voice to the end. */
+  async function playClip(ticket: number, audio: Uint8Array): Promise<void> {
+    if (ticket !== sequence.current || !audio.length) return;
     const file = new File(Paths.cache, `helux-voice-${randomUUID()}.mp3`);
     file.create();
-    file.write(new Uint8Array(audio));
-    let player: AudioPlayer;
-    try {
-      // Recording mode sends sound to the iPhone's earpiece. Playback mode uses the loudspeaker at full media volume.
-      await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldRouteThroughEarpiece: false });
-      if (ticket !== sequence.current) { file.delete(); return; }
-      player = createAudioPlayer(file.uri);
-    } catch (error) {
-      if (file.exists) file.delete();
-      throw error;
-    }
+    file.write(audio);
+    const player = createAudioPlayer(file.uri);
     current.current = { player, file };
     let lastSample = 0;
     if (player.isAudioSamplingSupported) {
@@ -62,16 +47,45 @@ export function useHeluxVoiceOutput() {
       });
     }
     player.addListener('playbackStatusUpdate', status => {
-      if (!status.didJustFinish || ticket !== sequence.current) return;
-      setSpeaking(false);
-      setLevel(0);
-      dispose();
+      if (status.didJustFinish && ticket === sequence.current) dispose();
     });
-    setSpeaking(true);
     const done = new Promise<void>(resolve => { finished.current = resolve; });
     player.volume = 1;
     player.play();
     await done;
+  }
+
+  /** Opens his mouth: pieces are queued as they arrive and play back to back. Anything newer silences it. */
+  function talk() {
+    const ticket = ++sequence.current;
+    dispose();
+    setSpeaking(false);
+    setLevel(0);
+    let queue: Promise<void> | undefined;
+    return {
+      add(audio: Uint8Array) {
+        queue = (queue ?? (async () => {
+          if (ticket !== sequence.current) return;
+          // Recording mode sends sound to the iPhone's earpiece. Playback mode uses the loudspeaker at full media volume.
+          await setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers', allowsRecording: false, shouldRouteThroughEarpiece: false });
+          if (ticket === sequence.current) setSpeaking(true);
+        })()).then(() => playClip(ticket, audio));
+      },
+      async end() {
+        try { await queue; } finally { if (ticket === sequence.current) { setSpeaking(false); setLevel(0); } }
+      },
+    };
+  }
+
+  /** Speaks a finished line in Helux's one voice (Cedar). Resolves when he has finished it (or was interrupted). */
+  async function speak(text: string): Promise<void> {
+    const mouth = talk();
+    const ticket = sequence.current;
+    const response = await fetchHeluxVoice(text);
+    const audio = new Uint8Array(await response.arrayBuffer());
+    if (ticket !== sequence.current) return;
+    mouth.add(audio);
+    await mouth.end();
   }
   function stop() {
     sequence.current++;
@@ -79,5 +93,5 @@ export function useHeluxVoiceOutput() {
     setSpeaking(false);
     setLevel(0);
   }
-  return { speak, stop, speaking, level };
+  return { speak, talk, stop, speaking, level };
 }
