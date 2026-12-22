@@ -29,7 +29,7 @@ function Words({ text, fresh, style }: { text: string; fresh: boolean; style: ob
   return <Text style={style} accessibilityLabel={text}>{text.slice(0, shown)}<Text style={{ color: 'transparent' }}>{text.slice(shown)}</Text></Text>;
 }
 
-export function CallGlass({ call, onClose, saved, onSave, onNotes }: { call: Watched; onClose: () => void; saved: boolean; onSave: () => void; onNotes: () => void }) {
+export function CallGlass({ call, onClose, saved, onSave, onNotes, onGo, onCancel }: { call: Watched; onClose: () => void; saved: boolean; onSave: () => void; onNotes: () => void; onGo: () => void; onCancel: () => void }) {
   const theme = useHeluxTheme();
   const safe = useSafeAreaInsets();
   const open = useRef(new Animated.Value(0)).current;
@@ -101,6 +101,15 @@ export function CallGlass({ call, onClose, saved, onSave, onNotes }: { call: Wat
       <ScrollView ref={scroll} scrollEventThrottle={60} onContentSizeChange={() => { if (atEnd.current) scroll.current?.scrollToEnd({ animated: true }); }}
         onScroll={({ nativeEvent: e }) => { atEnd.current = e.contentOffset.y + e.layoutMeasurement.height > e.contentSize.height - 48; }} showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 10, paddingBottom: 26, gap: 18 }}>
+        {call.status === 'ready' && <View style={{ gap: 18 }}>
+          <Text style={{ color: ink, fontFamily: 'InterRegular', fontSize: 17, lineHeight: 25 }}>{call.message}</Text>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Pressable onPress={onGo} accessibilityRole="button" style={({ pressed }) => ({ flex: 1, minHeight: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.accent, opacity: pressed ? 0.7 : 1 })}>
+              <Text style={{ color: ink, fontFamily: 'InterSemibold', fontSize: 17 }}>Call now</Text></Pressable>
+            <Pressable onPress={onCancel} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 52, paddingHorizontal: 22, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: `rgba(${theme.rgb},0.14)`, opacity: pressed ? 0.7 : 1 })}>
+              <Text style={{ color: ink, fontFamily: 'InterMedium', fontSize: 17 }}>Cancel</Text></Pressable>
+          </View>
+        </View>}
         {!call.lines.length && !!waiting && <Text style={{ color: soft, fontFamily: 'InterRegular', fontSize: 15.5 }}>{waiting}</Text>}
         {call.lines.map((l, i) => { const daisy = l.role === 'daisy'; return <View key={i} style={{ gap: 4, alignSelf: daisy ? 'flex-start' : 'flex-end', maxWidth: '88%' }}>
           <Text style={{ color: daisy ? theme.light : soft, fontFamily: 'InterSemibold', fontSize: 12, textAlign: daisy ? 'left' : 'right' }}>{daisy ? 'Daisy' : /\d{4}/.test(call.name) ? 'Them' : call.name.split(' ')[0]}</Text>

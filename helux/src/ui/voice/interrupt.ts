@@ -5,7 +5,7 @@ const STOP = /^ (?:(?:please|okay|ok|alright|all right|no|now|sir) )*(?:stop|tha
 export const isStop = (words: string) => STOP.test(flat(words.replace(NAME, ' ')));
 
 /** What was said over him: stop, his name with maybe a new question after it, or nothing meant for him. */
-export function overHim(said: string, saying: string): { stop: true } | { ask: string } | undefined {
+export function overHim(said: string, saying: string, isYes?: (words: string) => boolean): { stop: true } | { ask: string } | undefined {
   const own = flat(saying);
   const last = [...said.matchAll(NAME)].pop();
   if (last && !flat(last[0]).trim().split(' ').every(w => own.includes(` ${w} `))) {
@@ -13,6 +13,8 @@ export function overHim(said: string, saying: string): { stop: true } | { ask: s
     const before = said.slice(0, last.index!).trim().split(/[.!?]\s*/).pop() ?? '';
     return isStop(rest) || (!rest && isStop(before)) ? { stop: true } : { ask: rest };
   }
+  // He's reading an order back: a clear yes doesn't have to wait for him to finish.
+  if (isYes?.(said) && !own.includes(flat(said))) return { ask: said };
   // Without his name it has to be the whole thing he heard, and not words from his own mouth.
   return isStop(said) && !own.includes(flat(said)) ? { stop: true } : undefined;
 }
