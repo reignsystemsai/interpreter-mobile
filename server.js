@@ -282,6 +282,13 @@ Rules:
       }
     };
 
+    // Face-to-face mode shares one phone between two people, often somewhere noisy.
+    if (mobilePair) {
+      inputAudio.noise_reduction = { type: "far_field" };
+      inputAudio.turn_detection.threshold = 0.7;
+      inputAudio.turn_detection.silence_duration_ms = 700;
+    }
+
     if (transcribedSession) {
       inputAudio.transcription = {
         model: "gpt-4o-mini-transcribe"
