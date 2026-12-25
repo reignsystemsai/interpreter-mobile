@@ -1,3 +1,4 @@
+import { AudioSession } from '@livekit/react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
 import InCallManager from 'react-native-incall-manager';
@@ -228,6 +229,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
   const translationBufferRef = useRef('');
   const detectedUserLanguageRef = useRef<string | null>(null);
   const echoResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const iosAudioSessionRef = useRef(false);
   const outputAudioActiveRef = useRef(false);
   const userMutedRef = useRef(false);
   const replayingRef = useRef(false);
@@ -254,7 +256,30 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     };
   }, []);
 
-  const routeAudioToSpeaker = useCallback(() => {
+  // iPhone: headphones (Bluetooth or wired) when connected, otherwise the loudspeaker.
+  // InCallManager is not used here because it switches Bluetooth off for the session.
+  const routeAudio = useCallback(async () => {
+    if (Platform.OS === 'ios') {
+      const firstRoute = !iosAudioSessionRef.current;
+      iosAudioSessionRef.current = true;
+      try {
+        await AudioSession.configureAudio({ ios: { defaultOutput: 'speaker' } });
+        await AudioSession.setAppleAudioConfiguration({
+          audioCategory: 'playAndRecord',
+          audioCategoryOptions: ['allowBluetooth', 'allowBluetoothA2DP', 'allowAirPlay', 'defaultToSpeaker'],
+          audioMode: 'videoChat',
+        });
+        if (firstRoute && iosAudioSessionRef.current) {
+          InCallManager.setKeepScreenOn(true);
+          await AudioSession.startAudioSession();
+          // Clears a loudspeaker override left behind by an earlier call.
+          await AudioSession.selectAudioOutput('default');
+        }
+      } catch {
+        debugError('Audio route failed', { code: 'audio_route' });
+      }
+      return;
+    }
     InCallManager.start({ auto: true, media: 'audio' });
     InCallManager.setForceSpeakerphoneOn(true);
     InCallManager.setSpeakerphoneOn(true);
@@ -295,8 +320,16 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     translationBufferRef.current = '';
     outputAudioActiveRef.current = false;
     replayingRef.current = false;
-    InCallManager.setForceSpeakerphoneOn(null);
-    InCallManager.stop();
+    if (Platform.OS === 'ios') {
+      if (iosAudioSessionRef.current) {
+        iosAudioSessionRef.current = false;
+        InCallManager.setKeepScreenOn(false);
+        void AudioSession.stopAudioSession().catch(() => undefined);
+      }
+    } else {
+      InCallManager.setForceSpeakerphoneOn(null);
+      InCallManager.stop();
+    }
     setIsMuted(false);
     userMutedRef.current = false;
   }, []);
@@ -413,7 +446,8 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
       if (attemptId !== attemptIdRef.current || manualStopRef.current) { localStream.getTracks().forEach((track) => track.stop()); return; }
       localStreamRef.current = localStream;
       debugLog('Connection stage', { code: 'microphone_ready' });
-      routeAudioToSpeaker();
+      await routeAudio();
+      if (attemptId !== attemptIdRef.current || manualStopRef.current) return;
 
       setStatus(reconnecting ? 'reconnecting' : 'creating_session');
       const requestController = new AbortController();
@@ -450,7 +484,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
         remoteAudioTrackRef.current = remoteTrack;
         remoteTrack.enabled = true;
         remoteTrack._setVolume(1);
-        routeAudioToSpeaker();
+        void routeAudio();
         resolveRemoteAudio?.();
       };
 
@@ -627,7 +661,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     cleanupTransport,
     languageOne,
     languageTwo,
-    routeAudioToSpeaker,
+    routeAudio,
     scheduleReconnect,
     setMicrophoneEnabled,
     updateTranslation,
