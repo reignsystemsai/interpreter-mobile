@@ -672,6 +672,21 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     await connect(false);
   }, [connect]);
 
+  // Drops a stuck connection and opens a fresh one with the same languages.
+  const reset = useCallback(() => {
+    if (startingRef.current || manualStopRef.current) return;
+    cleanupTransport();
+    reconnectAttemptsRef.current = 0;
+    setErrorMessage(null);
+    setDiagnostic(null);
+    setStatus('reconnecting');
+    // Gives the phone a moment to release the microphone before reopening it.
+    reconnectTimerRef.current = setTimeout(() => {
+      reconnectTimerRef.current = null;
+      if (!manualStopRef.current) void connectRef.current?.(true);
+    }, 400);
+  }, [cleanupTransport]);
+
   useEffect(() => {
     connectRef.current = connect;
   }, [connect]);
@@ -685,6 +700,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     isActive: !['idle', 'failed', 'stopping'].includes(status),
     isMuted,
     replayLastTranslation,
+    reset,
     start,
     status,
     stop,

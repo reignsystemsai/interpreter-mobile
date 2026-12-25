@@ -99,6 +99,10 @@ function MicrophoneIcon({ ending }: { ending: boolean }) {
   );
 }
 
+function ResetIcon() {
+  return <Svg height={23} viewBox="0 0 24 24" width={23}><Path d="M20 12a8 8 0 1 1-2.6-5.9M20 3.5v4.6h-4.6" fill="none" stroke={BLUE} strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} /></Svg>;
+}
+
 function ListeningOrb({ hearingSpeech, statusText, compact }: { hearingSpeech: boolean; statusText: string; compact: boolean }) {
   const pulse = useSharedValue(1);
 
@@ -133,7 +137,7 @@ export default function InterpreterScreen() {
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [phoneInitialTab, setPhoneInitialTab] = useState<PhoneTab>('connections');
 
-  const { errorMessage, isActive, start, status, stop } = useRealtimeInterpreter(languageOne, languageTwo);
+  const { errorMessage, isActive, reset, start, status, stop } = useRealtimeInterpreter(languageOne, languageTwo);
 
   useEffect(() => {
     recordAppReady();
@@ -155,6 +159,8 @@ export default function InterpreterScreen() {
   }, [isActive, status]);
 
   const conversationRunning = isActive || ['requesting_permission', 'creating_session', 'connecting', 'connected', 'reconnecting'].includes(status);
+
+  const canReset = ['detecting', 'listening', 'translating', 'speaking'].includes(status);
 
   const openLanguage = (side: LanguageSide) => {
     if (conversationRunning) return;
@@ -256,28 +262,42 @@ export default function InterpreterScreen() {
             />
           </View>
 
-          <Pressable
-            accessibilityLabel={conversationRunning ? 'End conversation' : 'Start conversation'}
-            accessibilityRole="button"
-            onPress={toggleConversation}
-            style={({ pressed }) => [styles.startButton, pressed && styles.pressed]}
-          >
-            <LinearGradient
-              colors={conversationRunning ? ['#334155', '#1F2937'] : ['#0A73FF', '#0848F4']}
-              end={{ x: 1, y: 0.5 }}
-              start={{ x: 0, y: 0.5 }}
-              style={styles.startGradient}
+          <View style={styles.actionRow}>
+            {conversationRunning ? (
+              <Pressable
+                accessibilityLabel="Reset listening"
+                accessibilityRole="button"
+                disabled={!canReset}
+                onPress={reset}
+                style={({ pressed }) => [styles.resetButton, !canReset && styles.disabled, pressed && styles.pressed]}
+              >
+                <ResetIcon />
+                <Text style={styles.resetText}>Reset</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityLabel={conversationRunning ? 'End conversation' : 'Start conversation'}
+              accessibilityRole="button"
+              onPress={toggleConversation}
+              style={({ pressed }) => [styles.startButton, pressed && styles.pressed]}
             >
-              <MicrophoneIcon ending={conversationRunning} />
-              <Text style={styles.startText}>
-                {conversationRunning
-                  ? 'End Conversation'
-                  : status === 'failed'
-                    ? 'Try Again'
-                    : 'Speak Now'}
-              </Text>
-            </LinearGradient>
-          </Pressable>
+              <LinearGradient
+                colors={conversationRunning ? ['#334155', '#1F2937'] : ['#0A73FF', '#0848F4']}
+                end={{ x: 1, y: 0.5 }}
+                start={{ x: 0, y: 0.5 }}
+                style={styles.startGradient}
+              >
+                <MicrophoneIcon ending={conversationRunning} />
+                <Text adjustsFontSizeToFit numberOfLines={1} style={styles.startText}>
+                  {conversationRunning
+                    ? 'End Conversation'
+                    : status === 'failed'
+                      ? 'Try Again'
+                      : 'Speak Now'}
+                </Text>
+              </LinearGradient>
+            </Pressable>
+          </View>
         </ScrollView>
       </SafeAreaView>
 
@@ -735,17 +755,33 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 32,
   },
-  startButton: {
+  actionRow: {
     alignSelf: 'center',
-    borderRadius: 32,
+    flexDirection: 'row',
+    gap: 10,
     marginTop: 'auto',
     maxWidth: UI_CONTROLS.layout.primaryAction.maxWidth,
+    width: UI_CONTROLS.layout.primaryAction.widthPercent,
+  },
+  resetButton: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#E2E8F2',
+    borderRadius: 32,
+    borderWidth: 1,
+    height: UI_CONTROLS.layout.primaryAction.height,
+    justifyContent: 'center',
+    width: 78,
+  },
+  resetText: { color: BLUE, fontSize: 12, fontWeight: '700', marginTop: 2 },
+  startButton: {
+    borderRadius: 32,
+    flex: 1,
     overflow: 'hidden',
     shadowColor: BLUE,
     shadowOffset: { height: 8, width: 0 },
     shadowOpacity: 0.22,
     shadowRadius: 16,
-    width: UI_CONTROLS.layout.primaryAction.widthPercent,
   },
   startGradient: {
     alignItems: 'center',
