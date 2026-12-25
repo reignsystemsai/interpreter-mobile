@@ -18,6 +18,17 @@ const WEBRTC_NEGOTIATION_TIMEOUT_MS = 20_000;
 const DATA_CHANNEL_TIMEOUT_MS = 20_000;
 const REMOTE_AUDIO_TRACK_TIMEOUT_MS = 12_000;
 const MAX_RECONNECT_ATTEMPTS = 3;
+const ECHO_GUARD_MS = 550;
+const LONG_TURN_MS = 30_000;
+const LONG_TURN_PAUSE_MS = 1_200;
+const NO_REPLY_TIMEOUT_MS = 15_000;
+
+// Generous upper bound on how long a translation takes to say out loud.
+function estimateSpeechMs(text: string) {
+  let total = 0;
+  for (const character of text) total += /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/u.test(character) ? 300 : 100;
+  return Math.max(2_500, total) + 2_500;
+}
 
 export type TranscriptTurn = {
   id: string;
@@ -231,6 +242,10 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
   const detectedUserLanguageRef = useRef<string | null>(null);
   const echoResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const iosAudioSessionRef = useRef(false);
+  const speakingWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const turnWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const outputStartedAtRef = useRef(0);
+  const responseFinishedRef = useRef(false);
   const outputAudioActiveRef = useRef(false);
   const userMutedRef = useRef(false);
   const replayingRef = useRef(false);
@@ -292,7 +307,55 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     if (microphoneTrack) microphoneTrack.enabled = enabled;
   }, []);
 
+  const clearSpeakingWatchdog = useCallback(() => {
+    if (speakingWatchdogRef.current) clearTimeout(speakingWatchdogRef.current);
+    speakingWatchdogRef.current = null;
+  }, []);
+
+  const clearTurnWatchdog = useCallback(() => {
+    if (turnWatchdogRef.current) clearTimeout(turnWatchdogRef.current);
+    turnWatchdogRef.current = null;
+  }, []);
+
+  const resumeListening = useCallback(() => {
+    clearSpeakingWatchdog();
+    outputAudioActiveRef.current = false;
+    replayingRef.current = false;
+    if (echoResumeTimerRef.current) clearTimeout(echoResumeTimerRef.current);
+    echoResumeTimerRef.current = setTimeout(() => {
+      echoResumeTimerRef.current = null;
+      setMicrophoneEnabled(!userMutedRef.current);
+      setStatus('listening');
+    }, ECHO_GUARD_MS);
+  }, [clearSpeakingWatchdog, setMicrophoneEnabled]);
+
+  // The "finished speaking" signal can arrive very late or never. Without this the
+  // microphone would stay off until the user pressed Reset.
+  const watchSpeaking = useCallback(() => {
+    clearSpeakingWatchdog();
+    const elapsed = Date.now() - outputStartedAtRef.current;
+    speakingWatchdogRef.current = setTimeout(
+      resumeListening,
+      Math.max(1_000, estimateSpeechMs(translationBufferRef.current) - elapsed),
+    );
+  }, [clearSpeakingWatchdog, resumeListening]);
+
+  // Constant noise can keep a turn open forever, so nothing gets translated. A short
+  // silence closes the turn and lets the words heard so far be translated.
+  const watchLongTurn = useCallback(() => {
+    clearTurnWatchdog();
+    turnWatchdogRef.current = setTimeout(() => {
+      setMicrophoneEnabled(false);
+      turnWatchdogRef.current = setTimeout(() => {
+        turnWatchdogRef.current = null;
+        if (!outputAudioActiveRef.current) setMicrophoneEnabled(!userMutedRef.current);
+      }, LONG_TURN_PAUSE_MS);
+    }, LONG_TURN_MS);
+  }, [clearTurnWatchdog, setMicrophoneEnabled]);
+
   const cleanupTransport = useCallback(() => {
+    clearSpeakingWatchdog();
+    clearTurnWatchdog();
     attemptIdRef.current += 1;
     requestAbortRef.current?.abort();
     requestAbortRef.current = null;
@@ -341,7 +404,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     }
     setIsMuted(false);
     userMutedRef.current = false;
-  }, []);
+  }, [clearSpeakingWatchdog, clearTurnWatchdog]);
 
   const stop = useCallback(() => {
     manualStopRef.current = true;
@@ -533,8 +596,15 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
 
           if (realtimeEvent.type === 'input_audio_buffer.speech_started') {
             setStatus('detecting');
+            watchLongTurn();
           } else if (realtimeEvent.type === 'input_audio_buffer.speech_stopped') {
             setStatus('translating');
+            clearTurnWatchdog();
+            if (!outputAudioActiveRef.current) setMicrophoneEnabled(!userMutedRef.current);
+            turnWatchdogRef.current = setTimeout(() => {
+              turnWatchdogRef.current = null;
+              if (!outputAudioActiveRef.current) scheduleReconnect('realtime_error');
+            }, NO_REPLY_TIMEOUT_MS);
           } else if (
             realtimeEvent.type === 'conversation.item.input_audio_transcription.completed'
           ) {
@@ -570,14 +640,21 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
               },
             ]);
           } else if (realtimeEvent.type === 'response.created') {
+            clearTurnWatchdog();
+            responseFinishedRef.current = false;
             translationBufferRef.current = '';
             setStatus('translating');
           } else if (
             realtimeEvent.type === 'output_audio_buffer.started' ||
             realtimeEvent.type === 'response.output_audio.delta'
           ) {
+            if (!outputAudioActiveRef.current) outputStartedAtRef.current = Date.now();
             outputAudioActiveRef.current = true;
+            clearTurnWatchdog();
+            if (echoResumeTimerRef.current) clearTimeout(echoResumeTimerRef.current);
+            echoResumeTimerRef.current = null;
             setMicrophoneEnabled(false);
+            if (responseFinishedRef.current) watchSpeaking();
             setStatus('speaking');
           } else if (realtimeEvent.type === 'response.output_audio_transcript.delta') {
             translationBufferRef.current = (
@@ -592,21 +669,19 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
             realtimeEvent.type === 'output_audio_buffer.stopped' ||
             realtimeEvent.type === 'output_audio_buffer.cleared'
           ) {
-            outputAudioActiveRef.current = false;
-            replayingRef.current = false;
-            if (echoResumeTimerRef.current) clearTimeout(echoResumeTimerRef.current);
-            echoResumeTimerRef.current = setTimeout(() => {
-              setMicrophoneEnabled(!userMutedRef.current);
-              echoResumeTimerRef.current = null;
-              setStatus('listening');
-            }, 550);
+            resumeListening();
           } else if (realtimeEvent.type === 'response.done') {
+            responseFinishedRef.current = true;
             if (
               realtimeEvent.response?.status === 'failed' ||
               realtimeEvent.response?.status === 'incomplete'
             ) {
               debugError('Realtime response failed', { code: 'realtime_error', detail: formatRealtimeResponseError(realtimeEvent) ? 'available' : 'missing' });
               scheduleReconnect('realtime_error');
+            } else if (outputAudioActiveRef.current) {
+              watchSpeaking();
+            } else if (!echoResumeTimerRef.current && !turnWatchdogRef.current) {
+              setStatus('listening');
             }
           } else if (realtimeEvent.type === 'error') {
             debugError('Realtime event failed', { code: 'realtime_error', detail: realtimeEvent.error?.message ? 'available' : 'missing' });
@@ -672,12 +747,16 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     }
   }, [
     cleanupTransport,
+    clearTurnWatchdog,
     languageOne,
     languageTwo,
+    resumeListening,
     routeAudio,
     scheduleReconnect,
     setMicrophoneEnabled,
     updateTranslation,
+    watchLongTurn,
+    watchSpeaking,
   ]);
 
   const start = useCallback(async () => {
