@@ -278,7 +278,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
   // Apple's voice processing forces that same switch, so it is off during a conversation.
   const routeAudio = useCallback(async () => {
     if (Platform.OS === 'ios') {
-      if (iosAudioSessionRef.current) return;
+      const alreadyActive = iosAudioSessionRef.current;
       iosAudioSessionRef.current = true;
       InCallManager.setKeepScreenOn(true);
       await AudioDeviceModule.setVoiceProcessingEnabled(false).catch(() => debugError('Audio route failed', { code: 'voice_processing' }));
@@ -288,7 +288,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
           audioCategoryOptions: ['allowBluetoothA2DP', 'defaultToSpeaker'],
           audioMode: 'default',
         });
-        if (!iosAudioSessionRef.current) return;
+        if (alreadyActive || !iosAudioSessionRef.current) return;
         await AudioSession.startAudioSession();
         // Clears a loudspeaker override left behind by an earlier call.
         await AudioSession.selectAudioOutput('default');
@@ -353,7 +353,9 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     }, LONG_TURN_MS);
   }, [clearTurnWatchdog, setMicrophoneEnabled]);
 
-  const cleanupTransport = useCallback(() => {
+  // keepAudio: Reset and reconnects hold on to the phone microphone. Handing audio back in
+  // between let the iPhone grab the headphone microphone again, which cannot hear the guest.
+  const cleanupTransport = useCallback((keepAudio = false) => {
     clearSpeakingWatchdog();
     clearTurnWatchdog();
     attemptIdRef.current += 1;
@@ -386,7 +388,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     outputAudioActiveRef.current = false;
     replayingRef.current = false;
     if (Platform.OS === 'ios') {
-      if (iosAudioSessionRef.current) {
+      if (iosAudioSessionRef.current && !keepAudio) {
         iosAudioSessionRef.current = false;
         InCallManager.setKeepScreenOn(false);
         void AudioSession.stopAudioSession().catch(() => undefined);
@@ -439,7 +441,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     reconnectAttemptsRef.current = nextAttempt;
     setErrorMessage(null);
     setStatus('reconnecting');
-    cleanupTransport();
+    cleanupTransport(true);
     reconnectTimerRef.current = setTimeout(() => {
       reconnectTimerRef.current = null;
       if (!manualStopRef.current) void connectRef.current?.(true);
@@ -560,7 +562,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
         remoteAudioTrackRef.current = remoteTrack;
         remoteTrack.enabled = true;
         remoteTrack._setVolume(1);
-        void routeAudio();
+        if (Platform.OS !== 'ios') void routeAudio();
         resolveRemoteAudio?.();
       };
 
@@ -734,7 +736,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
       if (attemptId !== attemptIdRef.current || manualStopRef.current) return;
       const code = diagnosticCode(error);
       debugError('Connection attempt failed', { code, phase: reconnecting ? 'reconnect' : 'initial' });
-      cleanupTransport();
+      cleanupTransport(reconnecting);
       setDiagnostic(code);
       if (reconnecting) scheduleReconnect(code);
       else {
@@ -767,7 +769,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
   // Drops a stuck connection and opens a fresh one with the same languages.
   const reset = useCallback(() => {
     if (startingRef.current || manualStopRef.current) return;
-    cleanupTransport();
+    cleanupTransport(true);
     reconnectAttemptsRef.current = 0;
     setErrorMessage(null);
     setDiagnostic(null);
