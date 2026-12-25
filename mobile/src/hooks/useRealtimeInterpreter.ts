@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
 import InCallManager from 'react-native-incall-manager';
 import {
+  AudioDeviceModule,
   mediaDevices,
   MediaStream,
   RTCPeerConnection,
@@ -256,25 +257,26 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     };
   }, []);
 
-  // iPhone: headphones (Bluetooth or wired) when connected, otherwise the loudspeaker.
-  // InCallManager is not used here because it switches Bluetooth off for the session.
+  // iPhone: sound goes to headphones when connected (loudspeaker otherwise), while the
+  // phone's own microphone listens so both people are heard. 'allowBluetooth' is left out
+  // on purpose: it switches to the headphone microphone, which only hears the wearer.
+  // Apple's voice processing forces that same switch, so it is off during a conversation.
   const routeAudio = useCallback(async () => {
     if (Platform.OS === 'ios') {
-      const firstRoute = !iosAudioSessionRef.current;
+      if (iosAudioSessionRef.current) return;
       iosAudioSessionRef.current = true;
+      InCallManager.setKeepScreenOn(true);
+      await AudioDeviceModule.setVoiceProcessingEnabled(false).catch(() => debugError('Audio route failed', { code: 'voice_processing' }));
       try {
-        await AudioSession.configureAudio({ ios: { defaultOutput: 'speaker' } });
         await AudioSession.setAppleAudioConfiguration({
           audioCategory: 'playAndRecord',
-          audioCategoryOptions: ['allowBluetooth', 'allowBluetoothA2DP', 'allowAirPlay', 'defaultToSpeaker'],
-          audioMode: 'videoChat',
+          audioCategoryOptions: ['allowBluetoothA2DP', 'defaultToSpeaker'],
+          audioMode: 'default',
         });
-        if (firstRoute && iosAudioSessionRef.current) {
-          InCallManager.setKeepScreenOn(true);
-          await AudioSession.startAudioSession();
-          // Clears a loudspeaker override left behind by an earlier call.
-          await AudioSession.selectAudioOutput('default');
-        }
+        if (!iosAudioSessionRef.current) return;
+        await AudioSession.startAudioSession();
+        // Clears a loudspeaker override left behind by an earlier call.
+        await AudioSession.selectAudioOutput('default');
       } catch {
         debugError('Audio route failed', { code: 'audio_route' });
       }
@@ -325,6 +327,13 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
         iosAudioSessionRef.current = false;
         InCallManager.setKeepScreenOn(false);
         void AudioSession.stopAudioSession().catch(() => undefined);
+        // Puts back the settings that regular and translator calls rely on.
+        void AudioDeviceModule.setVoiceProcessingEnabled(true).catch(() => undefined);
+        void AudioSession.setAppleAudioConfiguration({
+          audioCategory: 'playAndRecord',
+          audioCategoryOptions: ['allowAirPlay', 'allowBluetooth', 'allowBluetoothA2DP'],
+          audioMode: 'voiceChat',
+        }).catch(() => undefined);
       }
     } else {
       InCallManager.setForceSpeakerphoneOn(null);
@@ -438,6 +447,11 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
         }
       }
 
+      if (Platform.OS === 'ios') {
+        await routeAudio();
+        if (attemptId !== attemptIdRef.current || manualStopRef.current) return;
+      }
+
       const localStream = await waitFor<MediaStream>(
         mediaDevices.getUserMedia({ audio: { autoGainControl: true, echoCancellation: true, noiseSuppression: true }, video: false }) as Promise<MediaStream>,
         WEBRTC_NEGOTIATION_TIMEOUT_MS,
@@ -446,8 +460,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
       if (attemptId !== attemptIdRef.current || manualStopRef.current) { localStream.getTracks().forEach((track) => track.stop()); return; }
       localStreamRef.current = localStream;
       debugLog('Connection stage', { code: 'microphone_ready' });
-      await routeAudio();
-      if (attemptId !== attemptIdRef.current || manualStopRef.current) return;
+      if (Platform.OS !== 'ios') await routeAudio();
 
       setStatus(reconnecting ? 'reconnecting' : 'creating_session');
       const requestController = new AbortController();

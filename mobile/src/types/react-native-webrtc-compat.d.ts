@@ -2,6 +2,10 @@ declare module 'react-native-webrtc' {
   export type MediaStreamTrack = any;
   export const mediaDevices: any;
 
+  export const AudioDeviceModule: {
+    setVoiceProcessingEnabled(enabled: boolean): Promise<void>;
+  };
+
   export class MediaStream {
     constructor(tracks?: MediaStreamTrack[]);
     getAudioTracks(): MediaStreamTrack[];
