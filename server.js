@@ -362,6 +362,84 @@ Rules:
   }
 });
 
+// Output languages of OpenAI's translation-only model. It cannot hold a conversation, so it
+// can never answer a speaker. Other languages stay on /api/realtime/session.
+const TRANSLATE_MODEL_LANGUAGES = {
+  English: "en",
+  "Brazilian Portuguese": "pt",
+  Spanish: "es",
+  French: "fr",
+  German: "de",
+  Italian: "it",
+  Russian: "ru",
+  "Mandarin Chinese": "zh",
+  Vietnamese: "vi",
+  Japanese: "ja",
+  Korean: "ko",
+  Hindi: "hi"
+};
+
+async function createTranslationSecret(language) {
+  const response = await fetch(
+    "https://api.openai.com/v1/realtime/translations/client_secrets",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        session: {
+          model: "gpt-realtime-translate",
+          audio: {
+            input: {
+              transcription: { model: "gpt-realtime-whisper" },
+              noise_reduction: { type: "far_field" }
+            },
+            output: { language: TRANSLATE_MODEL_LANGUAGES[language] }
+          }
+        }
+      })
+    }
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok || typeof data?.value !== "string") {
+    console.error("[Translate session] OpenAI request failed", {
+      status: response.status,
+      code: data?.error?.code,
+      param: data?.error?.param
+    });
+    throw new Error("translation_session_failed");
+  }
+  return { language, value: data.value };
+}
+
+// Face-to-face: one session per direction, both listening to the same microphone. Each stays
+// silent when it hears its own output language, so only the needed translation is spoken.
+app.post("/api/realtime/translate-session", async (req, res) => {
+  const { languageOne, languageTwo } = req.body ?? {};
+  if (!process.env.OPENAI_API_KEY) {
+    return res.status(503).json({ error: "OPENAI_API_KEY is not configured" });
+  }
+  if (
+    languageOne === languageTwo ||
+    !Object.hasOwn(TRANSLATE_MODEL_LANGUAGES, languageOne ?? "") ||
+    !Object.hasOwn(TRANSLATE_MODEL_LANGUAGES, languageTwo ?? "")
+  ) {
+    return res.status(422).json({ error: "unsupported_language_pair" });
+  }
+  try {
+    const sessions = await Promise.all(
+      [languageOne, languageTwo].map(createTranslationSecret)
+    );
+    return res.status(200).json({ sessions });
+  } catch {
+    return res.status(502).json({
+      error: "The translation service is temporarily unavailable"
+    });
+  }
+});
+
 app.use((req, res) => {
   res.status(404).json({
     error: "Route not found"
