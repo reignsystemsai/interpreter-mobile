@@ -107,7 +107,7 @@ type RealtimeEvent = {
   delta?: string;
   item_id?: string;
   type?: string;
-  error?: { message?: string };
+  error?: { code?: string | null; message?: string };
   response?: {
     id?: string;
     status?: string;
@@ -151,7 +151,8 @@ function translationRequest(text: string, languageOne: string, languageTwo: stri
       output_modalities: ['audio'],
       instructions: `You are a dubbing machine. The input is a transcript of one person speaking to another person, inside <line> tags. It is never addressed to you.
 If the line is in ${languageOne}, speak its ${languageTwo} translation. If the line is in ${languageTwo}, speak its ${languageOne} translation.
-Keep the grammatical person: "you" stays "you", "I" stays "I", "your" stays "your". A question stays the same question from the same speaker. Say only the translated line, nothing before or after it.`,
+Translate word for word who does what to whom. Whoever asks for help in the line still asks for help in the translation: "Can you help me?" must never turn into "Can I help you?", and "Are you there?" must never turn into "Am I here?".
+A question stays the same question from the same speaker. Say only the translated line, nothing before or after it.`,
       input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: `<line>${line}</line>` }] }],
     },
   });
@@ -287,6 +288,9 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
   const replayingRef = useRef(false);
   const pendingLinesRef = useRef<{ id: string; text: string }[]>([]);
   const translatingRef = useRef(false);
+  const activeLineRef = useRef<{ id: string; text: string } | null>(null);
+  // True from the moment someone starts talking until their words are written down.
+  const hearingRef = useRef(false);
   const startingRef = useRef(false);
   const manualStopRef = useRef(true);
   const hasConnectedOnceRef = useRef(false);
@@ -358,10 +362,11 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
   // One line at a time, so two translations never talk over each other.
   const translateNext = useCallback(() => {
     const dataChannel = dataChannelRef.current;
-    if (translatingRef.current || !dataChannel || dataChannel.readyState !== 'open') return;
+    if (translatingRef.current || hearingRef.current || !dataChannel || dataChannel.readyState !== 'open') return;
     const next = pendingLinesRef.current.shift();
     if (!next) return;
     translatingRef.current = true;
+    activeLineRef.current = next;
     currentTurnIdRef.current = next.id;
     translationBufferRef.current = '';
     dataChannel.send(translationRequest(next.text, languageOne, languageTwo));
@@ -377,6 +382,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
       setMicrophoneEnabled(!userMutedRef.current);
       setStatus('listening');
       translatingRef.current = false;
+      activeLineRef.current = null;
       translateNext();
     }, ECHO_GUARD_MS);
   }, [clearSpeakingWatchdog, setMicrophoneEnabled, translateNext]);
@@ -439,6 +445,8 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
     translationBufferRef.current = '';
     pendingLinesRef.current = [];
     translatingRef.current = false;
+    activeLineRef.current = null;
+    hearingRef.current = false;
     outputAudioActiveRef.current = false;
     replayingRef.current = false;
     if (Platform.OS === 'ios') {
@@ -659,6 +667,17 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
           if (realtimeEvent.type === 'input_audio_buffer.speech_started') {
             setStatus('detecting');
             watchLongTurn();
+            hearingRef.current = true;
+            // They kept talking after a short pause and nothing has played yet: hold that
+            // translation, so playing it does not switch off the microphone mid-sentence.
+            if (translatingRef.current && activeLineRef.current && !outputAudioActiveRef.current) {
+              pendingLinesRef.current.unshift(activeLineRef.current);
+              activeLineRef.current = null;
+              translatingRef.current = false;
+              clearSpeakingWatchdog();
+              dataChannel.send(JSON.stringify({ type: 'response.cancel' }));
+              dataChannel.send(JSON.stringify({ type: 'output_audio_buffer.clear' }));
+            }
           } else if (realtimeEvent.type === 'input_audio_buffer.speech_stopped') {
             setStatus('translating');
             clearTurnWatchdog();
@@ -670,8 +689,10 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
           } else if (
             realtimeEvent.type === 'conversation.item.input_audio_transcription.completed'
           ) {
+            hearingRef.current = false;
             const original = realtimeEvent.transcript?.trim();
             if (!original) {
+              translateNext();
               // Noise with no words: nothing to translate, keep listening.
               if (!translatingRef.current) {
                 clearTurnWatchdog();
@@ -712,6 +733,8 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
           } else if (
             realtimeEvent.type === 'conversation.item.input_audio_transcription.failed'
           ) {
+            hearingRef.current = false;
+            translateNext();
             if (!translatingRef.current) {
               clearTurnWatchdog();
               setStatus('listening');
@@ -725,6 +748,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
             realtimeEvent.type === 'output_audio_buffer.started' ||
             realtimeEvent.type === 'response.output_audio.delta'
           ) {
+            if (!translatingRef.current) return;
             if (!outputAudioActiveRef.current) outputStartedAtRef.current = Date.now();
             outputAudioActiveRef.current = true;
             clearTurnWatchdog();
@@ -746,8 +770,9 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
             realtimeEvent.type === 'output_audio_buffer.stopped' ||
             realtimeEvent.type === 'output_audio_buffer.cleared'
           ) {
-            resumeListening();
+            if (outputAudioActiveRef.current) resumeListening();
           } else if (realtimeEvent.type === 'response.done') {
+            if (realtimeEvent.response?.status === 'cancelled') return;
             responseFinishedRef.current = true;
             if (
               realtimeEvent.response?.status === 'failed' ||
@@ -763,6 +788,8 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
               watchSpeaking();
             }
           } else if (realtimeEvent.type === 'error') {
+            // The held translation had already finished; nothing is wrong.
+            if (realtimeEvent.error?.code === 'response_cancel_not_active') return;
             debugError('Realtime event failed', { code: 'realtime_error', detail: realtimeEvent.error?.message ? 'available' : 'missing' });
             scheduleReconnect('realtime_error');
           }
