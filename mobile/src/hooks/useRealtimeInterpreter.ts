@@ -107,7 +107,8 @@ type RealtimeEvent = {
   delta?: string;
   item_id?: string;
   type?: string;
-  error?: { message?: string };
+  error?: { event_id?: string | null; message?: string };
+  item?: { id?: string };
   response?: {
     id?: string;
     status?: string;
@@ -120,6 +121,9 @@ type RemoteTrackEvent = {
   streams?: MediaStream[];
   track?: MediaStreamTrack | null;
 };
+
+// Marks our own cleanup requests, so a harmless failure never drops the conversation.
+const FORGET_EVENT_PREFIX = 'forget-turn-';
 
 function debugLog(...values: unknown[]) {
   if (__DEV__) console.log('[Interpreter.ai]', ...values);
@@ -585,6 +589,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
 
       const dataChannel = peerConnection.createDataChannel('oai-events');
       dataChannelRef.current = dataChannel;
+      const rememberedItemIds = new Set<string>();
       const channelOpened = new Promise<void>((resolve, reject) => {
         rejectChannelOpen = reject;
         dataChannel.onopen = () => resolve();
@@ -599,6 +604,21 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
           if (realtimeEvent.type === 'input_audio_buffer.speech_started') {
             setStatus('detecting');
             watchLongTurn();
+            // Translation only: forget earlier turns so the voice model has no conversation
+            // to join. The transcript on screen is kept separately.
+            rememberedItemIds.forEach((itemId) => {
+              dataChannel.send(JSON.stringify({
+                type: 'conversation.item.delete',
+                event_id: `${FORGET_EVENT_PREFIX}${itemId}`.slice(0, 512),
+                item_id: itemId,
+              }));
+            });
+            rememberedItemIds.clear();
+          } else if (
+            realtimeEvent.type === 'conversation.item.added' ||
+            realtimeEvent.type === 'conversation.item.created'
+          ) {
+            if (realtimeEvent.item?.id) rememberedItemIds.add(realtimeEvent.item.id);
           } else if (realtimeEvent.type === 'input_audio_buffer.speech_stopped') {
             setStatus('translating');
             clearTurnWatchdog();
@@ -686,6 +706,7 @@ export function useRealtimeInterpreter(languageOne: string, languageTwo: string)
               setStatus('listening');
             }
           } else if (realtimeEvent.type === 'error') {
+            if (realtimeEvent.error?.event_id?.startsWith(FORGET_EVENT_PREFIX)) return;
             debugError('Realtime event failed', { code: 'realtime_error', detail: realtimeEvent.error?.message ? 'available' : 'missing' });
             scheduleReconnect('realtime_error');
           }
