@@ -1115,7 +1115,7 @@ function HeluxWorkspace({ preferences, update }: {
     const turn = talkTurn.current;
     const sent = Date.now();
     const live = () => turn === talkTurn.current && !holdRef.current;
-    let question = 'text' in input ? input.text : '', order = '', view: 'show' | 'hide' | 'confirm' | undefined, showIt = false, wrap: ReturnType<typeof afterCall>, read: 'message' | 'all' | 'no' | undefined, ended: 'miss' | 'bye' | undefined, approved: Order | undefined, dropped = false, spoke = false, failed: Error | undefined;
+    let question = 'text' in input ? input.text : '', order = '', view: 'show' | 'hide' | 'confirm' | undefined, showIt = false, wrap: ReturnType<typeof afterCall>, read: 'message' | 'all' | 'no' | undefined, ended: 'miss' | 'bye' | undefined, approved: Order | undefined, sendNow: Order | undefined, dropped = false, spoke = false, failed: Error | undefined;
     let mouth: ReturnType<typeof voiceOutput.talk> | undefined;
     try {
       let here = await Promise.race([talkWhere.current ?? Promise.resolve(undefined), wait(600).then(() => undefined)]);
@@ -1156,7 +1156,7 @@ function HeluxWorkspace({ preferences, update }: {
           if (isStop(question) || GOODBYE.test(question)) { ended = 'bye'; return false; }
           if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
         } else if (line.t === 'ignored') { ended = 'miss'; debugLog('talk.ignored'); setPlaces(p => p ? { ...p, busy: false, live: undefined } : p); return false; // you were talking to someone else
-        } else if (line.t === 'order') { showOrder(line.order);
+        } else if (line.t === 'order') { if (line.order.go) sendNow = line.order; else showOrder(line.order);
         } else if (line.t === 'contacts') { next = { resume: line.resume, contacts: searchContacts(line.query), groups: (line.queries ?? [line.query]).map(searchContacts) };
         } else if (line.t === 'lists_changed') { void refreshLists();
         } else if (line.t === 'say') {
@@ -1200,6 +1200,8 @@ function HeluxWorkspace({ preferences, update }: {
     if (view === 'confirm') { await say(`I'll show it as it happens. Say yes and Daisy will call ${pendingOrder.current?.name ?? 'them'}.`); return 'more'; }
     if (order) { await askHelux(order); return 'more'; }
     await mouth?.end();
+    // "Send that to Daisy and have her call": he has heard the words and said go. "Stop" while he says so still calls it off.
+    if (sendNow) { if (!live()) return 'stop'; await carryOut(sendNow); return watchedRef.current && !watchedRef.current.endedAt ? 'bye' : 'more'; }
     if (failed && live()) {
       debugLog('brain.error', { message: failed.message });
       setPlaces(p => p ? { ...p, busy: false, live: undefined } : p);

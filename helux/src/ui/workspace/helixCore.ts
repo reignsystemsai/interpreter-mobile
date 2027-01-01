@@ -179,7 +179,7 @@ export async function askHelixWorld(question: string, state: unknown, location?:
 }
 
 /** One call, text or email he has prepared. Nothing goes out until Doug says yes. */
-export type Order = { kind: 'call' | 'connect' | 'text' | 'email' | 'list'; name: string; phone: string; email: string; message: string; list?: Plan };
+export type Order = { kind: 'call' | 'connect' | 'text' | 'email' | 'list'; name: string; phone: string; email: string; message: string; list?: Plan; /** He told Helix to send it, so it goes without another yes. */ go?: boolean };
 type Found = { name: string; group: string; phone: string }[];
 export type VoiceInput = { audio: string } | { text: string } | { resume: unknown; contacts: Found; groups: Found[] };
 type VoiceLine = { t: 'heard'; text: string } | { t: 'order'; order: Order } | { t: 'contacts'; query: string; queries?: string[]; resume: unknown } | { t: 'lists_changed' } | { t: 'say'; text: string; audio: string } | { t: 'error'; error: string }
@@ -200,7 +200,7 @@ export async function talkToHelux(input: VoiceInput, state: unknown, location: {
     const response = await streamingFetch(url + '/functions/v1/helux-voice', {
       method: 'POST', signal: hangUp.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ ...input, state, location, local_time, lists: true, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      body: JSON.stringify({ ...input, state, location, local_time, lists: true, scripts: true, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     });
     if (response.status === 401 || response.status === 403) throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
     if (!response.ok || !response.body) throw new Error('Check connection');

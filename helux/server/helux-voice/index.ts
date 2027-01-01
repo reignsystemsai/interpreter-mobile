@@ -6,6 +6,7 @@
 // Lists of calls and texts (now or at a set time) are prepared here too; helix-lists sends them after his yes.
 // Reply lines (one JSON per line): heard, say {text, audio}, contacts {query, queries, resume}, order {order}, lists_changed, done {speech, cards, state}, error.
 import { callWords, trapWords } from "./callWords.ts";
+import { aloud, quoted, saidSend, type Script } from "./callScript.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { isSleep } from "../../src/ui/voice/interrupt.ts";
@@ -30,8 +31,9 @@ const SYSTEM = [
   "mayNotBeForYou means Doug didn't say your name, and the microphone may have caught him talking to someone else, dictating to another app, or a TV. If it follows on from your conversation, or is plainly a question or order for you, answer normally. If it is someone else's conversation, talk ABOUT you to another person, small talk that doesn't connect, or him objecting that he wasn't talking to you, reply with exactly [skip] and nothing else, and use no tools. When it could go either way, reply [skip]: he can always say your name. Never use [skip] when mayNotBeForYou is absent.",
   "Your earlier answers in this conversation don't show the lookups behind them. When a question carries yourLastAnswerWasLookedUp, that answer came from the live records it names: it was real. Never apologize for not checking, never say you answered without checking, and never say you'll pull 'the real one'. If you need more, look it up and answer as one smooth reply. If he says stop, enough or thanks, answer with nothing more than 'Yes, sir.'",
   "'Pull up her profile', 'her record', 'the client's file', 'her lead information', 'brief me on her', 'what's her status' all mean client_file, for the person named or the one you were just discussing. Never say you only have part of it or ask which record he means. Brief him in this order, skipping what's empty: the step they're at; the key numbers (credit, income, home price, savings); what holds them back; what they have to do to move forward; the last contact and whether they're waiting on us; then your recommended next move. Three to six spoken sentences. For 'what's the status', just the step, what's in the way and the next move. If which_one comes back, ask which, by city. found 0 means look again with a different spelling before saying they're not there.",
-  "'What should Daisy say to her?', 'come up with a script', 'based on that, have Daisy call her': use what you know from client_file and write it yourself, then place_order kind call with the whole thing as message. It shows on his screen; he can approve it or tell you what to change, and then you prepare the complete new version. Write it the way a warm, sharp person talks on the phone, in this shape: one line on why she's calling that is specific to this client, [Pause for response.], one or two short questions or facts that move them to their next step, [If yes:] and [If no:] with what to say for each, and one clear ask to end on (a day and time for a call, finish one named step, or send one document). Under 220 words. She says goodbye by herself, so never tell her to end the call or hang up. Keep these words out of it, because her phone system takes them as orders: don't, do not, never, cancel, example, imagine, pretend, what if, instead of, how do, how can, how would. Start after the greeting: Daisy introduces herself. Write 'our team', 'we' or a person's name; never 'I' for Doug. Never include program names, the word script, phone numbers, web addresses, Social Security or birth date details, a promise of approval or a guaranteed amount; say 'for those who qualify' with any amount, and always write 'down payment / closing costs' with the slash. If he asks for ideas first, tell him the angle in two sentences, then offer to put the words on his screen.",
-  "Every time you prepare or change a Daisy call to a client, run client_file again first in the same turn: the phone number has to come from it. Look at agreed_to and do_not_call in client_file. If do_not_call is true, don't prepare it; say so. If ai_call is false or missing, tell him in one sentence that this client hasn't agreed to AI calls, and recommend that he or Bobby call (connect dials it from his phone) using the same words; put a Daisy call on his screen only if he still wants it after hearing that. Outside 8 a.m. to 9 p.m. Eastern, suggest setting it for the morning with prepare_list.",
+  "SCRIPTS FOR DAISY work in two steps, like two people talking. STEP 1: when he asks what Daisy should say, to come up with a script, or for ideas on a call, use write_script (after client_file when it's for a client). You don't need a phone number and he hasn't asked for a call yet. Your words are read to him out loud, then he either changes something or tells you to send it. For a change, use write_script again with the complete new version and put just the new wording in changed. STEP 2: when he says to send it, give it to Daisy, have her call and say that, or answers yes to your offer, use send_script with the person: the one you were discussing, or whoever he names now. His telling you to send it IS the approval; never ask him to repeat the script or confirm the wording. Use place_order kind call only when he dictates a one-off message himself. If he wants the script to go out later or to several people, use prepare_list with the same words. If he asks for both in one breath ('write something and have her call'), do step 1 first so he hears it.",
+  "How to write a script: the way a warm, sharp person talks on the phone, spoken by Daisy straight to that person. One line on why she's calling that is specific to them, [Pause for response.], one or two short questions or facts that move them to their next step, [If yes:] and [If no:] with what to say for each only when it matters, and one clear ask to end on. Aim for 60 to 110 words, because he listens to all of it. If the call is to Doug himself, speak to Doug as 'you'. Start after the greeting: Daisy introduces herself and says goodbye by herself, so never tell her to end the call or hang up. Keep these words out of it, because her phone system takes them as orders: don't, do not, never, cancel, example, imagine, pretend, what if, instead of, how do, how can, how would. Write 'our team', 'we' or a person's name; never 'I' for Doug. Never include program names, the word script, phone numbers, web addresses, Social Security or birth date details, a promise of approval or a guaranteed amount; say 'for those who qualify' with any amount, and always write 'down payment / closing costs' with the slash.",
+  "Before a place_order call to a client, run client_file in the same turn: the phone number has to come from it. Look at agreed_to and do_not_call. If do_not_call is true, don't prepare it; say so. If ai_call is false or missing, tell him in one sentence that this client hasn't agreed to AI calls, and recommend that he or Bobby call (connect dials it from his phone); prepare a Daisy call only if he still wants it after hearing that. Outside 8 a.m. to 9 p.m. Eastern, suggest setting it for the morning with prepare_list. send_script checks all of this by itself.",
   "Doug asks about programs while he is on the phone with a client, so be quick and exact. For an area or a program use programs and program_income_limits. For a client by name use client_matches: say if they're ready, which programs came back with amounts, and everything holding them back with the numbers. For someone not in the system, or a what-if, use program_match; ask only for what's missing out of zip or city, household size, income, home price and credit score. Give the best two or three first and offer the rest.",
   "Program facts come only from those lookups, never from memory. Funding: 'open' is open, 'limited' is running low, 'unknown' means funds have to be confirmed, 'paused' or 'closed' means it is not available now, so never offer it as an option; only mention when it may open. If last_checked is over a week old, say so. Everything is subject to funds, lender approval and change. Program names are for Doug: never put one in a call, text or email to a customer.",
   "Customers sometimes text private details. Never read out Social Security digits, birth dates, passwords or card numbers; just say they sent their details.",
@@ -117,6 +119,10 @@ const CONTACT = { name: "find_contact", description: "Search the contacts saved 
   input_schema: { type: "object", properties: { words: { type: "string", description: "A few key words, e.g. 'inspector fort lauderdale'" } }, required: ["words"] } };
 const ORDER = { name: "place_order", description: "Prepare one call, text or email for Doug to confirm. call = Daisy calls them and gives the message. connect = Doug's own phone dials them so he can talk. text = a text from his DPA number. email = Daisy drafts it.",
   input_schema: { type: "object", properties: { kind: { type: "string", enum: ["call", "connect", "text", "email"] }, name: { type: "string" }, phone: { type: "string", description: "From a lookup, or exactly as Doug said it" }, email: { type: "string" }, message: { type: "string", description: "What to say, with every detail and feeling Doug gave. For a call, Daisy speaks it about Doug, so write 'Doug says thank you for…' and 'he', never 'I', with no greeting and no introduction. For a text or email, write it as Doug himself." } }, required: ["kind", "name"] } };
+const WRITE = { name: "write_script", description: "Step 1. Save a script for Daisy and read it to Doug out loud. Nobody is called. Use it again with the complete new version whenever he wants a change.",
+  input_schema: { type: "object", properties: { who: { type: "string", description: "Who it's for, if known" }, words: { type: "string", description: "The complete script, spoken by Daisy to that person, with [Pause for response.] after each question" }, changed: { type: "string", description: "Only for a change: just the new wording, read back in place of the whole thing" } }, required: ["words"] } };
+const SEND = { name: "send_script", description: "Step 2. Give the saved script to Daisy and have her call this person with exactly those words, now. Only when Doug says to send it or have her call. For a client, name is enough; the number is found for you. For someone in his phone, use find_contact first.",
+  input_schema: { type: "object", properties: { name: { type: "string" }, phone: { type: "string", description: "Only from a lookup, or exactly as Doug said it" } }, required: ["name"] } };
 const LIST = { name: "prepare_list", description: "Prepare several calls and texts together, or any that go out later, for Doug to approve once. Nothing is saved or sent until he says yes.",
   input_schema: { type: "object", properties: { label: { type: "string", description: "Two or three words, e.g. 'Morning list'" }, when: { type: "string", description: "Local date and time in time_zone, YYYY-MM-DDTHH:MM, or 'now'" }, time_zone: { type: "string", description: "IANA name. America/New_York unless he said otherwise" }, replaces: { type: "string", description: "list_id of the saved list this one takes the place of" },
     items: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["call", "text"] }, name: { type: "string" }, phone: { type: "string", description: "From a lookup, or exactly as Doug said it" }, message: ORDER.input_schema.properties.message }, required: ["kind", "name", "phone", "message"] } } }, required: ["label", "when", "items"] } };
@@ -223,11 +229,11 @@ export function cut(text: string, first: boolean, end: boolean) {
 }
 /** Each step starts clean: private thinking is refused once the tool list changes, and the answers don't need it. */
 const plain = (messages: any[]) => messages.map(m => Array.isArray(m.content) ? { ...m, content: m.content.filter((b: any) => !/thinking$/.test(b?.type)) } : m);
-const claude = (key: string, model: string, messages: any[], tools: unknown[], stop: AbortSignal, last = false) => fetch("https://api.anthropic.com/v1/messages", {
+const claude = (key: string, model: string, messages: any[], tools: unknown[], stop: AbortSignal, last = false, extra = "") => fetch("https://api.anthropic.com/v1/messages", {
   method: "POST", signal: AbortSignal.any([stop, AbortSignal.timeout(60000)]),
   headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
   // The rules and table list never change, so they are cached: quicker and cheaper.
-  body: JSON.stringify({ model, max_tokens: 5000, stream: true, system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }], messages: plain(messages), tools, ...(model === BACKUP ? {} : { output_config: { effort: "low" } }), ...(last ? { tool_choice: { type: "none" } } : {}) }),
+  body: JSON.stringify({ model, max_tokens: 5000, stream: true, system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }, ...(extra ? [{ type: "text", text: extra }] : [])], messages: plain(messages), tools, ...(model === BACKUP ? {} : { output_config: { effort: "low" } }), ...(last ? { tool_choice: { type: "none" } } : {}) }),
 }).catch(() => null);
 
 let linkKey = "";
@@ -327,6 +333,8 @@ Deno.serve(async (req: Request) => {
           return { type: "tool_result", tool_use_id: id, content: JSON.stringify(Array.isArray(found) ? found.slice(0, 12) : []) }; })] });
 
         const looked: string[] = Array.isArray(resume?.looked) ? resume.looked.slice(0, 8).map((x: unknown) => clip(x, 90)) : [];
+        const saved = resume?.script ?? body.state?.script;
+        let script: Script | undefined = typeof saved?.words === "string" && saved.words ? { who: clip(saved.who, 80), words: clip(saved.words, 1700) } : undefined;
         let memo = resume ? clip(resume.memo, 400) : ""; // what he should remember that wasn't said out loud
         let model = FAST, all = "", spoken = 0, first = !resume, searches = 0, lookups = 0, reigned = false, trimmed = false, sawBusiness = !!resume?.sawBusiness;
         const talk = (end: boolean) => {
@@ -348,11 +356,12 @@ Deno.serve(async (req: Request) => {
         for (let round = 0; ; round++) {
           // Once customer records are in hand, web search is off for the rest of this answer, so nothing private can leave through it.
           const last = round >= 7;
-          const tools = [LOOKUP, FILE, MATCH, LIFE, CONTACT, ORDER, ...(body.lists ? [LIST, TRIM] : []), REIGN, ...(sawBusiness ? [] : [WEB])];
-          let r = await claude(key, model, messages, tools, stopper.signal, last);
+          const tools = [LOOKUP, FILE, MATCH, LIFE, CONTACT, ORDER, WRITE, ...(script ? [SEND] : []), ...(body.lists ? [LIST, TRIM] : []), REIGN, ...(sawBusiness ? [] : [WEB])];
+          const extra = script ? `The script you and Doug have ready for Daisy${script.who ? ` (for ${script.who})` : ""}, already read to him, waiting for him to say send it or change it: ${JSON.stringify(script.words)}` : "";
+          let r = await claude(key, model, messages, tools, stopper.signal, last, extra);
           if (r && !r.ok && (r.status === 400 || r.status === 404) && model !== BACKUP) {
             console.warn(JSON.stringify({ event: "helux_brain_fast_model_refused", status: r.status, body: (await r.text()).slice(0, 300) }));
-            model = BACKUP; r = await claude(key, model, messages, tools, stopper.signal, last);
+            model = BACKUP; r = await claude(key, model, messages, tools, stopper.signal, last, extra);
           }
           if (!r?.ok || !r.body) {
             console.warn(JSON.stringify({ event: "helux_brain_upstream", status: r?.status, body: r ? (await r.text()).slice(0, 300) : "no reply" }));
@@ -373,7 +382,7 @@ Deno.serve(async (req: Request) => {
               if (e.type === "content_block_start") {
                 blocks[e.index] = { ...e.content_block, json: "" };
                 if (e.content_block?.type === "server_tool_use") { working(); searches++; mark("search"); }
-                if (e.content_block?.type === "tool_use") { if (!["place_order", "prepare_list"].includes(e.content_block.name)) working(); mark("lookup"); }
+                if (e.content_block?.type === "tool_use") { if (!["place_order", "prepare_list", "write_script", "send_script"].includes(e.content_block.name)) working(); mark("lookup"); }
               }
               const b = blocks[e.index];
               if (e.type === "content_block_delta" && b) {
@@ -399,6 +408,45 @@ Deno.serve(async (req: Request) => {
           const known = JSON.stringify(messages).replace(/\D/g, "");
           messages.push({ role: "assistant", content });
 
+          const writing = uses.find(u => u.name === "write_script");
+          if (writing) {
+            const words = callWords(clip(writing.input?.words, 1700)), bad = trapWords(words), changed = aloud(clip(writing.input?.changed, 600));
+            if (!words || (bad.length && round < 6)) {
+              messages.push({ role: "user", content: uses.map(u => ({ type: "tool_result", tool_use_id: u.id, is_error: true, content: u !== writing ? "Do this one step at a time." : words ? reword(bad) : "Write the complete script." })) });
+              continue;
+            }
+            const who = clip(writing.input?.who, 80) || script?.who || "", again = !!script && !!changed;
+            script = { who, words };
+            const line = `${again ? "Changed. It now says: " + changed : `Here's what I have${who ? " for " + who : ""}. ${aloud(words)}`}${/[.!?]$/.test(again ? changed : aloud(words)) ? "" : "."} Should I send it to Daisy, or change anything?`;
+            for (let rest = line, start = true; rest.trim(); start = false) { const n = cut(rest, start, true); say(rest.slice(0, n)); rest = rest.slice(n); }
+            all += line; spoken = all.length;
+            console.info(JSON.stringify({ event: "helux_script", again, size: words.length }));
+            break;
+          }
+          const sending = uses.find(u => u.name === "send_script");
+          if (sending && script) {
+            const asked = question || (() => { try { return String(JSON.parse(input).question ?? ""); } catch { return ""; } })();
+            let name = clip(sending.input?.name, 80) || script.who, phone = clip(sending.input?.phone, 30);
+            const ten = phone.replace(/\D/g, "").slice(-10), seen = ten.length === 10 && known.includes(ten);
+            const { data: file } = await admin.rpc("helux_client_file", seen ? { p_name: "", p_phone: ten } : { p_name: name, p_phone: "" });
+            lookups++; sawBusiness = true;
+            const client = file?.found === 1 ? file : undefined;
+            if (!seen) phone = client ? clip(client.person?.phone, 30) : "";
+            if (client?.person?.name && !seen) name = clip(client.person.name, 80);
+            const digits = phone.replace(/\D/g, ""), last4 = digits.slice(-4).split("").join(" "), first = name.split(" ")[0];
+            const hour = Number(new Date().toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }));
+            const ask = !seen && file?.which_one ? `I have more than one ${name}: ${file.which_one.slice(0, 4).map((w: any) => `${w.name}${w.city ? " in " + w.city : ""}`).join(", ")}. Which one?`
+              : digits.length < 10 ? `What number should Daisy use for ${name}, sir?`
+              : client?.do_not_call ? `${name} is marked do not call, so I won't send Daisy. ` : "";
+            // Things he should know before a client's phone rings. He can still say yes.
+            const care = client && client.agreed_to?.ai_call !== true ? `${first} hasn't agreed to AI calls, so I'd have you or Bobby make this one.` : client && (hour < 8 || hour >= 21) ? `It's late for a client call.` : "";
+            const go = body.scripts === true && !ask && !care && saidSend(asked); // a phone that hasn't updated yet still asks for a yes
+            const line = ask || (go ? `Sending it to Daisy for ${name}, number ending ${last4}.` : `${care ? care + " " : ""}${care ? "Still want Daisy to call" : "Have Daisy call"} ${name} now, at the number ending ${last4}?`);
+            say(line); all += line; spoken = all.length;
+            if (!ask) send({ t: "order", order: { kind: "call", name, phone, email: "", message: quoted(script.words), ...(go ? { go: true } : {}) } });
+            console.info(JSON.stringify({ event: "helux_script_sent", go, asked: !!ask, care: !!care }));
+            break;
+          }
           const order = uses.some(u => u.name === "prepare_list") ? undefined : uses.find(u => u.name === "place_order");
           const traps = order && order.input?.kind === "call" ? trapWords(callWords(clip(order.input.message, 1800))) : [];
           if (order && traps.length && round < 6) {
@@ -489,7 +537,7 @@ Deno.serve(async (req: Request) => {
           if (asks.length) {
             await speaking;
             const queries = asks.map(a => clip(a.input?.words, 120));
-            send({ t: "contacts", query: queries[0], ...(body.lists ? { queries } : {}), resume: { messages, results, waiting: body.lists ? asks.map(a => a.id) : asks[0].id, input, sawBusiness, memo, looked } });
+            send({ t: "contacts", query: queries[0], ...(body.lists ? { queries } : {}), resume: { messages, results, waiting: body.lists ? asks.map(a => a.id) : asks[0].id, input, sawBusiness, memo, looked, script } });
             return;
           }
           messages.push({ role: "user", content: results });
@@ -503,7 +551,7 @@ Deno.serve(async (req: Request) => {
         const history = [...before, { role: "user", content: input },
           { role: "assistant", content: (speech || "Here's what I found, sir.") + (memo ? "\n" + memo : "") + (cards.length ? `\n${MARK}\n` + JSON.stringify(cards.map(c => ({ title: c.title, target: c.place }))) : "") }].slice(-10);
         // Cards can show while he is still talking.
-        send({ t: "done", speech, cards, state: { history, looked } });
+        send({ t: "done", speech, cards, state: { history, looked, script } });
         await speaking;
         mark("end");
         console.info(JSON.stringify({ event: "helux_brain_ok", model, searches, lookups, reigned, listed: memo.startsWith("(List"), trimmed, located: !!loc?.near, cards: cards.length, ms: marks }));
