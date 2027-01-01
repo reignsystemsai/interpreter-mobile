@@ -29,6 +29,7 @@ import { File, Paths } from 'expo-file-system';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { debugLog } from './voice/debugLog';
 import { useSelfUpdate, versionLine } from './workspace/selfUpdate';
+import { confirmOwner, LockScreen, ownerIsHere, useOwnerLock } from './workspace/ownerLock';
 import { callIsLive, greet, micFree, stayDown, speechGate, useTalkOver, useWakeName } from './voice/WakeName';
 import { isSleep, isStop } from './voice/interrupt';
 import { requireOptionalNativeModule } from 'expo';
@@ -1138,9 +1139,10 @@ function HeluxWorkspace({ preferences, update }: {
       let retried = false;
       for (let step = 0; next && step < 8; step++) {
       const asking: VoiceInput = next; next = undefined;
-      let complete = false;
-      await talkToHelux(asking, worldState.current, here, line => {
+      let complete = false, prove = false;
+      await talkToHelux(asking, worldState.current, here, ownerIsHere(), line => {
         if (!live()) return false;
+        if (line.t === 'verify') { prove = complete = true; return false; } // private: a look at the phone first
         if (line.t === 'heard') {
           question = line.text || question;
           if (!question || isEcho(question) || SCRAP.test(question)) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
@@ -1193,6 +1195,12 @@ function HeluxWorkspace({ preferences, update }: {
         } else { complete = true; failed = new Error(line.error); }
         return true;
       });
+      if (prove) {
+        setThinking(false); await mouth?.end().catch(() => undefined); mouth = undefined;
+        if (await confirmOwner('Helix needs to know it’s you')) { if (live()) { spoke = false; setThinking(true); next = { text: question }; } }
+        else { ended = 'bye'; if (live()) await say('I can only share that with Doug.'); }
+        continue;
+      }
       // The line dropped before he said anything: ask once more with the same words, instead of going silent on you.
       if (!complete && !next && !retried && !spoke && question && live() && !(order || ended || approved || dropped || view || wrap || read)) {
         retried = true; debugLog('talk.retry'); next = { text: question };
@@ -1382,9 +1390,10 @@ function HeluxWorkspace({ preferences, update }: {
     : callOpen || voiceOutput.speaking || recordingMemo ? null
     : dictating ? 'dictate' : speechMenu ? 'menu' : null, // always-on listening paused: hold the H to talk
     heard, () => setSpeechMenu(false));
+  const lock = useOwnerLock(Boolean(profile), callOpen || incoming, () => { talkTurn.current++; voiceOutput.stop(); endRef.current('locked'); setPane(null); closeFlow(); });
   // Say his name any time Helux is open and he isn't busy. "Voice commands" in Settings turns this off.
   busyTalking.current = thinking || voiceOutput.speaking; onScreen.current = !callOpen && !incoming;
-  talkFree.current = !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
+  talkFree.current = !lock.locked && !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
   // Talk over him: "Helix, stop", "Helix, that's enough", "Helix, as you were" and he goes silent on the spot.
   // The microphone opens while he is thinking, so his voice is the same loudness from his first word to his last.
   useTalkOver((thinking || voiceOutput.speaking || voiceOutput.preparing || talkedOver) && talkFree.current && preferences.voiceCommands && voiceGate === 'granted' && !holdTalk && Platform.OS === 'ios',
@@ -1748,6 +1757,7 @@ function HeluxWorkspace({ preferences, update }: {
         close();
       })}>Clear preferred name</Action> : null}
     </Sheet>}
+    {lock.shut && <LockScreen onUnlock={() => { void lock.unlock(); }} />}
   </View>;
 }
 

@@ -279,7 +279,8 @@ Deno.serve(async (req: Request) => {
     checked.set(jwt, Date.now() + 4 * 60000);
   }
   const body: any = await incoming;
-  if (body?.warm) return reply({ ok: true });
+  const lockOn = async () => { const { data } = await admin.from("helux_settings").select("value").eq("key", "face_id_lock").maybeSingle(); return data?.value !== "off"; };
+  if (body?.warm) return reply({ ok: true, lock: await lockOn() });
 
   const stopper = new AbortController();
   const encoder = new TextEncoder();
@@ -320,7 +321,9 @@ Deno.serve(async (req: Request) => {
         // "Helix, sleep", "I want you to go to sleep": the phone hears it as the plain command and goes quiet. No answer is made.
         if (!resume && isSleep(question)) { console.info(JSON.stringify({ event: "helux_sleep" })); send({ t: "heard", text: "go to sleep" }); return; }
         if (!resume) send({ t: "heard", text: heard });
-        const old = Array.isArray(body.state?.history) ? body.state.history.slice(-10) : [];
+        // A phone with the lock says whether Doug was just confirmed by Face ID. If not, nothing private is looked up, and nothing said earlier is repeated.
+        const stranger = body.lock === true && body.owner_here !== true && await lockOn();
+        const old = !stranger && Array.isArray(body.state?.history) ? body.state.history.slice(-10) : [];
         if (!question && !resume) {
           say("I didn't catch that, sir."); await speaking;
           send({ t: "done", speech: "I didn't catch that, sir.", cards: [], state: body.state ?? {} }); return;
@@ -337,7 +340,7 @@ Deno.serve(async (req: Request) => {
           return { type: "tool_result", tool_use_id: id, content: JSON.stringify(Array.isArray(found) ? found.slice(0, 12) : []) }; })] });
 
         const looked: string[] = Array.isArray(resume?.looked) ? resume.looked.slice(0, 8).map((x: unknown) => clip(x, 90)) : [];
-        const saved = resume?.script ?? body.state?.script;
+        const saved = stranger ? undefined : resume?.script ?? body.state?.script;
         let script: Script | undefined = typeof saved?.words === "string" && saved.words ? { who: clip(saved.who, 80), words: clip(saved.words, 1700) } : undefined;
         let memo = resume ? clip(resume.memo, 400) : ""; // what he should remember that wasn't said out loud
         let model = FAST, all = "", spoken = 0, first = !resume, searches = 0, lookups = 0, reigned = false, trimmed = false, sawBusiness = !!resume?.sawBusiness;
@@ -406,6 +409,7 @@ Deno.serve(async (req: Request) => {
           const content = blocks.filter(b => b && (b.type !== "text" || b.text)).map(({ json: _json, ...b }) => b);
           if (stop === "pause_turn") { messages.push({ role: "assistant", content }); continue; }
           if (!uses.length) break;
+          if (stranger) { console.info(JSON.stringify({ event: "helux_who_is_this" })); send({ t: "verify" }); return; } // the phone asks for Face ID, then asks again
           talk(true);
           if (all && !/\s$/.test(all)) { all += " "; spoken = all.length; }
           // A number must have come from a record, his contacts or his own words; never from the model's head.
