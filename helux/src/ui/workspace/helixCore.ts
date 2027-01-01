@@ -81,6 +81,22 @@ export async function submitLifeCode(code: string): Promise<{ ok: true } | { ok:
   } catch { return { ok: false, note: 'Check connection' }; }
 }
 
+/** Lifestyle 6 needs the 4-digit code again. */
+export class LifestyleLocked extends Error {}
+/** The training screen's entries and photos on Lifestyle 6. Each answer keeps the code's pass fresh while he's in it. */
+export async function fitnessCall<T = unknown>(body: Record<string, unknown>): Promise<T> {
+  const stop = new AbortController(), limit = setTimeout(() => stop.abort(), 30000);
+  try {
+    const token = await ownerAuth();
+    const response = await fetch(url + '/functions/v1/helux-fitness', { method: 'POST', signal: stop.signal, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ ...body, life_pass: lifePass || undefined }) });
+    const said = await response.json().catch(() => ({})) as { pass?: string; locked?: boolean };
+    if (said.pass) keepLifestyle(said.pass);
+    if (said.locked) throw new LifestyleLocked('code');
+    if (!response.ok) throw new Error('Check connection');
+    return said as T;
+  } finally { clearTimeout(limit); }
+}
+
 /** Is the Face ID lock switched on? undefined when the server can't be reached. */
 export async function lockSwitch(): Promise<boolean | undefined> {
   const stop = new AbortController(), limit = setTimeout(() => stop.abort(), 7000);
