@@ -470,7 +470,7 @@ function HeluxWorkspace({ preferences, update }: {
   const codeDone = useRef<((ok: boolean) => void) | undefined>(undefined);
   const [codePad, setCodePad] = useState(false);
   const endCode = (ok: boolean) => { setCodePad(false); const done = codeDone.current; codeDone.current = undefined; done?.(ok); };
-  const askCode = () => new Promise<boolean>(done => { codeDone.current?.(false); codeDone.current = done; setPane(null); closeFlow(); navigate('home'); setCodePad(true); });
+  const askCode = () => new Promise<boolean>(done => { codeDone.current?.(false); codeDone.current = done; setPane(null); closeFlow(); setTab('home'); setCodePad(true); });
   const micTries = useRef(0);
   const activateVoice = useCallback(async () => {
     // Always try the phone's own prompt first (Android reports "can't ask" before it has ever asked).
