@@ -183,7 +183,7 @@ export type Order = { kind: 'call' | 'connect' | 'text' | 'email' | 'list'; name
 type Found = { name: string; group: string; phone: string }[];
 export type VoiceInput = { audio: string } | { text: string } | { resume: unknown; contacts: Found; groups: Found[] };
 type VoiceLine = { t: 'heard'; text: string } | { t: 'order'; order: Order } | { t: 'contacts'; query: string; queries?: string[]; resume: unknown } | { t: 'lists_changed' } | { t: 'say'; text: string; audio: string } | { t: 'error'; error: string }
-  | { t: 'ignored' }
+  | { t: 'ignored' } | { t: 'verify' }
   | { t: 'done'; speech: string; cards: PlaceCard[]; state: unknown };
 
 /**
@@ -191,7 +191,7 @@ type VoiceLine = { t: 'heard'; text: string } | { t: 'order'; order: Order } | {
  * rest of the answer is still being worked out. Return false from `onLine` to hang up.
  */
 export async function talkToHelux(input: VoiceInput, state: unknown, location: { lat: number; lon: number; near?: string } | undefined,
-  onLine: (line: VoiceLine) => boolean): Promise<void> {
+  ownerHere: boolean, onLine: (line: VoiceLine) => boolean): Promise<void> {
   const token = await ownerAuth();
   const local_time = new Date().toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
   const hangUp = new AbortController();
@@ -200,7 +200,7 @@ export async function talkToHelux(input: VoiceInput, state: unknown, location: {
     const response = await streamingFetch(url + '/functions/v1/helux-voice', {
       method: 'POST', signal: hangUp.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ ...input, state, location, local_time, lists: true, scripts: true, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      body: JSON.stringify({ ...input, state, location, local_time, lists: true, scripts: true, lock: true, owner_here: ownerHere, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     });
     if (response.status === 401 || response.status === 403) throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
     if (!response.ok || !response.body) throw new Error('Check connection');
