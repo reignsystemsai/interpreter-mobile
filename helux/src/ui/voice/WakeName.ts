@@ -1,12 +1,13 @@
 import { requireOptionalNativeModule } from 'expo';
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
+import { setAudioModeAsync, setIsAudioActiveAsync } from 'expo-audio';
 import type { ExpoSpeechRecognitionModule as Speech } from 'expo-speech-recognition';
 import { debugLog } from './debugLog';
 import { overHim } from './interrupt';
 
 // The iPhone often writes his name a little differently.
-const NAME = /\b(?:(?:hey|hi|okay|ok|yo)\s+)?(?:helux|helix|he\s?lux|he\s?lix|felix|heelix|hellix|helics|heliks|hilux|hey\s?lux|hey\s?lix|hello\s?lux)\b[,.!?\s]*/gi;
+const NAME = /\b(?:(?:hey|hi|okay|ok|yo)\s+)?(?:helux|helix|helixs?|helex|healix|helicks|hilix|halix|he\s?licks|he\s?lux|he\s?lix|felix|heelix|hellix|helics|heliks|hilux|hey\s?lux|hey\s?lix|hello\s?lux)\b[,.!?\s]*/gi;
 
 /** The speech engine takes a moment to let go of the microphone. Whoever opens the mic next waits for that, or it opens deaf. */
 let letGo: Promise<void> = Promise.resolve();
@@ -22,6 +23,14 @@ function release(speech: typeof Speech) {
 
 // The iPhone refuses to play his voice while this app is still listening for his name, so his ears close before he speaks.
 let closeEars: (() => void) | undefined;
+
+/** The iPhone's sound can jam (after a call, another app, or a cut-off). Switch it off and on so he can hear and speak again. */
+export async function freshSound() {
+  try { await setIsAudioActiveAsync(false); } catch { /* already off */ }
+  await new Promise(resolve => setTimeout(resolve, 150));
+  try { await setIsAudioActiveAsync(true); } catch { /* the next try switches it on */ }
+  try { await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, interruptionMode: 'mixWithOthers' }); } catch { /* same */ }
+}
 export async function earsClosed() { closeEars?.(); await letGo; }
 
 /** What was said after his name, or undefined if his name wasn't said. */
@@ -41,7 +50,7 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
     if (!on || !requireOptionalNativeModule('ExpoSpeechRecognition')) return;
     const speech = (require('expo-speech-recognition') as { ExpoSpeechRecognitionModule: typeof Speech }).ExpoSpeechRecognitionModule;
     let closed = false, running = false, starting = false, failures = 0;
-    let heldUntil = 0;
+    let heldUntil = 0, jams = 0;
     let onPhone = false, lastSound = 0, lastLevel = 0, moving = 0;
     let settle: ReturnType<typeof setTimeout> | undefined, retry: ReturnType<typeof setTimeout> | undefined;
     try { onPhone = speech.supportsOnDeviceRecognition(); } catch { /* use regular recognition */ }
@@ -52,6 +61,7 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
       try {
         await micFree();
         if (Date.now() < heldUntil) return;
+        if (jams >= 2) { debugLog('wake.reset', { jams }); jams = 0; await freshSound(); if (closed || Date.now() < heldUntil) return; }
         if (!(await speech.getPermissionsAsync()).granted || closed || AppState.currentState !== 'active') return;
         running = true; lastSound = moving = Date.now();
         speech.start({
@@ -62,7 +72,7 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
         });
       } catch { running = false; failures++; again(); } finally { starting = false; }
     };
-    const again = () => { clearTimeout(retry); if (!closed) retry = setTimeout(() => { void start(); }, Math.min(400 + failures * 600, 5000)); };
+    const again = () => { clearTimeout(retry); if (!closed) retry = setTimeout(() => { void start(); }, Math.min(400 + failures * 400, 2000)); };
     const woke = (rest: string) => {
       if (closed) return;
       closed = true;
@@ -73,7 +83,7 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
     };
     const subscriptions = [
       speech.addListener('result', ({ isFinal, results }) => {
-        failures = 0;
+        failures = 0; jams = 0;
         const rest = afterName(results[0]?.transcript ?? '');
         if (rest === undefined || closed) return;
         // Give him a beat to finish the sentence: "Helix, what time is it?"
@@ -83,7 +93,8 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
       speech.addListener('error', ({ error, message }) => {
         if (closed || error === 'aborted' || error === 'no-speech' || error === 'speech-timeout') return;
         if (failures++ < 3) debugLog('wake.error', { error, message, onPhone });
-        if (onPhone) onPhone = false;
+        if (error === 'audio-capture') jams++; // the microphone, not his hearing: keep listening on the phone
+        else if (onPhone) onPhone = false;
       }),
       speech.addListener('end', () => { running = false; again(); }),
       speech.addListener('volumechange', ({ value }) => { lastSound = Date.now(); if (value !== lastLevel) { lastLevel = value; moving = lastSound; } }),
@@ -175,6 +186,13 @@ export function useTalkOver(on: boolean, saying: () => string, hush: () => void,
 /** Hears when you start and stop talking, from the microphone level (dB) sampled about every 80 ms. */
 export function speechGate() {
   let floor = -50, peak = -160, loud = 0, startedAt = 0, quietSince = 0;
+  // Talking goes up and down all the time. A fan, traffic or a crowd stays level, so a level stretch means you've stopped.
+  const recent: { at: number; level: number }[] = [];
+  const spread = (now: number, ms: number) => {
+    if (now - startedAt < ms) return undefined;
+    const part = recent.filter(r => r.at >= now - ms).map(r => r.level);
+    return { range: Math.max(...part) - Math.min(...part), top: Math.max(...part) };
+  };
   return (level: number, now: number): 'waiting' | 'talking' | 'finished' => {
     const bar = Math.min(-28, Math.max(-44, floor + 12));
     if (!startedAt) {
@@ -182,6 +200,9 @@ export function speechGate() {
       return startedAt ? 'talking' : 'waiting';
     }
     peak = Math.max(peak - 0.05, level);
+    recent.push({ at: now, level }); while (recent[0] && recent[0].at < now - 2600) recent.shift();
+    const short = spread(now, 1200), long = spread(now, 2500);
+    if ((short && short.range < 7 && short.top < peak - 8) || (long && long.range < 6)) return 'finished';
     if (level > Math.max(bar - 3, peak - 22)) { quietSince = 0; return 'talking'; }
     quietSince ||= now;
     return now - quietSince >= 800 ? 'finished' : 'talking';

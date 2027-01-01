@@ -434,17 +434,20 @@ function HeluxWorkspace({ preferences, update }: {
     })();
   };
   /** He heard his name. With a question after it he answers; with just the name he says "Yes, sir?" and listens. */
-  const yesSir = useRef<Uint8Array | undefined>(undefined);
-  // Kept on the phone, so "Yes, sir?" comes back the moment he hears his name.
-  const readyYesSir = async () => {
-    if (yesSir.current) return yesSir.current;
-    const kept = new File(Paths.document, 'helix-yes-sir-2.mp3');
-    if (kept.exists && kept.size > 500) return yesSir.current = await kept.bytes();
-    const audio = new Uint8Array(await (await fetchHeluxVoice('Yes, sir?')).arrayBuffer());
-    if (audio.length > 500) { yesSir.current = audio; try { if (!kept.exists) kept.create(); kept.write(audio); } catch { /* next time */ } }
+  const hellos = useRef<(Uint8Array | undefined)[]>([]);
+  const lastHello = useRef(0);
+  // Kept on the phone, so he answers the moment he hears his name. A different one each time.
+  const HELLOS = ['Yes, sir?', "I'm here.", 'Go ahead, sir.', "What's up?", "I'm listening."];
+  const hello = async (n: number) => {
+    const have = hellos.current[n];
+    if (have) return have;
+    const kept = new File(Paths.document, `helix-hello-3-${n}.mp3`);
+    if (kept.exists && kept.size > 500) return hellos.current[n] = await kept.bytes();
+    const audio = new Uint8Array(await (await fetchHeluxVoice(HELLOS[n]!)).arrayBuffer());
+    if (audio.length > 500) { hellos.current[n] = audio; try { if (!kept.exists) kept.create(); kept.write(audio); } catch { /* next time */ } }
     return audio;
   };
-  useEffect(() => { if (profile) void readyYesSir().catch(() => undefined); }, [profile]);
+  useEffect(() => { if (profile) void (async () => { for (let n = 0; n < HELLOS.length; n++) await hello(n).catch(() => undefined); })(); }, [profile]);
   const wakeUp = (rest: string) => {
     if (!talkFree.current || holdRef.current || handsFreeRef.current) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -455,9 +458,12 @@ function HeluxWorkspace({ preferences, update }: {
     void (async () => {
       if (/\w+\s+\w+/.test(rest)) { await askAloud({ text: rest }); return; }
       try {
-        const yes = await readyYesSir();
+        const ready = HELLOS.map((_, n) => n).filter(n => hellos.current[n] && n !== lastHello.current);
+        const n = ready.length ? ready[Math.floor(Math.random() * ready.length)]! : 0;
+        lastHello.current = n;
+        const yes = await hello(n);
         if (turn !== talkTurn.current) return;
-        const mouth = voiceOutput.talk(); saying.current = 'Yes, sir?'; mouth.add(yes); await mouth.end();
+        const mouth = voiceOutput.talk(); saying.current = HELLOS[n]!; mouth.add(yes); await mouth.end();
         quietSince.current = Date.now();
       } catch { /* the buzz already told you he's listening */ }
       if (turn === talkTurn.current) await listenOn();
@@ -1117,8 +1123,10 @@ function HeluxWorkspace({ preferences, update }: {
       let here = await Promise.race([talkWhere.current ?? Promise.resolve(undefined), wait(600).then(() => undefined)]);
       if (!here && (await Location.getForegroundPermissionsAsync()).status === 'undetermined') here = await where(); // asked once
       let next: VoiceInput | undefined = input;
+      let retried = false;
       for (let step = 0; next && step < 8; step++) {
       const asking: VoiceInput = next; next = undefined;
+      let complete = false;
       await talkToHelux(asking, worldState.current, here, line => {
         if (!live()) return false;
         if (line.t === 'heard') {
@@ -1158,6 +1166,7 @@ function HeluxWorkspace({ preferences, update }: {
           saying.current += ' ' + line.text;
           mouth!.add(Uint8Array.from(atob(line.audio), c => c.charCodeAt(0)));
         } else if (line.t === 'done') {
+          complete = true;
           worldState.current = line.state;
           // He remembers what's on the screen, so "which of these is best?" doesn't need another search.
           const last = (line.state as { history?: { role: string; content: string }[] } | undefined)?.history?.at(-1);
@@ -1167,9 +1176,13 @@ function HeluxWorkspace({ preferences, update }: {
             navigate('home');
             setPlaces(p => ({ question: p && !/^(?:find|show|search|look)/i.test(question) ? p.question : question, speech: line.speech, cards: line.cards }));
           } else setPlaces(p => p ? { ...p, busy: false, live: undefined, speech: line.speech } : p);
-        } else failed = new Error(line.error);
+        } else { complete = true; failed = new Error(line.error); }
         return true;
       });
+      // The line dropped before he said anything: ask once more with the same words, instead of going silent on you.
+      if (!complete && !next && !retried && !spoke && question && live() && !(order || ended || approved || dropped || view || wrap || read)) {
+        retried = true; debugLog('talk.retry'); next = { text: question };
+      }
       }
     } catch (problem) { if (!order && !ended && !approved && !dropped && !view && !wrap && !read) failed = problem instanceof Error ? problem : new Error(String(problem)); }
     if (!live()) return 'stop';
@@ -1182,7 +1195,7 @@ function HeluxWorkspace({ preferences, update }: {
       await say(read === 'no' || !w ? 'Very good, sir.' : read === 'all' ? conversation(w).replace(/\n/g, '. ').slice(0, 1800) : (w.outcome ?? callReport(w)).replace(/^Daisy's call with .*? is done, sir\. /, ''));
       return 'more';
     }
-    if (wrap) { if (wrap.notes && watchedRef.current?.endedAt) await say('One moment, sir.'); const line = await finishCall(wrap); if (live()) await say(line); return 'more'; }
+    if (wrap) { if (wrap.notes && watchedRef.current?.endedAt) await say('Let me write that up.'); const line = await finishCall(wrap); if (live()) await say(line); return 'more'; }
     if (view === 'show') { openTranscript(); return 'more'; }
     if (view === 'hide') { setShowCall(false); return 'more'; }
     if (view === 'confirm') { await say(`I'll show it as it happens. Say yes and Daisy will call ${pendingOrder.current?.name ?? 'them'}.`); return 'more'; }
