@@ -1,5 +1,6 @@
 // A client's money and uploaded papers, read straight from PREPHUB. SELECT and signed links only: nothing here can change a record.
 import Income from "./prephubIncome.mjs";
+import { bankIncome, credit, taxes } from "./underwrite.ts";
 
 // deno-lint-ignore-file no-explicit-any
 const round = (v: number | null) => v === null || !Number.isFinite(v) ? undefined : Math.round(v);
@@ -42,21 +43,34 @@ export function money(lead: any, book: any, report: any, taxYear: number) {
 
 /** Everything in the client's file that isn't in the contact record: money, and each uploaded paper with what it says. */
 export async function papers(admin: any, leadId: string) {
-  const [lead, book, docs, reports, reads] = await Promise.all([
+  const [lead, book, docs, reports, reads, deep] = await Promise.all([
     admin.from("prephub_leads").select("household_income,home_price").eq("id", leadId).maybeSingle(),
     admin.from("prephub_credit_workbooks").select("content").eq("lead_id", leadId).maybeSingle(),
     admin.from("prephub_documents").select("id,category,period_label,filename,saved_at").eq("lead_id", leadId).eq("state", "saved").order("saved_at", { ascending: false }).limit(80),
     admin.from("prephub_credit_reports").select("id,bureau,created_at").eq("lead_id", leadId).order("created_at", { ascending: false }).limit(6),
     admin.from("prephub_reads").select("document_id,source,facts,created_at").eq("lead_id", leadId).order("created_at", { ascending: false }),
+    admin.from("helux_paper_reads").select("document_id,kind,facts,tries").eq("lead_id", leadId),
   ]);
-  for (const r of [lead, book, docs, reports, reads]) if (r.error) throw new Error(r.error.message);
+  for (const r of [lead, book, docs, reports, reads, deep]) if (r.error) throw new Error(r.error.message);
   const said = new Map<string, any>((reads.data ?? []).map((r: any) => [r.document_id, r.facts])), day = (v: string) => v ? v.slice(0, 10) : undefined;
   const now = new Date(), taxYear = now.getFullYear() - (now.getMonth() < 3 ? 2 : 1);
   const facts = (id: string) => { const f = said.get(id); if (!f) return undefined; const { hash: _h, debts: _d, kind: _k, sure, ...rest } = f; return { ...rest, ...(sure ? {} : { hard_to_read: true }) }; };
   const files = [...(docs.data ?? []).map((d: any) => ({ id: d.id, what: PAPER[d.category] ?? d.category, label: d.period_label || d.filename, added: day(d.saved_at), says: facts(d.id) })),
     ...(reports.data ?? []).map((r: any) => ({ id: r.id, what: "Credit report", label: r.bureau, added: day(r.created_at), says: facts(r.id) }))];
   const report = (reads.data ?? []).find((r: any) => r.source === "report")?.facts;
-  return { ...money(lead.data, book.data?.content, report, taxYear), uploaded_documents: files.length ? files : "Nothing uploaded yet." };
+  const added = new Map<string, string>([...(docs.data ?? []).map((d: any) => [d.id, d.saved_at ?? ""]), ...(reports.data ?? []).map((d: any) => [d.id, d.created_at ?? ""])] as [string, string][]);
+  const got = (deep.data ?? []).filter((x: any) => x.facts && added.has(x.document_id)), of = (kind: string) => got.filter((x: any) => x.kind === kind).map((x: any) => ({ facts: x.facts, added: added.get(x.document_id)! }));
+  const deepIds = new Map<string, any>((deep.data ?? []).map((x: any) => [x.document_id, x])), wanted = [...(docs.data ?? []).filter((d: any) => d.category === "tax" || d.category === "bank"), ...(reports.data ?? [])];
+  const waiting = wanted.filter((d: any) => { const x = deepIds.get(d.id); return !x || (!x.facts && x.tries < 3); }).length, stuck = wanted.filter((d: any) => { const x = deepIds.get(d.id); return x && !x.facts && x.tries >= 3; }).map((d: any) => d.period_label || d.filename || d.bureau);
+  if (waiting) await admin.rpc("helux_papers_kick"); // reading starts now and is ready in about a minute
+  const m: any = money(lead.data, book.data?.content, report, taxYear), history = credit(of("credit")), self = (book.data?.content?.prephub2?.people ?? []).find((p: any) => p?.types?.self)?.self;
+  const share = (v: unknown, d: number) => { const x = num(v); return x === null ? d : Math.min(100, Math.max(0, x)); };
+  if (history) { delete m.past_due_or_collections;
+    const extra = Math.max(...history.map(h => h.fha_collections.adds_monthly)), d = m.debt_to_income;
+    if (extra && d?.monthly_income && d.with_house_payment_percent !== undefined) d.if_fha_counts_collections = { adds_monthly: extra, with_house_payment_percent: Math.round((d.monthly_debts + d.house_payment + extra) / d.monthly_income * 100) };
+  }
+  return { ...m, credit_history: history, tax_return_income: taxes(of("tax")), bank_statement_loan_income: bankIncome(of("bank"), share(self?.own, 100), share(self?.costs, 50)),
+    still_reading: waiting ? `${waiting} paper${waiting > 1 ? "s are" : " is"} being read right now; ready in about a minute. Say so if the answer depends on ${waiting > 1 ? "them" : "it"}.` : undefined, could_not_read: stuck.length ? stuck : undefined, uploaded_documents: files.length ? files : "Nothing uploaded yet." };
 }
 
 /** Opens one uploaded file and answers one question about it. The file itself stays out of the conversation. */
