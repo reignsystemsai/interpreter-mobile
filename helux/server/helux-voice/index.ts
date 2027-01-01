@@ -26,6 +26,9 @@ const SYSTEM = [
   "'Brief me' on the business: cover today's new leads by track, notable customer replies, calls and bookings, alerts that need him, and one recommendation, in about five short sentences. Skip routine alerts from Render Watch, Millie and Dot (Dot is switched off).",
   "'Did we miss any calls?': use missed_calls for the day, one line per person: who, when, and whether anyone called or texted them back. Check messages for a text from them around the same time. Then offer to have Daisy call them back; when he says so, use place_order with what they wrote or called about.",
   "'What went out / what came in today?': count calls, texts and emails separately from messages (outbound: answered, delivered, sent, opened and clicked went out; failed and canceled did not), then what came in, and who is waiting on an answer from messages and inbox.",
+  "'Pull up her profile', 'her record', 'the client's file', 'her lead information', 'brief me on her', 'what's her status' all mean client_file, for the person named or the one you were just discussing. Never say you only have part of it or ask which record he means. Brief him in this order, skipping what's empty: the step they're at; the key numbers (credit, income, home price, savings); what holds them back; what they have to do to move forward; the last contact and whether they're waiting on us; then your recommended next move. Three to six spoken sentences. For 'what's the status', just the step, what's in the way and the next move. If which_one comes back, ask which, by city. found 0 means look again with a different spelling before saying they're not there.",
+  "'What should Daisy say to her?', 'come up with a script', 'based on that, have Daisy call her': use what you know from client_file and write it yourself, then place_order kind call with the whole thing as message. It shows on his screen; he can approve it or tell you what to change, and then you prepare the complete new version. Write it the way a warm, sharp person talks on the phone, in this shape: one line on why she's calling that is specific to this client, [Pause for response.], one or two short questions or facts that move them to their next step, [If yes:] and [If no:] with what to say for each, and one clear ask to end on (a day and time for a call, finish one named step, or send one document). Under 220 words. Start after the greeting: Daisy introduces herself. Write 'our team', 'we' or a person's name; never 'I' for Doug. Never include program names, the word script, phone numbers, web addresses, Social Security or birth date details, a promise of approval or a guaranteed amount; say 'for those who qualify' with any amount, and always write 'down payment / closing costs' with the slash. If he asks for ideas first, tell him the angle in two sentences, then offer to put the words on his screen.",
+  "Every time you prepare or change a Daisy call to a client, run client_file again first in the same turn: the phone number has to come from it. Look at agreed_to and do_not_call in client_file. If do_not_call is true, don't prepare it; say so. If ai_call is false or missing, tell him in one sentence that this client hasn't agreed to AI calls, and recommend that he or Bobby call (connect dials it from his phone) using the same words; put a Daisy call on his screen only if he still wants it after hearing that. Outside 8 a.m. to 9 p.m. Eastern, suggest setting it for the morning with prepare_list.",
   "Doug asks about programs while he is on the phone with a client, so be quick and exact. For an area or a program use programs and program_income_limits. For a client by name use client_matches: say if they're ready, which programs came back with amounts, and everything holding them back with the numbers. For someone not in the system, or a what-if, use program_match; ask only for what's missing out of zip or city, household size, income, home price and credit score. Give the best two or three first and offer the rest.",
   "Program facts come only from those lookups, never from memory. Funding: 'open' is open, 'limited' is running low, 'unknown' means funds have to be confirmed, 'paused' or 'closed' means it is not available now, so never offer it as an option; only mention when it may open. If last_checked is over a week old, say so. Everything is subject to funds, lender approval and change. Program names are for Doug: never put one in a call, text or email to a customer.",
   "Customers sometimes text private details. Never read out Social Security digits, birth dates, passwords or card numbers; just say they sent their details.",
@@ -100,6 +103,12 @@ async function matchPrograms(admin: any, i: any): Promise<{ ok: boolean; text: s
   const stacking = (data?.stacks ?? []).filter((x: any) => x.status !== "NO").slice(0, 6).map((x: any) => ({ programs: x.programs, total: x.total, status: x.status, later: x.later, opens_on: x.opens_on }));
   return { ok: true, text: JSON.stringify({ ran_for: { zip, city: place ?? spot.city, county: spot.county }, fha: data?.fha_basics, programs, stacking }).slice(0, 24000) };
 }
+const FILE = { name: "client_file", description: "One client's whole file: contact details, step, readiness, what they still have to do, what holds them back, matched programs, calls, missed calls, texts, emails, notes, bookings, documents and what contact they agreed to. Use it for any named client: profile, record, file, lead information, brief, status, or what they need next.",
+  input_schema: { type: "object", properties: { name: { type: "string" }, phone: { type: "string", description: "If known from this conversation; surer than a name" } }, required: ["name"] } };
+/** A script for Daisy has pauses or branches in it; a plain message doesn't. */
+const isScript = (m: string) => /\[(?:pause|wait|if)\b/i.test(m) || m.length > 420;
+/** Words that would send her to a saved script or another number instead of reading this one. */
+const callWords = (m: string) => m.replace(/\b(?:script|sprint)s?\b/gi, "message").replace(/\+?\d[\d ().-]{8,}\d/g, "our number");
 const LIFE = { name: "lifestyle_lookup", description: "Read Doug's Lifestyle 6 as it is right now. Dates are YYYY-MM-DD; today is included. priorities = what is on his Today, Business and School lists plus every open task; money = bank cash, cards, bills, renewals, income, costs; school = courses, assignments, steps; projects = Life Projects; goals = vision and 30 day to 5 year plans; health; calendar = Airbnb stays and dates ahead; updates = the latest items from his email.",
   input_schema: { type: "object", properties: { areas: { type: "array", items: { type: "string", enum: ["priorities", "money", "school", "projects", "goals", "health", "calendar", "updates"] } } }, required: ["areas"] } };
 const CONTACT = { name: "find_contact", description: "Search the contacts saved in Doug's iPhone by name, trade, company or city. Returns name, group and phone.",
@@ -157,7 +166,7 @@ export function checkList(i: any, known: string, now = Date.now()) {
   const raw = Array.isArray(i?.items) ? i.items : [];
   if (!raw.length || raw.length > 25) problems.push("A list holds 1 to 25 calls and texts.");
   const items = raw.slice(0, 25).map((x: any) => {
-    const kind = x?.kind === "text" ? "text" : "call", name = clip(x?.name, 80) || "them", message = clip(x?.message, 900), d = clip(x?.phone, 30).replace(/\D/g, "");
+    const kind = x?.kind === "text" ? "text" : "call", name = clip(x?.name, 80) || "them", message = kind === "call" ? callWords(clip(x?.message, 1800)) : clip(x?.message, 900), d = clip(x?.phone, 30).replace(/\D/g, "");
     const phone = d.length === 10 ? "+1" + d : d.length === 11 && d[0] === "1" ? "+" + d : clip(x?.phone, 30).startsWith("+") && d.length >= 8 && d.length <= 15 && d[0] !== "1" ? "+" + d : "";
     if (!phone || !known.includes(d.slice(-10))) problems.push(`No confirmed number for ${name}. Look them up or ask Doug.`);
     else if (kind === "text" && !/^\+1\d{10}$/.test(phone)) problems.push(`Texts only go to US numbers; ${name} would need a call.`);
@@ -332,7 +341,7 @@ Deno.serve(async (req: Request) => {
         for (let round = 0; ; round++) {
           // Once customer records are in hand, web search is off for the rest of this answer, so nothing private can leave through it.
           const last = round >= 7;
-          const tools = [LOOKUP, MATCH, LIFE, CONTACT, ORDER, ...(body.lists ? [LIST, TRIM] : []), REIGN, ...(sawBusiness ? [] : [WEB])];
+          const tools = [LOOKUP, FILE, MATCH, LIFE, CONTACT, ORDER, ...(body.lists ? [LIST, TRIM] : []), REIGN, ...(sawBusiness ? [] : [WEB])];
           let r = await claude(key, model, messages, tools, stopper.signal, last);
           if (r && !r.ok && (r.status === 400 || r.status === 404) && model !== BACKUP) {
             console.warn(JSON.stringify({ event: "helux_brain_fast_model_refused", status: r.status, body: (await r.text()).slice(0, 300) }));
@@ -385,21 +394,22 @@ Deno.serve(async (req: Request) => {
           const order = uses.some(u => u.name === "prepare_list") ? undefined : uses.find(u => u.name === "place_order");
           if (order) {
             const o = order.input ?? {};
-            const kind = clip(o.kind, 10), name = clip(o.name, 80), phone = clip(o.phone, 30), email = clip(o.email, 120), message = clip(o.message, 900);
+            const kind = clip(o.kind, 10), name = clip(o.name, 80), phone = clip(o.phone, 30), email = clip(o.email, 120), message = kind === "call" ? callWords(clip(o.message, 1800)) : clip(o.message, 900), script = kind === "call" && isScript(message);
             const digits = phone.replace(/\D/g, "");
             const missing = kind !== "email" && (digits.length < 10 || !known.includes(digits.slice(-10))) ? `What number should I use for ${name || "them"}, sir?`
               : kind !== "connect" && !message ? `What would you like me to tell ${name || "them"}, sir?` : "";
             // Written here, not by the model, so what he hears is exactly what will go out.
             const last4 = phone.replace(/\D/g, "").slice(-4).split("").join(" ");
-            const intro = kind === "call" ? `Daisy will call ${name}, number ending ${last4}, ${message.length > 140 ? "and give them your message. It's on your screen." : "and say:"}` : kind === "text" ? `Text to ${name}, number ending ${last4}:` : "";
+            const intro = script ? `The words for ${name} are on your screen.` : kind === "call" ? `Daisy will call ${name}, number ending ${last4}, ${message.length > 140 ? "and give them your message. It's on your screen." : "and say:"}` : kind === "text" ? `Text to ${name}, number ending ${last4}:` : "";
             const line = missing || (kind === "connect" ? `I'll dial ${name}, number ending ${last4}. Go ahead?`
+              : script ? `The words for ${name} are on your screen. Want Daisy to call now, at the number ending ${last4}, or should I change anything?`
               : kind === "call" ? `Daisy will call ${name}, number ending ${last4}, ${message.length > 140 ? "and give them your message. It's on your screen." : "and say: " + message} Go ahead?`
               : kind === "text" ? `Text to ${name}, number ending ${last4}: ${message} Send it?`
               : `Daisy will draft an email to ${name}: ${message} Go ahead?`);
             // Spoken in pieces so he starts right away; the words are exactly the same.
             if (!missing && intro) { say(intro); say(line.slice(intro.length)); } else say(line);
             all += line; spoken = all.length;
-            if (!missing) send({ t: "order", order: { kind, name, phone, email, message } });
+            if (!missing) { send({ t: "order", order: { kind, name, phone, email, message } }); if (script) memo = `(Call words shown to Doug for ${name}, waiting for his yes: ${JSON.stringify(message)})`; }
             break;
           }
           const results: any[] = []; const asks: any[] = [];
@@ -437,6 +447,12 @@ Deno.serve(async (req: Request) => {
                 p_request: `Helix, Reign (cody) ${u.input.kind === "change" ? "CODE" : "RESEARCH"} job, REPO: reignsystemsai/${repo}. ${job} Doug said: "${clip(question, 200)}". ${u.input.kind === "change" ? "Open a PR for Doug's approval; do not merge or change anything live." : "Report what you find; change nothing."}` });
               reigned = !error;
               results.push({ type: "tool_result", tool_use_id: u.id, is_error: !!error, content: error ? "It could not be handed over: " + String(error.message).slice(0, 200) : "Handed to Reign. Job " + data?.id });
+              return;
+            }
+            if (u.name === "client_file") {
+              lookups++; sawBusiness = true;
+              const { data, error } = await admin.rpc("helux_client_file", { p_name: clip(u.input?.name, 80), p_phone: clip(u.input?.phone, 30) });
+              results.push({ type: "tool_result", tool_use_id: u.id, is_error: !!error, content: error ? String(error.message).slice(0, 300) : JSON.stringify(data).slice(0, 24000) });
               return;
             }
             if (u.name === "program_match") {
