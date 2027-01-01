@@ -274,7 +274,13 @@ Deno.serve(async (req: Request) => {
           form.append("language", "en");
           form.append("prompt", "Doug is talking to his assistant Helux. Names: Helux, Daisy, PREPHUB, DPA, LeadLeve, MortgageLeve, RealtorLeve, Bobby, Truview, Waypoint, Goosehead, Kin.");
           const t = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { authorization: "Bearer " + oa }, body: form, signal: AbortSignal.timeout(30000) }).catch(() => null);
-          if (!t?.ok) throw new Error("I couldn't hear that clearly.");
+          if (!t?.ok) {
+            // Say what is really wrong: an empty OpenAI account used to look like a bad microphone.
+            const why = t ? (await t.text().catch(() => "")).slice(0, 400) : "no reply";
+            console.warn(JSON.stringify({ event: "helux_hearing_refused", status: t?.status, why: why.slice(0, 200) }));
+            throw new Error(t && /insufficient_quota|credit|billing|quota/i.test(why) ? "OpenAI is out of credit, so I can't hear or speak. Add credit in OpenAI Billing."
+              : t?.status === 401 ? "OpenAI refused my key, so I can't hear you." : "I couldn't hear that clearly.");
+          }
           heard = clip((await t.json()).text, 4000); // a whole list of calls can be one long breath
           mark("heard");
         }
