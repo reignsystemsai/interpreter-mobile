@@ -2,7 +2,8 @@ import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-aud
 import { randomUUID } from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
 import { useEffect, useRef, useState } from 'react';
-import { earsClosed } from '../voice/WakeName';
+import { earsClosed, freshSound } from '../voice/WakeName';
+import { debugLog } from '../voice/debugLog';
 import { fetchHeluxVoice } from './helixCore';
 
 /** A phone call, Siri or another app can hold the iPhone's sound for a moment. Wait for it instead of failing. */
@@ -47,7 +48,7 @@ export function useHeluxVoiceOutput() {
     current.current = { player, file };
     let lastSample = 0;
     if (player.isAudioSamplingSupported) {
-      player.setAudioSamplingEnabled(true);
+      try { player.setAudioSamplingEnabled(true); } catch { /* only moves the rings */ }
       player.addListener('audioSampleUpdate', ({ channels }) => {
         if (ticket !== sequence.current || Date.now() - lastSample < 40) return;
         lastSample = Date.now();
@@ -62,7 +63,14 @@ export function useHeluxVoiceOutput() {
     });
     const done = new Promise<void>(resolve => { finished.current = resolve; });
     player.volume = 1;
-    player.play();
+    try { player.play(); }
+    catch (problem) {
+      // His voice used to die here in the middle of an answer. Clear the jam and carry on with the same words.
+      debugLog('voice.jam', { message: String(problem).slice(0, 120) });
+      await freshSound();
+      if (ticket !== sequence.current) return;
+      try { player.play(); } catch { dispose(); return; }
+    }
     await done;
   }
 
