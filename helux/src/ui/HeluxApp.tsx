@@ -65,6 +65,8 @@ import { CALL_DOCK, CallGlass, CallTab } from './voice/CallGlass';
 import { CodePad } from './voice/CodePad';
 import { closesLifestyle, doneReply } from './voice/lifeAsk';
 import { ListGlass, ListTab } from './voice/ListGlass';
+import { asksFitness, type FitnessView } from './fitness/asks';
+import { TrainingScreen } from './fitness/TrainingScreen';
 import { inList, savedLine, type ListView, type Plan, type SentList } from './voice/callList';
 import { afterCall, asksToEnd, asksToHide, asksToRead, conversation, offer, asksToSee, follow, isOver, report as callReport, spoke, withoutTranscript, type Watched } from './voice/callWatch';
 
@@ -307,7 +309,10 @@ function HeluxWorkspace({ preferences, update }: {
   // Every way back in needs the code again.
   const lifeAt = useRef(0), lifeAsk = useRef(false), lifeKept = useRef(false), lifeBefore = useRef(false);
   const codeLine = () => lifeBefore.current ? 'We’re going back into Lifestyle 6, sir. Please provide your code.' : 'Please enter your 4-digit code.';
-  const shutLife = (why: string) => { lifeAsk.current = false; if (lifestyleUnlocked()) debugLog('life.closed', { why }); closeLifestyle(); };
+  // His training screen. While it's up he is still in Lifestyle 6, so a side question doesn't close it; closing it, or leaving Helux, does.
+  const [training, setTrainingView] = useState<{ view: FitnessView; turn: number } | null>(null), trainingRef = useRef<typeof training>(null), trainingLine = useRef<((line: string) => void) | undefined>(undefined);
+  const setTraining = (next: typeof training) => { trainingRef.current = next; setTrainingView(next); if (!next) { trainingLine.current?.(''); trainingLine.current = undefined; } };
+  const shutLife = (why: string) => { if (trainingRef.current) { if (why === 'another subject' || why === 'quiet' || why === 'left open' || why === 'bye' || why === 'no answer') return; setTraining(null); } lifeAsk.current = false; if (lifestyleUnlocked()) debugLog('life.closed', { why }); closeLifestyle(); };
   const lifeStale = () => lifestyleUnlocked() && Date.now() - lifeAt.current > 60000;
   const endConversation = (why: string) => {
     if (lifeAsk.current) shutLife('no answer'); // he asked and heard nothing back: closed is the safe side
@@ -488,6 +493,20 @@ function HeluxWorkspace({ preferences, update }: {
   const [codePad, setCodePad] = useState(false);
   const endCode = (ok: boolean) => { setCodePad(false); if (ok) { lifeAt.current = Date.now(); lifeKept.current = false; lifeBefore.current = true; } const done = codeDone.current; codeDone.current = undefined; done?.(ok); };
   const askCode = () => new Promise<boolean>(done => { codeDone.current?.(false); codeDone.current = done; setPane(null); closeFlow(); setTab('home'); setCodePad(true); });
+  /** Opens a training screen, with the code first when it's needed, and hands back the line to say with it. */
+  const openTraining = async (view: FitnessView): Promise<string | undefined> => {
+    if (!lifestyleOpen()) {
+      const line6 = codeLine(), right = askCode(); void say(line6);
+      const ok = await right; voiceOutput.stop();
+      if (!ok) return undefined;
+    }
+    lifeAt.current = Date.now(); lifeKept.current = false; lifeBefore.current = true;
+    setPane(null); setPlaces(null); setShowCall(false); if (flowRef.current) closeFlow(); setTab('home');
+    trainingLine.current?.('');
+    const line = new Promise<string>(done => { trainingLine.current = done; });
+    setTraining({ view, turn: Date.now() }); debugLog('training.open', { view });
+    return Promise.race([line, wait(8000).then(() => '')]);
+  };
   const micTries = useRef(0);
   const activateVoice = useCallback(async () => {
     // Always try the phone's own prompt first (Android reports "can't ask" before it has ever asked).
@@ -1166,7 +1185,7 @@ function HeluxWorkspace({ preferences, update }: {
     const turn = talkTurn.current;
     const sent = Date.now();
     const live = () => turn === talkTurn.current && !holdRef.current;
-    let question = 'text' in input ? input.text : '', order = '', life: 'yes' | 'no' | undefined, view: 'show' | 'hide' | 'confirm' | 'end' | undefined, showIt = false, wrap: ReturnType<typeof afterCall>, read: 'message' | 'all' | 'no' | undefined, ended: 'miss' | 'bye' | undefined, approved: Order | undefined, sendNow: Order | undefined, dropped = false, spoke = false, failed: Error | undefined;
+    let question = 'text' in input ? input.text : '', order = '', life: 'yes' | 'no' | undefined, view: 'show' | 'hide' | 'confirm' | 'end' | undefined, showIt = false, wrap: ReturnType<typeof afterCall>, read: 'message' | 'all' | 'no' | undefined, ended: 'miss' | 'bye' | undefined, approved: Order | undefined, sendNow: Order | undefined, fit: ReturnType<typeof asksFitness>, dropped = false, spoke = false, failed: Error | undefined;
     let mouth: ReturnType<typeof voiceOutput.talk> | undefined;
     try {
       let here = await Promise.race([talkWhere.current ?? Promise.resolve(undefined), wait(600).then(() => undefined)]);
@@ -1191,6 +1210,7 @@ function HeluxWorkspace({ preferences, update }: {
             // He went on to something else: if the answer isn't about Lifestyle 6, it closes below.
           }
           if (isSleep(question)) { dropOrder(); ended = 'bye'; return false; } // he goes quiet on the spot: no goodbye, nothing sent
+          if (!pendingOrder.current && (fit = asksFitness(question, !!trainingRef.current))) return false; // his own training: this phone opens it
           // "Yes" to what he just read back sends it; "no" drops it; anything else is a change, so he works it out again.
           const waitingOrder = takeOrder();
           if (!waitingOrder) dropOrder();
@@ -1257,15 +1277,17 @@ function HeluxWorkspace({ preferences, update }: {
         continue;
       }
       // The line dropped before he said anything: ask once more with the same words, instead of going silent on you.
-      if (!complete && !next && !retried && !spoke && question && live() && !(order || life || ended || approved || dropped || view || wrap || read)) {
+      if (!complete && !next && !retried && !spoke && question && live() && !(order || life || fit || ended || approved || dropped || view || wrap || read)) {
         retried = true; debugLog('talk.retry'); next = { text: question };
       }
       }
-    } catch (problem) { if (!order && !life && !ended && !approved && !dropped && !view && !wrap && !read) failed = problem instanceof Error ? problem : new Error(String(problem)); }
+    } catch (problem) { if (!order && !life && !fit && !ended && !approved && !dropped && !view && !wrap && !read) failed = problem instanceof Error ? problem : new Error(String(problem)); }
     if (!live()) return 'stop';
     if (ended) return ended;
     if (life === 'yes') { shutLife('he said so'); await say('Lifestyle 6 is closed, sir.'); return 'more'; }
     if (life === 'no') { lifeAt.current = Date.now(); lifeKept.current = true; await say('Very good, sir.'); return 'more'; } // one more minute; if it stays quiet it closes without asking again
+    if (fit === 'close') { const open = !!trainingRef.current; shutLife('closed training'); await say(open ? 'Closed, sir.' : 'Your training isn’t open, sir.'); return 'more'; }
+    if (fit) { const line = await openTraining(fit); if (line === undefined) return 'bye'; if (live() && line) await say(line); return 'more'; }
     if (dropped) { await say('Okay, I won’t.'); return 'more'; }
     // While Daisy is on the phone he answers only to his name, so he doesn't mistake the call in the room for you.
     if (approved) { await carryOut(approved); return watchedRef.current && !watchedRef.current.endedAt ? 'bye' : 'more'; }
@@ -1468,7 +1490,7 @@ function HeluxWorkspace({ preferences, update }: {
   const lifeTick = useRef(() => undefined as void);
   lifeTick.current = () => {
     if (!lifestyleUnlocked() || codePad || lock.locked) return;
-    if (flowRef.current?.kind === 'contacts') { lifeAt.current = Date.now(); return; } // he's in his contacts right now
+    if (trainingRef.current || flowRef.current?.kind === 'contacts') { lifeAt.current = Date.now(); return; } // he's in his contacts right now
     if (!lifeStale() || lifeAsk.current) return;
     if (lifeKept.current) { if (!thinking && !handsFreeRef.current) shutLife('quiet'); return; }
     if (waitingNow.current && !pendingOrder.current && !(watchedRef.current && !watchedRef.current.endedAt)) void askDone();
@@ -1626,7 +1648,7 @@ function HeluxWorkspace({ preferences, update }: {
   const here: typeof SCREENS[number] = pane === 'tutorial' ? 'commands' : flow?.kind === 'text' || pane === 'inbox' ? 'text'
     : flow?.kind === 'contacts' ? 'categories' : tab === 'recents' ? 'recents' : 'home';
   swipeTo.current = dir => {
-    if (callOpen || helping || searching || typing || recordingMemo) return;
+    if (callOpen || helping || searching || typing || recordingMemo || trainingRef.current) return;
     const next = SCREENS[(SCREENS.indexOf(here) + dir + SCREENS.length) % SCREENS.length];
     quietUntil.current = Date.now() + 4000;
     setPane(null); setPlaces(null); if (flowRef.current) closeFlow();
@@ -1638,6 +1660,10 @@ function HeluxWorkspace({ preferences, update }: {
   };
   return <View style={{ flex: 1 }} {...swiper.panHandlers}>
     {screen}
+    {training && <TrainingScreen view={training.view} turn={training.turn} hidden={codePad || callOpen || !!incoming || lock.locked}
+      onOpened={line => { trainingLine.current?.(line); trainingLine.current = undefined; }} onSay={line => { if (!busyTalking.current) void announce(line); }}
+      onClose={() => { tap(); shutLife('closed training'); }}
+      onLocked={() => { const { view } = training; shutLife('code ran out'); void openTraining(view); }} />}
     {places && !codePad && !callOpen && <PlacesGlass listening={handsFree && !thinking && !voiceOutput.speaking} places={places} onClose={() => setPlaces(null)} />}
     {showCall && watched && !codePad && !callOpen && tab === 'home' && !flow && !places && <CallGlass key={watched.startedAt} call={watched} onClose={() => setShowCall(false)} saved={savedCall === watched.id}
       onSave={() => { if (keepCall()) tap(); }} onNotes={() => { tap(); void finishCall({ notes: true, email: true }).then(line => announce(line)); }}
