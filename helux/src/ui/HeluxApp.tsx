@@ -303,12 +303,15 @@ function HeluxWorkspace({ preferences, update }: {
     await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
     return talkRec.uri;
   });
-  // Lifestyle 6 stays open while he's in it. A minute on anything else, or of quiet, and Helix asks if he's done.
-  const lifeAt = useRef(0), lifeWait = useRef(60000), lifeAsk = useRef(false);
+  // Lifestyle 6 is open only while he's in it. Another subject, a goodbye or leaving Helux closes it at once; a quiet minute and Helix asks.
+  // Every way back in needs the code again.
+  const lifeAt = useRef(0), lifeAsk = useRef(false), lifeKept = useRef(false), lifeBefore = useRef(false);
+  const codeLine = () => lifeBefore.current ? 'We’re going back into Lifestyle 6, sir. Please provide your code.' : 'Please enter your 4-digit code.';
   const shutLife = (why: string) => { lifeAsk.current = false; if (lifestyleUnlocked()) debugLog('life.closed', { why }); closeLifestyle(); };
-  const lifeStale = () => lifestyleUnlocked() && Date.now() - lifeAt.current > lifeWait.current;
+  const lifeStale = () => lifestyleUnlocked() && Date.now() - lifeAt.current > 60000;
   const endConversation = (why: string) => {
     if (lifeAsk.current) shutLife('no answer'); // he asked and heard nothing back: closed is the safe side
+    else if (why === 'bye' || why === 'left the app') shutLife(why);
     if (!handsFreeRef.current) return;
     debugLog('convo.end', { why });
     talkTurn.current++;
@@ -318,7 +321,7 @@ function HeluxWorkspace({ preferences, update }: {
   const endRef = useRef(endConversation);
   endRef.current = endConversation;
   useEffect(() => {
-    const sub = AppState.addEventListener('change', state => { if (state === 'background') endRef.current('left the app'); });
+    const sub = AppState.addEventListener('change', state => { if (state === 'background') { endRef.current('left the app'); shutLife('left the app'); } });
     return () => sub.remove();
   }, []);
   /** Asks him one thing, lets him answer, then listens for what you say next. */
@@ -333,7 +336,6 @@ function HeluxWorkspace({ preferences, update }: {
     if (turn !== talkTurn.current) return;
     if (next !== 'miss') quietSince.current = Date.now(); // background noise doesn't restart the clock
     if (next === 'bye' || next === 'stop') endConversation(next);
-    else if (next === 'more' && lifeStale() && !pendingOrder.current && !daisyDraft.current) await askDone();
     else void listenOn();
   };
   const askDone = async () => {
@@ -484,7 +486,7 @@ function HeluxWorkspace({ preferences, update }: {
   // The code pad for Lifestyle 6: opens when he needs the code, and hands back whether it was right.
   const codeDone = useRef<((ok: boolean) => void) | undefined>(undefined);
   const [codePad, setCodePad] = useState(false);
-  const endCode = (ok: boolean) => { setCodePad(false); if (ok) { lifeAt.current = Date.now(); lifeWait.current = 60000; } const done = codeDone.current; codeDone.current = undefined; done?.(ok); };
+  const endCode = (ok: boolean) => { setCodePad(false); if (ok) { lifeAt.current = Date.now(); lifeKept.current = false; lifeBefore.current = true; } const done = codeDone.current; codeDone.current = undefined; done?.(ok); };
   const askCode = () => new Promise<boolean>(done => { codeDone.current?.(false); codeDone.current = done; setPane(null); closeFlow(); setTab('home'); setCodePad(true); });
   const micTries = useRef(0);
   const activateVoice = useCallback(async () => {
@@ -593,7 +595,7 @@ function HeluxWorkspace({ preferences, update }: {
   const openContacts = (category: Category | null = null, adding = false) => {
     tourRun.current++;
     if ((adding || (category && isPersonal(category))) && !lifestyleOpen()) {
-      void say('Please enter your 4-digit code.');
+      void say(codeLine());
       void askCode().then(ok => { voiceOutput.stop(); if (ok) openContacts(category, adding); });
       return;
     }
@@ -1186,7 +1188,7 @@ function HeluxWorkspace({ preferences, update }: {
             const answer = lifeAsk.current ? doneReply(question) : 'yes';
             lifeAsk.current = false;
             if (answer !== 'other') { life = answer; return false; }
-            lifeAt.current = Date.now(); // he went on to something else: asked again in a minute if it isn't Lifestyle 6
+            // He went on to something else: if the answer isn't about Lifestyle 6, it closes below.
           }
           if (isSleep(question)) { dropOrder(); ended = 'bye'; return false; } // he goes quiet on the spot: no goodbye, nothing sent
           // "Yes" to what he just read back sends it; "no" drops it; anything else is a change, so he works it out again.
@@ -1227,8 +1229,8 @@ function HeluxWorkspace({ preferences, update }: {
           mouth!.add(Uint8Array.from(atob(line.audio), c => c.charCodeAt(0)));
         } else if (line.t === 'done') {
           complete = true;
-          if (line.life) { lifeAt.current = Date.now(); lifeWait.current = 60000; }
-          if (line.life_pass) keepLifestyle(line.life_pass);
+          if (line.life) { lifeAt.current = Date.now(); lifeKept.current = false; if (line.life_pass) keepLifestyle(line.life_pass); }
+          else shutLife('another subject');
           worldState.current = line.state;
           // He remembers what's on the screen, so "which of these is best?" doesn't need another search.
           const last = (line.state as { history?: { role: string; content: string }[] } | undefined)?.history?.at(-1);
@@ -1243,7 +1245,7 @@ function HeluxWorkspace({ preferences, update }: {
       });
       if (code) {
         setThinking(false); await mouth?.end().catch(() => undefined); mouth = undefined;
-        const right = askCode(); void say('Please enter your 4-digit code.');
+        const line6 = codeLine(), right = askCode(); void say(line6);
         if (await right) { voiceOutput.stop(); if (live()) { spoke = false; setThinking(true); next = { text: question }; } }
         else { ended = 'bye'; voiceOutput.stop(); }
         continue;
@@ -1263,7 +1265,7 @@ function HeluxWorkspace({ preferences, update }: {
     if (!live()) return 'stop';
     if (ended) return ended;
     if (life === 'yes') { shutLife('he said so'); await say('Lifestyle 6 is closed, sir.'); return 'more'; }
-    if (life === 'no') { lifeAt.current = Date.now(); lifeWait.current = 300000; await say('Very good, sir.'); return 'more'; } // he said no, so he isn't asked again for five minutes
+    if (life === 'no') { lifeAt.current = Date.now(); lifeKept.current = true; await say('Very good, sir.'); return 'more'; } // one more minute; if it stays quiet it closes without asking again
     if (dropped) { await say('Okay, I won’t.'); return 'more'; }
     // While Daisy is on the phone he answers only to his name, so he doesn't mistake the call in the room for you.
     if (approved) { await carryOut(approved); return watchedRef.current && !watchedRef.current.endedAt ? 'bye' : 'more'; }
@@ -1445,7 +1447,7 @@ function HeluxWorkspace({ preferences, update }: {
     : callOpen || voiceOutput.speaking || recordingMemo ? null
     : dictating ? 'dictate' : speechMenu ? 'menu' : null, // always-on listening paused: hold the H to talk
     heard, () => setSpeechMenu(false));
-  const lock = useOwnerLock(Boolean(profile), callOpen || incoming, () => { talkTurn.current++; voiceOutput.stop(); endRef.current('locked'); closeLifestyle(); endCode(false); setPane(null); closeFlow(); });
+  const lock = useOwnerLock(Boolean(profile), callOpen || incoming, () => { talkTurn.current++; voiceOutput.stop(); endRef.current('locked'); shutLife('locked'); lifeBefore.current = false; endCode(false); setPane(null); closeFlow(); });
   // Say his name any time Helux is open and he isn't busy. "Voice commands" in Settings turns this off.
   busyTalking.current = thinking || voiceOutput.speaking; onScreen.current = !callOpen && !incoming;
   talkFree.current = !lock.locked && !codePad && !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
@@ -1468,9 +1470,12 @@ function HeluxWorkspace({ preferences, update }: {
     if (!lifestyleUnlocked() || codePad || lock.locked) return;
     if (flowRef.current?.kind === 'contacts') { lifeAt.current = Date.now(); return; } // he's in his contacts right now
     if (!lifeStale() || lifeAsk.current) return;
+    if (lifeKept.current) { if (!thinking && !handsFreeRef.current) shutLife('quiet'); return; }
     if (waitingNow.current && !pendingOrder.current && !(watchedRef.current && !watchedRef.current.endedAt)) void askDone();
-    else if (Date.now() - lifeAt.current > lifeWait.current + 120000 && !thinking && !handsFreeRef.current) shutLife('left open'); // on a call or in another screen: closed quietly
+    else if (Date.now() - lifeAt.current > 120000 && !thinking && !handsFreeRef.current) shutLife('left open'); // on a call or in another screen: closed quietly
   };
+  const inContacts = flow?.kind === 'contacts', wasInContacts = useRef(false);
+  useEffect(() => { if (wasInContacts.current && !inContacts) shutLife('left contacts'); wasInContacts.current = inContacts; }, [inContacts]);
   useEffect(() => { const t = setInterval(() => lifeTick.current(), 3000); return () => clearInterval(t); }, []);
   const callLive = !!watched && watched.status !== 'ready' && !watched.endedAt;
   useEffect(() => { callIsLive(callLive); return () => callIsLive(false); }, [callLive]);
