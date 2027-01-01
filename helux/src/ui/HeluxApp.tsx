@@ -438,7 +438,7 @@ function HeluxWorkspace({ preferences, update }: {
   // Kept on the phone, so "Yes, sir?" comes back the moment he hears his name.
   const readyYesSir = async () => {
     if (yesSir.current) return yesSir.current;
-    const kept = new File(Paths.document, 'helix-yes-sir.mp3');
+    const kept = new File(Paths.document, 'helix-yes-sir-2.mp3');
     if (kept.exists && kept.size > 500) return yesSir.current = await kept.bytes();
     const audio = new Uint8Array(await (await fetchHeluxVoice('Yes, sir?')).arrayBuffer());
     if (audio.length > 500) { yesSir.current = audio; try { if (!kept.exists) kept.create(); kept.write(audio); } catch { /* next time */ } }
