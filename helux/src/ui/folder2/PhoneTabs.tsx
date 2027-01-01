@@ -152,9 +152,9 @@ function Setting({ label, detail, value, onPress, children }: PropsWithChildren<
     : <View style={local.setting}>{body}</View>;
 }
 
-export function SettingsScreen({ openMenu, listening, profile, preferences, update, profilePhoto, disabled, onProfile, onImportPhoto, onMemory, onTutorial,
+export function SettingsScreen({ version, openMenu, listening, profile, preferences, update, profilePhoto, disabled, onProfile, onImportPhoto, onMemory, onTutorial,
    onLanguage, onEncryption, onVoice, onSignOut, onClock }: TabProps & {
-  profile: CallingProfile | null; preferences: Preferences; update: (changes: Partial<Preferences>) => void;
+  version: string; profile: CallingProfile | null; preferences: Preferences; update: (changes: Partial<Preferences>) => void;
   profilePhoto?: string; disabled: boolean; onProfile: () => void; onImportPhoto: () => void; onMemory: () => void; onTutorial: () => void;
   onLanguage: () => void; onEncryption: () => void; onVoice: () => void; onSignOut: () => void; onClock: () => void;
 }) {
@@ -203,6 +203,7 @@ export function SettingsScreen({ openMenu, listening, profile, preferences, upda
         <Setting label="Voice" value="Cedar" onPress={onVoice} />
         <Setting label="What Helux remembers" value="Manage" onPress={onMemory} />
         <Setting label="Voice commands" value="Tutorial" onPress={onTutorial} />
+        <Setting label="Version" value={version} />
       </Group>
       <Group label="CALLS">
         <Setting label="Encrypted by default" onPress={onEncryption}>

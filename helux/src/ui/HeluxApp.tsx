@@ -28,6 +28,7 @@ import { VoiceButton } from './voice/VoiceButton';
 import { File, Paths } from 'expo-file-system';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { debugLog } from './voice/debugLog';
+import { useSelfUpdate, versionLine } from './workspace/selfUpdate';
 import { greet, micFree, speechGate, useTalkOver, useWakeName } from './voice/WakeName';
 import { isSleep, isStop } from './voice/interrupt';
 import { requireOptionalNativeModule } from 'expo';
@@ -246,15 +247,6 @@ function HeluxWorkspace({ preferences, update }: {
   }, []);
   // Voice: the phone's own permission prompt appears once, from the "Activate voice" button that shows after
   // Helux lands and makes his sound. Once allowed, the button never shows again and Helux always listens.
-  useEffect(() => {
-    if (__DEV__) return;
-    void (async () => { try {
-      const Updates = await import('expo-updates');
-      if (!Updates.isEnabled) return;
-      const r = await Updates.checkForUpdateAsync();
-      if (r.isAvailable) { await Updates.fetchUpdateAsync(); await Updates.reloadAsync({ reloadScreenOptions: { backgroundColor: '#000000', fade: true, spinner: { enabled: false } } }); }
-    } catch { /* stay on what we have */ } })();
-  }, []);
   const [voiceGate, setVoiceGate] = useState<'granted' | 'ask' | 'settings' | 'none' | null>(null);
   useEffect(() => {
     if (loading || (online && !profile)) return;
@@ -1384,6 +1376,9 @@ function HeluxWorkspace({ preferences, update }: {
   const waiting = talkFree.current && preferences.voiceCommands && voiceGate === 'granted'
     && !holdTalk && !handsFree && !thinking && !voiceOutput.speaking && !voiceOutput.preparing && !talkedOver;
   useWakeName(waiting, wakeUp);
+  // Updates load by themselves, and only while you're on Home or Settings with nothing going on.
+  const freshness = useSelfUpdate(Boolean(profile) && (tab === 'home' || tab === 'settings') && !pane && !callOpen && !handsFree && !thinking && !holdTalk && !talkedOver
+    && !voiceOutput.speaking && !voiceOutput.preparing && !flow && !helping && !places && !list && !watched && !searching && !typing && !recordingMemo && !busy && !pendingOrder.current);
   // The iPhone stops hearing him once the screen locks, so keep it on while he's waiting or talking with you.
   const stayOn = waiting || handsFree;
   useEffect(() => {
@@ -1502,7 +1497,7 @@ function HeluxWorkspace({ preferences, update }: {
     screen = <KeypadScreen openMenu={openMenu} listening={voice > .05} keypad={keypad} tap={tap} disabled={!canCall || !keypad.number}
       onCall={() => dial(keypad.number, 'voice')} onOptions={() => setPane('dial')} onAddContact={addContact} />;
   } else if (tab === 'settings') {
-    screen = <SettingsScreen openMenu={openMenu} listening={voice > .05} profile={profile} preferences={preferences} profilePhoto={photos.profile} disabled={busy} onImportPhoto={() => pickPhoto('profile')}
+    screen = <SettingsScreen version={versionLine(freshness)} openMenu={openMenu} listening={voice > .05} profile={profile} preferences={preferences} profilePhoto={photos.profile} disabled={busy} onImportPhoto={() => pickPhoto('profile')}
       update={changes => { try { update(changes); tap(); } catch (problem) { report(problem); } }}
       onProfile={() => { setNickname(preferences.preferredName); setPane('profile'); }}
       onMemory={() => setPane('memory')} onTutorial={() => setPane('tutorial')} onVoice={() => Alert.alert('Helux voice', 'Cedar')}

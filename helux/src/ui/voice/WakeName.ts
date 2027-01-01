@@ -171,7 +171,7 @@ export function useTalkOver(on: boolean, saying: () => string, hush: () => void,
       } catch (problem) { running = false; mine.settle(false); debugLog('talk.over.error', { message: String(problem).slice(0, 120) }); }
     };
     const subscriptions = [
-      speech.addListener('audiostart', () => { if (closed || !running) return; if (!mine.open) debugLog('talk.through', { ms: Date.now() - asked, late: calls.current.saying().length > 0 }); mine.settle(true); }),
+      ...(['start', 'audiostart'] as const).map(name => speech.addListener(name, () => { if (closed || !running) return; if (!mine.open) debugLog('talk.through', { ms: Date.now() - asked, late: calls.current.saying().length > 0 }); mine.settle(true); })),
       speech.addListener('result', ({ isFinal, results }) => {
         if (closed) return;
         const what = overHim(results[0]?.transcript ?? '', calls.current.saying(), calls.current.isYes);
