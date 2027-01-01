@@ -78,7 +78,7 @@ async function coreRequest(body: Record<string, unknown>, token: string) {
   if (response.status === 401 || response.status === 403) {
     throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
   }
-  if (!response.ok) throw new Error('Helix Core could not complete the request.');
+  if (!response.ok) throw new Error('Check connection');
   return response;
 }
 
@@ -202,7 +202,7 @@ export async function talkToHelux(input: VoiceInput, state: unknown, location: {
       body: JSON.stringify({ ...input, state, location, local_time, lists: true, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     });
     if (response.status === 401 || response.status === 403) throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
-    if (!response.ok || !response.body) throw new Error(`Helux could not answer right now. (${response.status})`);
+    if (!response.ok || !response.body) throw new Error('Check connection');
     const reader = response.body.getReader();
     let text = '';
     for (;;) {

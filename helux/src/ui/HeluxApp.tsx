@@ -141,6 +141,12 @@ function HeluxWorkspace({ preferences, update }: {
       setError(line); setTimeout(() => setError(e => e === line ? '' : e), 5000);
       return;
     }
+    // One plain sign when he can't get through, whatever the reason. The details go to the log. It clears itself.
+    if (/check connection|network request failed|fetch failed|timed? ?out|aborted|something went wrong/i.test(said)) {
+      debugLog('connection', { message: said.slice(0, 160) });
+      setError('Check connection'); setTimeout(() => setError(e => e === 'Check connection' ? '' : e), 6000);
+      return;
+    }
     setError(said);
   }, []);
   const { classic, translator, switchStage, switchNotice } = usePhoneCalls(profile, report);

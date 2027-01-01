@@ -278,8 +278,7 @@ Deno.serve(async (req: Request) => {
             // Say what is really wrong: an empty OpenAI account used to look like a bad microphone.
             const why = t ? (await t.text().catch(() => "")).slice(0, 400) : "no reply";
             console.warn(JSON.stringify({ event: "helux_hearing_refused", status: t?.status, why: why.slice(0, 200) }));
-            throw new Error(t && /insufficient_quota|credit|billing|quota/i.test(why) ? "OpenAI is out of credit, so I can't hear or speak. Add credit in OpenAI Billing."
-              : t?.status === 401 ? "OpenAI refused my key, so I can't hear you." : "I couldn't hear that clearly.");
+throw new Error("Check connection"); // the real reason is in the log, never on his screen
           }
           heard = clip((await t.json()).text, 4000); // a whole list of calls can be one long breath
           mark("heard");
@@ -329,7 +328,7 @@ Deno.serve(async (req: Request) => {
           }
           if (!r?.ok || !r.body) {
             console.warn(JSON.stringify({ event: "helux_brain_upstream", status: r?.status, body: r ? (await r.text()).slice(0, 300) : "no reply" }));
-            throw new Error("I couldn't get an answer right now.");
+            throw new Error("Check connection");
           }
           const blocks: any[] = []; let pending = "", stop = "";
           const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -342,7 +341,7 @@ Deno.serve(async (req: Request) => {
               const line = pending.slice(0, nl).trim(); pending = pending.slice(nl + 1);
               if (!line.startsWith("data:")) continue;
               const e = JSON.parse(line.slice(5));
-              if (e.type === "error") throw new Error("I couldn't get an answer right now.");
+              if (e.type === "error") throw new Error("Check connection");
               if (e.type === "content_block_start") {
                 blocks[e.index] = { ...e.content_block, json: "" };
                 if (e.content_block?.type === "server_tool_use") { working(); searches++; mark("search"); }
@@ -468,7 +467,7 @@ Deno.serve(async (req: Request) => {
       } catch (problem) {
         await speaking.catch(() => undefined);
         console.warn(JSON.stringify({ event: "helux_brain_failed", message: String(problem).slice(0, 200), ms: marks }));
-        send({ t: "error", error: problem instanceof Error ? problem.message : "Something went wrong." });
+        send({ t: "error", error: "Check connection" });
       } finally { try { out.close(); } catch { /* phone hung up */ } }
     },
   });
