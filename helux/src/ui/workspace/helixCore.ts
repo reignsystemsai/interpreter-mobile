@@ -64,8 +64,13 @@ export function warmUpHelux() {
 }
 
 /** Lifestyle 6 stays open for ten minutes after the right code. Kept only in memory, and dropped when Helux locks. */
-let lifePass = '';
+let lifePass = '', codeOff = false;
 export function closeLifestyle() { lifePass = ''; }
+export function keepLifestyle(pass: string) { if (lifePass) lifePass = pass; }
+/** Open with the code, or the code is switched off on the server. */
+export const lifestyleOpen = () => codeOff || Number(lifePass.split('.')[0]) > Date.now();
+/** Open because he typed the code, so Helix checks whether he's done. */
+export const lifestyleUnlocked = () => !codeOff && Number(lifePass.split('.')[0]) > Date.now();
 export async function submitLifeCode(code: string): Promise<{ ok: true } | { ok: false; note: string }> {
   try {
     const token = await ownerAuth();
@@ -82,7 +87,9 @@ export async function lockSwitch(): Promise<boolean | undefined> {
   try {
     const token = await ownerAuth();
     const response = await fetch(url + '/functions/v1/helux-voice', { method: 'POST', signal: stop.signal, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{"warm":true}' });
-    const said = response.ok ? (await response.json() as { lock?: boolean }).lock : undefined;
+    const all = response.ok ? await response.json() as { lock?: boolean; code?: boolean } : {};
+    if (typeof all.code === 'boolean') codeOff = !all.code;
+    const said = all.lock;
     return typeof said === 'boolean' ? said : undefined;
   } catch { return undefined; } finally { clearTimeout(limit); }
 }
@@ -205,10 +212,10 @@ export async function askHelixWorld(question: string, state: unknown, location?:
 /** One call, text or email he has prepared. Nothing goes out until Doug says yes. */
 export type Order = { kind: 'call' | 'connect' | 'text' | 'email' | 'list'; name: string; phone: string; email: string; message: string; list?: Plan; /** He told Helix to send it, so it goes without another yes. */ go?: boolean };
 type Found = { name: string; group: string; phone: string }[];
-export type VoiceInput = { audio: string } | { text: string } | { resume: unknown; contacts: Found; groups: Found[] };
+export type VoiceInput = { audio: string } | { text: string } | { resume: unknown; contacts: Found; groups: Found[]; personal?: boolean };
 type VoiceLine = { t: 'heard'; text: string } | { t: 'order'; order: Order } | { t: 'contacts'; query: string; queries?: string[]; resume: unknown } | { t: 'lists_changed' } | { t: 'say'; text: string; audio: string } | { t: 'error'; error: string }
   | { t: 'ignored' } | { t: 'verify' } | { t: 'code' }
-  | { t: 'done'; speech: string; cards: PlaceCard[]; state: unknown };
+  | { t: 'done'; speech: string; cards: PlaceCard[]; state: unknown; /** This answer was about Lifestyle 6 or a personal contact. */ life?: boolean; life_pass?: string };
 
 /**
  * Talking to Helux: sends what you said and hands back each line the moment it's ready, so he starts speaking while the
