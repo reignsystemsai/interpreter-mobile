@@ -3,6 +3,7 @@ export type Script = { who: string; words: string };
 /** What Doug hears: the same words, with the stage directions said the way a person would. */
 export const aloud = (words: string) => words
   .replace(/\[\s*if\s+([^\]:]+?)\s*:?\s*\]/gi, (_, when) => ` If they say ${String(when).replace(/^(?:they|she|he) says? /i, "").toLowerCase()}: `)
+  .replace(/\[\s*(?:then|either way)\s*:?\s*\]/gi, " Then: ")
   .replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
 /** Daisy keeps quoted words exactly as written, so every spoken part goes to her in quotes. */
 export const quoted = (words: string) => words.split(/(\[[^\]]*\])/).map(p => p.trim()).filter(Boolean)
