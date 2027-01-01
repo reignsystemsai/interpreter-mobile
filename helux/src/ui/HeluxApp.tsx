@@ -28,7 +28,7 @@ import { VoiceButton } from './voice/VoiceButton';
 import { File, Paths } from 'expo-file-system';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { debugLog } from './voice/debugLog';
-import { micFree, speechGate, useTalkOver, useWakeName } from './voice/WakeName';
+import { greet, micFree, speechGate, useTalkOver, useWakeName } from './voice/WakeName';
 import { isSleep, isStop } from './voice/interrupt';
 import { requireOptionalNativeModule } from 'expo';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
@@ -325,7 +325,7 @@ function HeluxWorkspace({ preferences, update }: {
   const askAloud = async (input: { audio: string } | { text: string }) => {
     const turn = talkTurn.current;
     let next: 'more' | 'miss' | 'bye' | 'stop' = 'stop';
-    setThinking(true);
+    saying.current = ''; setThinking(true);
     try { next = await talkWorld(input); }
     catch (e) { debugLog('talk.error', { at: 'answer', message: String(e) }); }
     finally { if (turn === talkTurn.current) setThinking(false); }
@@ -463,7 +463,8 @@ function HeluxWorkspace({ preferences, update }: {
         lastHello.current = n;
         const yes = await hello(n);
         if (turn !== talkTurn.current) return;
-        const mouth = voiceOutput.talk(); saying.current = HELLOS[n]!; mouth.add(yes); await mouth.end();
+        greet(true);
+        try { const mouth = voiceOutput.talk(); saying.current = HELLOS[n]!; mouth.add(yes); await mouth.end(); } finally { greet(false); }
         quietSince.current = Date.now();
       } catch { /* the buzz already told you he's listening */ }
       if (turn === talkTurn.current) await listenOn();
@@ -1111,6 +1112,7 @@ function HeluxWorkspace({ preferences, update }: {
     }
   };
   const normalizeForText = (phone: string) => { const d = phone.replace(/\D/g, ''); return d.length === 10 ? `+1${d}` : `+${d}`; };
+  const SCRAP = /^(?:and|so|but|or|um+|uh+|well|i said|the|a|i)[\s.,…!?]*$/i; // the front of a sentence he was cut off on
   const GOODBYE = /^(?:(?:no|okay|ok|alright|all right|thanks|thank you)[,.!\s]+)*(?:that's all|that is all|that's it|that'll be all|goodbye|good bye|bye|good ?night|stop(?: listening)?|go to sleep|never ?mind|i'm done|we're done|thank you|thanks)(?:[,\s]+(?:helix|helux|sir|for now|now|thanks|thank you|bye))*[.!\s]*$/i;
   /** Talking: he starts speaking with his first sentence while the rest is still coming. */
   const talkWorld = async (input: { audio: string } | { text: string }): Promise<'more' | 'miss' | 'bye' | 'stop'> => {
@@ -1131,7 +1133,7 @@ function HeluxWorkspace({ preferences, update }: {
         if (!live()) return false;
         if (line.t === 'heard') {
           question = line.text || question;
-          if (!question || isEcho(question)) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
+          if (!question || isEcho(question) || SCRAP.test(question)) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
           debugLog('talk.heard', { text: question.slice(0, 120), ms: Date.now() - sent, located: !!here });
           if (isSleep(question)) { dropOrder(); ended = 'bye'; return false; } // he goes quiet on the spot: no goodbye, nothing sent
           // "Yes" to what he just read back sends it; "no" drops it; anything else is a change, so he works it out again.
@@ -1369,9 +1371,8 @@ function HeluxWorkspace({ preferences, update }: {
   busyTalking.current = thinking || voiceOutput.speaking; onScreen.current = !callOpen && !incoming;
   talkFree.current = !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
   // Talk over him: "Helix, stop", "Helix, that's enough", "Helix, as you were" and he goes silent on the spot.
-  // Opening the microphone while he talks makes the iPhone turn his voice down mid-sentence. His volume comes first: tap or hold the H to cut in.
-  const LISTEN_WHILE_TALKING = false;
-  useTalkOver(LISTEN_WHILE_TALKING && (voiceOutput.speaking || talkedOver) && talkFree.current && preferences.voiceCommands && voiceGate === 'granted' && !holdTalk && Platform.OS === 'ios',
+  // The microphone opens while he is thinking, so his voice is the same loudness from his first word to his last.
+  useTalkOver((thinking || voiceOutput.speaking || voiceOutput.preparing || talkedOver) && talkFree.current && preferences.voiceCommands && voiceGate === 'granted' && !holdTalk && Platform.OS === 'ios',
     () => saying.current,
     () => { voiceOutput.stop(); talkTurn.current++; reading.current++; dialQueue.current = []; setThinking(false); setTalkedOver(true); void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); },
     what => {
@@ -1381,7 +1382,7 @@ function HeluxWorkspace({ preferences, update }: {
       if (/\w+\s+\w+/.test(what.ask) || (pendingOrder.current && orderReply(what.ask) !== 'other')) void askAloud({ text: what.ask }); else void listenOn();
     }, words => !!pendingOrder.current && orderReply(words) === 'yes');
   const waiting = talkFree.current && preferences.voiceCommands && voiceGate === 'granted'
-    && !holdTalk && !handsFree && !thinking && !voiceOutput.speaking && !talkedOver;
+    && !holdTalk && !handsFree && !thinking && !voiceOutput.speaking && !voiceOutput.preparing && !talkedOver;
   useWakeName(waiting, wakeUp);
   // The iPhone stops hearing him once the screen locks, so keep it on while he's waiting or talking with you.
   const stayOn = waiting || handsFree;

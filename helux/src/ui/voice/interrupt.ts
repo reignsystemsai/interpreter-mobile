@@ -16,6 +16,21 @@ export function isSleep(words: string) {
 }
 export const isStop = (words: string) => STOP.test(flat(words.replace(NAME, ' '))) || isSleep(words);
 
+// However he puts it: "I said stop", "I said enough", "that'll be enough", "okay that's enough for now", "you can stop".
+const ENOUGH = /^ (?:(?:please|okay|ok|alright|all right|no|now|sir|hey|yo|just|well|and|so|i said|i say|you can) )*(?:stop|enough|that(?:ll| will) do|that(?:s| is|ll be| will be) (?:(?:quite |good |plenty )?enough|plenty|it|all)|be quiet|quiet|hush|shush|shut up|stop talking|cut it out|knock it off)(?: (?:stop|enough|talking|speaking|now|please|thanks|thank|you|sir|for|right|there|it|i said))* $/;
+const THANKS = /^ (?:(?:okay|ok|alright|all right|great|good|perfect|got it|no|sir) )*(?:thanks|thank you|im good)(?: (?:sir|so much|very much|a lot|thats all|thats enough|for that|now|thanks|thank you))* $/;
+const enough = (words: string) => isStop(words) || ENOUGH.test(flat(words.replace(NAME, ' ')));
+/** His own voice can leak into what the phone hears. A stop at the end still counts when everything just before it came from his mouth. */
+function stopAtEnd(said: string, own: string) {
+  const words = flat(said.replace(NAME, ' ')).trim().split(' ');
+  for (let n = Math.min(7, words.length); n > 0; n--) {
+    const tail = ` ${words.slice(-n).join(' ')} `;
+    if (!(STOP.test(tail) || ENOUGH.test(tail)) || own.includes(tail)) continue;
+    if (words.slice(-n - 4, -n).every(w => own.includes(` ${w} `))) return true;
+  }
+  return false;
+}
+
 /** What was said over him: stop, his name with maybe a new question after it, or nothing meant for him. */
 export function overHim(said: string, saying: string, isYes?: (words: string) => boolean): { stop: true } | { ask: string } | undefined {
   const own = flat(saying);
@@ -23,10 +38,10 @@ export function overHim(said: string, saying: string, isYes?: (words: string) =>
   if (last && !flat(last[0]).trim().split(' ').every(w => own.includes(` ${w} `))) {
     const rest = said.slice(last.index! + last[0].length).trim();
     const before = said.slice(0, last.index!).trim().split(/[.!?]\s*/).pop() ?? '';
-    return isStop(rest) || (!rest && isStop(before)) ? { stop: true } : { ask: rest };
+    return enough(rest) || (rest && THANKS.test(flat(rest))) || (!rest && (enough(before) || THANKS.test(flat(before)))) ? { stop: true } : { ask: rest };
   }
   // He's reading an order back: a clear yes doesn't have to wait for him to finish.
   if (isYes?.(said) && !own.includes(flat(said))) return { ask: said };
   // Without his name it has to be the whole thing he heard, and not words from his own mouth.
-  return isStop(said) && !own.includes(flat(said)) ? { stop: true } : undefined;
+  return stopAtEnd(said, own) ? { stop: true } : undefined;
 }
