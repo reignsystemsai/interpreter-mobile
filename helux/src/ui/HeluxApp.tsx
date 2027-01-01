@@ -58,10 +58,11 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux, fetchHeluxVoice, watchCall, callSummary, currentLists, listSeen, saveList, stopList, type Order, type VoiceInput } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, closeLifestyle, warmUpHelux, fetchHeluxVoice, watchCall, callSummary, currentLists, listSeen, saveList, stopList, type Order, type VoiceInput } from './workspace/helixCore';
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
 import { CALL_DOCK, CallGlass, CallTab } from './voice/CallGlass';
+import { CodePad } from './voice/CodePad';
 import { ListGlass, ListTab } from './voice/ListGlass';
 import { inList, savedLine, type ListView, type Plan, type SentList } from './voice/callList';
 import { afterCall, asksToEnd, asksToHide, asksToRead, conversation, offer, asksToSee, follow, isOver, report as callReport, spoke, withoutTranscript, type Watched } from './voice/callWatch';
@@ -465,6 +466,11 @@ function HeluxWorkspace({ preferences, update }: {
       if (turn === talkTurn.current) await listenOn();
     })();
   };
+  // The code pad for Lifestyle 6: opens when he needs the code, and hands back whether it was right.
+  const codeDone = useRef<((ok: boolean) => void) | undefined>(undefined);
+  const [codePad, setCodePad] = useState(false);
+  const endCode = (ok: boolean) => { setCodePad(false); const done = codeDone.current; codeDone.current = undefined; done?.(ok); };
+  const askCode = () => new Promise<boolean>(done => { codeDone.current?.(false); codeDone.current = done; setCodePad(true); });
   const micTries = useRef(0);
   const activateVoice = useCallback(async () => {
     // Always try the phone's own prompt first (Android reports "can't ask" before it has ever asked).
@@ -1139,9 +1145,10 @@ function HeluxWorkspace({ preferences, update }: {
       let retried = false;
       for (let step = 0; next && step < 8; step++) {
       const asking: VoiceInput = next; next = undefined;
-      let complete = false, prove = false;
+      let complete = false, prove = false, code = false;
       await talkToHelux(asking, worldState.current, here, ownerIsHere(), line => {
         if (!live()) return false;
+        if (line.t === 'code') { code = complete = true; return false; } // Lifestyle 6: the 4-digit code first
         if (line.t === 'verify') { prove = complete = true; return false; } // private: a look at the phone first
         if (line.t === 'heard') {
           question = line.text || question;
@@ -1195,6 +1202,13 @@ function HeluxWorkspace({ preferences, update }: {
         } else { complete = true; failed = new Error(line.error); }
         return true;
       });
+      if (code) {
+        setThinking(false); await mouth?.end().catch(() => undefined); mouth = undefined;
+        const right = askCode(); void say('Please enter your 4-digit code.');
+        if (await right) { voiceOutput.stop(); if (live()) { spoke = false; setThinking(true); next = { text: question }; } }
+        else { ended = 'bye'; voiceOutput.stop(); }
+        continue;
+      }
       if (prove) {
         setThinking(false); await mouth?.end().catch(() => undefined); mouth = undefined;
         if (await confirmOwner('Helix needs to know it’s you')) { if (live()) { spoke = false; setThinking(true); next = { text: question }; } }
@@ -1390,10 +1404,10 @@ function HeluxWorkspace({ preferences, update }: {
     : callOpen || voiceOutput.speaking || recordingMemo ? null
     : dictating ? 'dictate' : speechMenu ? 'menu' : null, // always-on listening paused: hold the H to talk
     heard, () => setSpeechMenu(false));
-  const lock = useOwnerLock(Boolean(profile), callOpen || incoming, () => { talkTurn.current++; voiceOutput.stop(); endRef.current('locked'); setPane(null); closeFlow(); });
+  const lock = useOwnerLock(Boolean(profile), callOpen || incoming, () => { talkTurn.current++; voiceOutput.stop(); endRef.current('locked'); closeLifestyle(); endCode(false); setPane(null); closeFlow(); });
   // Say his name any time Helux is open and he isn't busy. "Voice commands" in Settings turns this off.
   busyTalking.current = thinking || voiceOutput.speaking; onScreen.current = !callOpen && !incoming;
-  talkFree.current = !lock.locked && !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
+  talkFree.current = !lock.locked && !codePad && !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
   // Talk over him: "Helix, stop", "Helix, that's enough", "Helix, as you were" and he goes silent on the spot.
   // The microphone opens while he is thinking, so his voice is the same loudness from his first word to his last.
   useTalkOver((thinking || voiceOutput.speaking || voiceOutput.preparing || talkedOver) && talkFree.current && preferences.voiceCommands && voiceGate === 'granted' && !holdTalk && Platform.OS === 'ios',
@@ -1514,7 +1528,7 @@ function HeluxWorkspace({ preferences, update }: {
   } else if (tab === 'home') {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
       onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={showCall || showList || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
-      small={heluxWaiting} away={!!helping} holdDocked={showCall || showList} dockAt={showCall || showList ? CALL_DOCK : categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
+      small={heluxWaiting} away={!!helping} holdDocked={showCall || showList || codePad} dockAt={showCall || showList || codePad ? CALL_DOCK : categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
       intro={intro} mic={speechMenu || holdTalk || thinking || handsFree} speaking={voiceOutput.speaking} pressed={holdTalk} onHold={holdH}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
@@ -1757,6 +1771,7 @@ function HeluxWorkspace({ preferences, update }: {
         close();
       })}>Clear preferred name</Action> : null}
     </Sheet>}
+    {codePad && !callOpen && !lock.shut && <CodePad onDone={endCode} />}
     {lock.shut && <LockScreen onUnlock={() => { void lock.unlock(); }} />}
   </View>;
 }

@@ -63,6 +63,19 @@ export function warmUpHelux() {
     .catch(() => { warmedAt = 0; });
 }
 
+/** Lifestyle 6 stays open for ten minutes after the right code. Kept only in memory, and dropped when Helux locks. */
+let lifePass = '';
+export function closeLifestyle() { lifePass = ''; }
+export async function submitLifeCode(code: string): Promise<{ ok: true } | { ok: false; note: string }> {
+  try {
+    const token = await ownerAuth();
+    const response = await fetch(url + '/functions/v1/helux-voice', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ life_code: code }) });
+    const said = await response.json() as { ok?: boolean; pass?: string; left?: number; wait?: number };
+    if (said.ok && said.pass) { lifePass = said.pass; return { ok: true }; }
+    return { ok: false, note: said.wait ? `Too many tries. Try again in ${said.wait} minute${said.wait === 1 ? '' : 's'}.` : said.left ? `That’s not it. ${said.left} ${said.left === 1 ? 'try' : 'tries'} left.` : 'Check connection' };
+  } catch { return { ok: false, note: 'Check connection' }; }
+}
+
 /** Is the Face ID lock switched on? undefined when the server can't be reached. */
 export async function lockSwitch(): Promise<boolean | undefined> {
   const stop = new AbortController(), limit = setTimeout(() => stop.abort(), 7000);
@@ -194,7 +207,7 @@ export type Order = { kind: 'call' | 'connect' | 'text' | 'email' | 'list'; name
 type Found = { name: string; group: string; phone: string }[];
 export type VoiceInput = { audio: string } | { text: string } | { resume: unknown; contacts: Found; groups: Found[] };
 type VoiceLine = { t: 'heard'; text: string } | { t: 'order'; order: Order } | { t: 'contacts'; query: string; queries?: string[]; resume: unknown } | { t: 'lists_changed' } | { t: 'say'; text: string; audio: string } | { t: 'error'; error: string }
-  | { t: 'ignored' } | { t: 'verify' }
+  | { t: 'ignored' } | { t: 'verify' } | { t: 'code' }
   | { t: 'done'; speech: string; cards: PlaceCard[]; state: unknown };
 
 /**
@@ -211,7 +224,7 @@ export async function talkToHelux(input: VoiceInput, state: unknown, location: {
     const response = await streamingFetch(url + '/functions/v1/helux-voice', {
       method: 'POST', signal: hangUp.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ ...input, state, location, local_time, lists: true, scripts: true, lock: true, owner_here: ownerHere, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      body: JSON.stringify({ ...input, state, location, local_time, lists: true, scripts: true, lock: true, owner_here: ownerHere, code_lock: true, life_pass: lifePass || undefined, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     });
     if (response.status === 401 || response.status === 403) throw new PhoneNotConnected("This phone isn't connected to Helux's brain.");
     if (!response.ok || !response.body) throw new Error('Check connection');
