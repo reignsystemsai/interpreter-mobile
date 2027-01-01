@@ -29,7 +29,7 @@ import { File, Paths } from 'expo-file-system';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { debugLog } from './voice/debugLog';
 import { micFree, speechGate, useTalkOver, useWakeName } from './voice/WakeName';
-import { isStop } from './voice/interrupt';
+import { isSleep, isStop } from './voice/interrupt';
 import { requireOptionalNativeModule } from 'expo';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
@@ -139,6 +139,12 @@ function HeluxWorkspace({ preferences, update }: {
       debugLog('audio.busy', { message: said.slice(0, 120) });
       const line = 'Another call or app is using your phone’s sound.';
       setError(line); setTimeout(() => setError(e => e === line ? '' : e), 5000);
+      return;
+    }
+    // One plain sign when he can't get through, whatever the reason. The details go to the log. It clears itself.
+    if (/check connection|network request failed|fetch failed|timed? ?out|aborted|something went wrong/i.test(said)) {
+      debugLog('connection', { message: said.slice(0, 160) });
+      setError('Check connection'); setTimeout(() => setError(e => e === 'Check connection' ? '' : e), 6000);
       return;
     }
     setError(said);
@@ -432,7 +438,7 @@ function HeluxWorkspace({ preferences, update }: {
   // Kept on the phone, so "Yes, sir?" comes back the moment he hears his name.
   const readyYesSir = async () => {
     if (yesSir.current) return yesSir.current;
-    const kept = new File(Paths.document, 'helix-yes-sir.mp3');
+    const kept = new File(Paths.document, 'helix-yes-sir-2.mp3');
     if (kept.exists && kept.size > 500) return yesSir.current = await kept.bytes();
     const audio = new Uint8Array(await (await fetchHeluxVoice('Yes, sir?')).arrayBuffer());
     if (audio.length > 500) { yesSir.current = audio; try { if (!kept.exists) kept.create(); kept.write(audio); } catch { /* next time */ } }
@@ -1119,6 +1125,7 @@ function HeluxWorkspace({ preferences, update }: {
           question = line.text || question;
           if (!question || isEcho(question)) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
           debugLog('talk.heard', { text: question.slice(0, 120), ms: Date.now() - sent, located: !!here });
+          if (isSleep(question)) { dropOrder(); ended = 'bye'; return false; } // he goes quiet on the spot: no goodbye, nothing sent
           // "Yes" to what he just read back sends it; "no" drops it; anything else is a change, so he works it out again.
           const waitingOrder = takeOrder();
           if (!waitingOrder) dropOrder();

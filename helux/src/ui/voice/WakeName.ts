@@ -159,7 +159,11 @@ export function useTalkOver(on: boolean, saying: () => string, hush: () => void,
       }),
       speech.addListener('end', () => { running = false; if (hushed) { clearTimeout(settle); settle = setTimeout(() => finish({ ask: '' }), 300); } else if (!closed && tries++ < 6) settle = setTimeout(() => { void start(); }, 300); }),
     ];
-    const first = setTimeout(() => { void start(); }, 1300); // a short answer is over before anyone could interrupt it, and leaves the microphone alone
+    // Turning the microphone on reshapes the iPhone's sound and clips the end of a short line ("Yes, sir?").
+    // So he only listens for interruptions once he has more than a short line to say.
+    let first: ReturnType<typeof setTimeout>;
+    const whenLong = () => { if (closed) return; if (calls.current.saying().trim().length > 60) void start(); else first = setTimeout(whenLong, 400); };
+    first = setTimeout(whenLong, 1300);
     return () => {
       closed = true; clearTimeout(first); clearTimeout(settle);
       subscriptions.forEach(x => x.remove());
