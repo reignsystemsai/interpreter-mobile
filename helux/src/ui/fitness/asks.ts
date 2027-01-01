@@ -1,20 +1,26 @@
-/** "Helix, pull up my training." Which training screen he means, or undefined when it's about something else. */
+/** "Helix, pull up my gym training." Which training screen he means, or undefined when it's about something else. */
 export type FitnessView = 'day' | 'tell' | 'tomorrow' | 'week' | 'strength' | 'cardio' | 'pics';
-const TOPIC = /\b(?:training|fitness|work ?outs?|exercises?|gym|cardio|physique)\b/;
-// "Training" also comes up in business, and other people train too. Those go to Helix himself.
+// He says "gym" so this never gets mixed up with business training. Fitness, workout and cardio are clear enough alone.
+const GYM = /\b(?:gym|fitness|work ?outs?)\b/;
+// Other people train too, and places and how-to questions go to Helix himself.
 const NOT_HIS = /\b(?:videos?|webinar|clients?|customers?|leads?|agents?|daisy|bobby|course|call|text|email|his|her|their|near|nearby|closest|directions?|restaurants?|how do|how to|should)\b/;
-const OPEN = /\b(?:pull|bring|put|open|show|see|start|go to|get|load|up)\b/;
+const OPEN = /\b(?:pull|bring|put|open|show|see|start|go to|get|load)\b/;
+const PICS = /\b(?:progress|physique) (?:pics?|photos?|pictures?)\b/;
 export function asksFitness(words: string, here = false): FitnessView | 'close' | undefined {
-  const said = words.toLowerCase().replace(/[\u2019']/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\b(?:hey|ok|okay|helix|helux|sir|please|can you|could you|will you)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const said = words.toLowerCase().replace(/[\u2019']/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\b(?:hey|ok|okay|helix|helux|sir|please|can you|could you|will you)\b/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/\b(?:jim|gem|gin)(?= (?:training|progress|work ?out|today|tomorrow|week))|(?<=\b(?:the|my) )(?:jim|gem|gin)\b(?!s)/g, 'gym'); // how the phone sometimes hears "gym"
   if (!said || said.length > 90 || NOT_HIS.test(said)) return undefined;
-  if (/^(?:close|exit|hide|put away|im done with|done with) (?:out )?(?:of )?(?:my |the )?(?:training|fitness|work ?out|gym|cardio|progress (?:pics?|photos?|pictures?))\b/.test(said) || (here && /^(?:close|exit|hide) (?:it|this|that)$/.test(said))) return 'close';
-  if (/\bprogress (?:pics?|photos?|pictures?)\b|\b(?:my )?physique (?:pics?|photos?|pictures?)\b/.test(said)) return 'pics';
-  if (/\bam i getting (?:any )?stronger\b|\b(?:my )?(?:strength|lifts)\b.*\b(?:progress|going|doing|up)\b|\b(?:show|pull up|open) (?:me )?my (?:strength|lifts)\b/.test(said)) return 'strength';
-  if (/\bwhat(?:s| is| am| are| do)?\b.*\b(?:i|im|my|me)\b.*\b(?:training|work ?out|working out|cardio|exercises?)\b|\bwhat(?:s| is) (?:todays|tomorrows) (?:training|work ?out)\b|\bwhat.*\b(?:am i|im) (?:supposed to )?(?:training|train|be training)\b/.test(said)) return /tomorrow/.test(said) ? 'tomorrow' : 'tell';
-  if (!TOPIC.test(said)) return undefined;
-  if (/\bhow(?:s| is| are)\b.*\bcardio\b|\b(?:show|pull up|open|bring up) (?:me )?(?:up )?my cardio\b/.test(said)) return 'cardio';
-  if (/\bhow(?:s| is| are)\b.*\b(?:training|work ?outs?|gym|fitness)\b/.test(said) || (OPEN.test(said) && /\bweek\b/.test(said))) return 'week';
-  if (/^(?:my )?(?:training|fitness|work ?out)(?: (?:program|plan|board))?$/.test(said)) return 'day';
-  if (OPEN.test(said) && /\b(?:my|the|todays|tomorrows|up)\b/.test(said)) return /tomorrow/.test(said) ? 'tomorrow' : 'day';
+  const tomorrow = /\btomorrows?\b/.test(said), gym = GYM.test(said);
+  if (/^(?:close|exit|hide|put away|im done with|done with) (?:out )?(?:of )?(?:my |the )?(?:gym|fitness|work ?out|cardio|progress (?:pics?|photos?|pictures?))\b/.test(said) || (here && /^(?:close|exit|hide) (?:it|this|that|my training|the training)$/.test(said))) return 'close';
+  if (PICS.test(said)) return 'pics';
+  if (gym && /\bstronger\b|\b(?:strength|lifts)\b/.test(said)) return 'strength';
+  if (/^(?:how(?:s| is| are)|(?:show|pull up|open|bring up)(?: me)?(?: up)?) my (?:gym |fitness )?cardio\b/.test(said)) return 'cardio';
+  if (/^whats? (?:is )?my cardio (?:for )?(?:today|tomorrow)$/.test(said)) return tomorrow ? 'tomorrow' : 'tell';
+  if (/^(?:pull up|open|show|show me|bring up) my training(?: program| plan)?$/.test(said)) return 'day'; // the one clear way to say it without "gym"
+  if (!gym) return undefined;
+  if (/\bhow(?:s| is| are)\b/.test(said) || (/\bweek\b/.test(said) && /\b(?:my|this|the)\b/.test(said))) return 'week';
+  if (/\bwhat(?:s| is| am| are| do)?\b/.test(said) && /\b(?:i|im|my|me|todays|tomorrows)\b/.test(said)) return tomorrow ? 'tomorrow' : 'tell';
+  if (/^(?:my )?(?:gym|fitness|work ?out)(?: (?:training|program|plan|board))*(?: (?:for )?(?:today|tomorrow))?$/.test(said)) return tomorrow ? 'tomorrow' : 'day';
+  if (OPEN.test(said) && /\b(?:my|the|todays|tomorrows)\b/.test(said)) return tomorrow ? 'tomorrow' : 'day';
   return undefined;
 }

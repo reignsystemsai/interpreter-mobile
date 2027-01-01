@@ -46,12 +46,13 @@ export const COMMANDS: { group: string; items: [string, string][] }[] = [
     ['“Has Daisy called them?”', 'What Daisy did and when'],
     ['“Read me the transcripts”', 'Helux reads Daisy’s calls'],
   ] },
-  { group: 'Training', items: [
-    ['“Pull up my training”', 'Today’s checklist: morning, gym and cardio'],
-    ['“What am I training today?” · “What am I training tomorrow?”', 'He tells you and opens it'],
-    ['“How’s my training week?” · “How’s my cardio?” · “Am I getting stronger?”', 'Your progress'],
-    ['“Show my progress pics”', 'Latest photos first, and add another'],
-    ['“Close my training”', 'Puts it away'],
+  { group: 'Gym', items: [
+    ['“Pull up my fitness” · “Pull up my gym training”', 'Today’s checklist: morning, gym and cardio'],
+    ['“What am I training in the gym today?” · “…in the gym tomorrow?”', 'He tells you and opens it'],
+    ['“How’s my gym training week?” · “How’s my cardio?”', 'Your progress'],
+    ['“Am I getting stronger in the gym?”', 'Your lifts, and what to change'],
+    ['“Show my gym progress pics”', 'Latest photos first, and add another'],
+    ['“Close my gym training”', 'Puts it away'],
   ] },
   { group: 'Phone', items: [
     ['“Settings” · “Agents” · “Agents report”', 'Open those screens'],
