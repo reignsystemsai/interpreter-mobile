@@ -29,7 +29,7 @@ import { File, Paths } from 'expo-file-system';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { debugLog } from './voice/debugLog';
 import { micFree, speechGate, useTalkOver, useWakeName } from './voice/WakeName';
-import { isStop } from './voice/interrupt';
+import { isSleep, isStop } from './voice/interrupt';
 import { requireOptionalNativeModule } from 'expo';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
 import { sendSpokenText } from './voice/sendText';
@@ -1119,6 +1119,7 @@ function HeluxWorkspace({ preferences, update }: {
           question = line.text || question;
           if (!question || isEcho(question)) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
           debugLog('talk.heard', { text: question.slice(0, 120), ms: Date.now() - sent, located: !!here });
+          if (isSleep(question)) { dropOrder(); ended = 'bye'; return false; } // he goes quiet on the spot: no goodbye, nothing sent
           // "Yes" to what he just read back sends it; "no" drops it; anything else is a change, so he works it out again.
           const waitingOrder = takeOrder();
           if (!waitingOrder) dropOrder();

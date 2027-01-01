@@ -7,6 +7,7 @@
 // Reply lines (one JSON per line): heard, say {text, audio}, contacts {query, queries, resume}, order {order}, lists_changed, done {speech, cards, state}, error.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { isSleep } from "../../src/ui/voice/interrupt.ts";
 
 const FAST = Deno.env.get("HELUX_CLAUDE_MODEL") || "claude-haiku-5-5";
 const BACKUP = "claude-sonnet-5-5";
@@ -37,7 +38,9 @@ const SYSTEM = [
 ].join("\n");
 
 const TABLES = `Read-only PostgreSQL. One SELECT (or WITH ... SELECT) over these views only, no schema names, no semicolon, no double quotes, 60 rows at most, so count and group in SQL. Today in Eastern: (now() at time zone 'America/New_York')::date. Match names with ilike '%..%'.
-leads(id,name,phone,email,city,zip,state,readiness,starting_readiness,track['DPA ready'|'PREPHUB'],focus_areas,source['Instagram'|'Google'|'Shared / Direct'],home_price,estimated_dpa,credit_score,household_income,asked_for_credit_plan,pipeline_stage,next_action,application_started,application_submitted_et,became_dpa_ready_et,came_in_et,is_real) -- ALWAYS add "is_real" when counting (drops tests and archived)
+leads(id,name,phone,email,city,zip,state,readiness,starting_readiness,track['DPA ready'|'PREPHUB'],focus_areas,source['Instagram'|'Google'|'Shared / Direct'],home_price,estimated_dpa,credit_score,household_income,asked_for_credit_plan,pipeline_stage,next_action,application_started,application_submitted_et,became_dpa_ready_et,came_in_et,is_real,tax_returns['filed_2_years'|'filed_1_year'|'not_filed_recently'|'not_sure'],tax_years_filed,work_history['employed_2_years'|'switched_jobs_2_years'|'switched_jobs_continuous_2_years'|'in_and_out_of_work'|'recent_college_graduate'],pay_type['w2'|'1099'|'both'],savings_range) -- ALWAYS add "is_real" when counting (drops tests and archived)
+focus_areas is a text array of what each lead still has to fix: 'credit' = credit issues; 'taxes' or 'taxes_review' = tax issues; 'dti' = income issue (household income under 70,000, so debt-to-income needs review); 'job' or 'employment' = work history issues. An empty array = nothing flagged. Match with && : focus_areas && array['taxes','taxes_review']. "Income issues" means dti, job or employment; say which. Use these instead of guessing from a score or an income figure.
+When he asks about the leads that came in, or which clients have an issue, give the count first, then each person by name with city, track, readiness and what they need to fix (add credit score, tax returns filed, income or work history when that is what he asked about), and how they found us. Over six people: the count, the pattern and the ones needing attention first, then offer the rest. "Tax leads" means leads with tax issues.
 messages(lead_id,lead_name,channel['call'|'email'|'sms'|'system'],direction['inbound'|'outbound'|'internal'],subject,summary,status,at_et) -- every touch with a customer; replies are inbound
 emails_sent(lead_id,lead_name,channel,purpose,subject,content,status,detail,created_et,sent_et)
 texts_sent(lead_id,lead_name,phone,kind,status,detail,is_test,due_et,sent_et)
@@ -242,6 +245,8 @@ Deno.serve(async (req: Request) => {
         }
         const resume = Array.isArray(body.resume?.messages) ? body.resume : undefined; // coming back with the contacts he asked for
         const question = heard || clip(body.text, 4000);
+        // "Helix, sleep", "I want you to go to sleep": the phone hears it as the plain command and goes quiet. No answer is made.
+        if (!resume && isSleep(question)) { console.info(JSON.stringify({ event: "helux_sleep" })); send({ t: "heard", text: "go to sleep" }); return; }
         if (!resume) send({ t: "heard", text: heard });
         const old = Array.isArray(body.state?.history) ? body.state.history.slice(-10) : [];
         if (!question && !resume) {

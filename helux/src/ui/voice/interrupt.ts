@@ -2,7 +2,19 @@
 const NAME = /\b(?:(?:hey|hi|okay|ok|yo)\s+)?(?:helux|helix|he\s?lux|he\s?lix|felix|heelix|hellix|helics|heliks|hilux|hey\s?lux|hey\s?lix|hello\s?lux)\b[,.!?\s]*/gi;
 const flat = (s: string) => ' ' + s.toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
 const STOP = /^ (?:(?:please|okay|ok|alright|all right|no|now|sir) )*(?:stop|thats enough|that is enough|enough|as you were|be quiet|quiet|hush|shush|shut up|thats all|that is all|thatll do|never ?mind|stand down|go to sleep)(?: (?:talking|speaking|it|there|right|now|please|thanks|thank|you|sir|for|helix|helux|stop|enough))* $/;
-export const isStop = (words: string) => STOP.test(flat(words.replace(NAME, ' ')));
+// Going to sleep, however he says it: "Helix, sleep", "I want you to go to sleep", "Thanks for the brief. Sleep, sleep."
+const TAIL = '(?: (?:now|please|sir|thanks|thank|you|for|tonight|again|okay|ok))*';
+const SLEEP_ONLY = new RegExp(`^ (?:(?:please|okay|ok|alright|all right|no|now|just|sir|thanks|thank you|you can|and|so) )*(?:(?:go (?:back )?to )?(?:sleep|bed)|sleep mode|go to sleep mode|good ?night|(?:shut|power|turn)(?: yourself)? (?:off|down))(?: (?:sleep|go to sleep|good ?night))*${TAIL} $`);
+const SLEEP_LAST = new RegExp(` go (?:back )?to sleep${TAIL} $`);
+// Talking about sleep isn't telling him to sleep: "remind me to go to sleep", "what time should I go to sleep".
+const ABOUT = / (?:remind|alarm|schedule|what|when|why|how|if|cant|cannot|couldnt|dont|didnt|doesnt|not|never|should i|do i|did i|can i|help|tell|text|call|email|message|say|says|said|play|before|after|me to|him to|her to|them to|kids to|i (?:need|want|have|like|try|tried|got|had|am going|was going|will|would|usually|always)(?: to)? go|im (?:going|about|trying|ready) to) /;
+export function isSleep(words: string) {
+  const said = words.replace(NAME, ' . ').split(/[.!?;]+/).map(flat).filter(s => s.trim());
+  const last = said.at(-1);
+  if (!last || /\?\s*$/.test(words)) return false;
+  return SLEEP_ONLY.test(last) || (SLEEP_LAST.test(last) && !ABOUT.test(last));
+}
+export const isStop = (words: string) => STOP.test(flat(words.replace(NAME, ' '))) || isSleep(words);
 
 /** What was said over him: stop, his name with maybe a new question after it, or nothing meant for him. */
 export function overHim(said: string, saying: string, isYes?: (words: string) => boolean): { stop: true } | { ask: string } | undefined {
