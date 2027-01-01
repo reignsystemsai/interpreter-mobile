@@ -7,7 +7,9 @@ export type Freshness = 'checking' | 'newest' | 'ready' | 'unknown';
 
 /** Helux keeps himself on the newest version: looks when opened, when brought back and every couple of minutes, downloads quietly,
  *  and restarts into it only while nothing is happening. No closing and reopening. */
-export function useSelfUpdate(idle: boolean): Freshness {
+export function useSelfUpdate(idle: boolean, settled: () => boolean): Freshness {
+  const calm = useRef(settled);
+  calm.current = settled;
   const [state, setState] = useState<Freshness>('checking');
   const { isUpdatePending } = Updates.useUpdates(); // the iPhone's own download at launch can finish first
   const looking = useRef(false), logged = useRef(false);
@@ -44,11 +46,13 @@ export function useSelfUpdate(idle: boolean): Freshness {
   }, [idle]);
   useEffect(() => {
     if (state !== 'ready' || !idle) return;
-    const t = setTimeout(() => {
+    const t = setInterval(() => {
+      if (!calm.current()) return;
+      clearInterval(t);
       void Updates.reloadAsync({ reloadScreenOptions: { backgroundColor: '#000000', fade: true, spinner: { enabled: false } } })
         .catch(problem => debugLog('app.update', { restart: String(problem).slice(0, 140) }));
     }, 1500);
-    return () => clearTimeout(t);
+    return () => clearInterval(t);
   }, [state, idle]);
   return state;
 }

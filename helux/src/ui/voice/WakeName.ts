@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { setAudioModeAsync, setIsAudioActiveAsync } from 'expo-audio';
 import type { ExpoSpeechRecognitionModule as Speech } from 'expo-speech-recognition';
 import { debugLog } from './debugLog';
-import { overHim } from './interrupt';
+import { aboutHim, overHim, sendsOff } from './interrupt';
 
 // The iPhone often writes his name a little differently.
 const NAME = /\b(?:(?:hey|hi|okay|ok|yo)\s+)?(?:helux|helix|helixs?|helex|healix|helicks|hilix|halix|he\s?licks|he\s?lux|he\s?lix|felix|heelix|hellix|helics|heliks|hilux|hey\s?lux|hey\s?lix|hello\s?lux)\b[,.!?\s]*/gi;
@@ -45,6 +45,11 @@ export async function hearsThrough() {
 export const hearingThrough = () => !!through?.open;
 export async function earsClosed() { closeEars?.(); await letGo; }
 
+/** Told to stop, he stays down for a moment, so the end of "that'll be enough, Helix" doesn't wake him again. */
+let downUntil = 0;
+export const stayDown = () => { downUntil = Date.now() + 1800; };
+
+function beforeName(said: string) { const last = [...said.matchAll(NAME)].pop(); return last ? said.slice(0, last.index!).trim() : ''; }
 /** What was said after his name, or undefined if his name wasn't said. */
 export function afterName(said: string): string | undefined {
   const last = [...said.matchAll(NAME)].pop();
@@ -68,7 +73,7 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
     try { onPhone = speech.supportsOnDeviceRecognition(); } catch { /* use regular recognition */ }
 
     const start = async () => {
-      if (closed || running || starting || Date.now() < heldUntil || AppState.currentState !== 'active') return;
+      if (closed || running || starting || Date.now() < Math.max(heldUntil, downUntil) || AppState.currentState !== 'active') return;
       starting = true;
       try {
         await micFree();
@@ -96,11 +101,13 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
     const subscriptions = [
       speech.addListener('result', ({ isFinal, results }) => {
         failures = 0; jams = 0;
-        const rest = afterName(results[0]?.transcript ?? '');
+        const said = results[0]?.transcript ?? '', rest = afterName(said);
         if (rest === undefined || closed) return;
         // Give him a beat to finish the sentence: "Helix, what time is it?"
         clearTimeout(settle);
-        if (isFinal) woke(rest); else settle = setTimeout(() => woke(rest), rest ? 900 : 450);
+        const before = beforeName(said);
+        if (sendsOff(before, rest) || aboutHim(before, rest)) return;
+        if (isFinal) woke(rest); else settle = setTimeout(() => woke(rest), rest ? 900 : before.split(/\s+/).length > 2 ? 1000 : 450);
       }),
       speech.addListener('error', ({ error, message }) => {
         if (closed || error === 'aborted' || error === 'no-speech' || error === 'speech-timeout') return;

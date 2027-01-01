@@ -29,7 +29,7 @@ import { File, Paths } from 'expo-file-system';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { debugLog } from './voice/debugLog';
 import { useSelfUpdate, versionLine } from './workspace/selfUpdate';
-import { greet, micFree, speechGate, useTalkOver, useWakeName } from './voice/WakeName';
+import { greet, micFree, stayDown, speechGate, useTalkOver, useWakeName } from './voice/WakeName';
 import { isSleep, isStop } from './voice/interrupt';
 import { requireOptionalNativeModule } from 'expo';
 import { AddContactGlass, ContactCard, ContactsReel, EmailGlass, findContact, PhoneGlass, spokenEmail, type Flow } from './voice/Touchless';
@@ -314,7 +314,8 @@ function HeluxWorkspace({ preferences, update }: {
     return () => sub.remove();
   }, []);
   /** Asks him one thing, lets him answer, then listens for what you say next. */
-  const askAloud = async (input: { audio: string } | { text: string }) => {
+  const calledNow = useRef(false); // he was just called by name, so the next words are for him
+  const askAloud = async (input: { audio: string; open?: boolean } | { text: string }) => {
     const turn = talkTurn.current;
     let next: 'more' | 'miss' | 'bye' | 'stop' = 'stop';
     saying.current = ''; setThinking(true);
@@ -369,7 +370,8 @@ function HeluxWorkspace({ preferences, update }: {
       const audio = await new File(uri).base64();
       debugLog('talk.sent', { handsFree: true, ms: Date.now() - spokeAt, kb: Math.round(audio.length / 1365) });
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      await askAloud({ audio });
+      const open = !calledNow.current; calledNow.current = false; // he may be hearing you talk to someone else
+      await askAloud({ audio, open });
     } catch (e) {
       debugLog('talk.error', { at: 'hands-free', message: String(e) });
       if (turn === talkTurn.current) endConversation('mic');
@@ -445,10 +447,10 @@ function HeluxWorkspace({ preferences, update }: {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const turn = ++talkTurn.current;
     quietSince.current = Date.now();
-    goHandsFree(true); warmUpHelux();
+    goHandsFree(true); warmUpHelux(); calledNow.current = true;
     talkWhere.current = whereIfAllowed();
     void (async () => {
-      if (/\w+\s+\w+/.test(rest)) { await askAloud({ text: rest }); return; }
+      if (/\w+\s+\w+/.test(rest)) { calledNow.current = false; await askAloud({ text: rest }); return; }
       try {
         const ready = HELLOS.map((_, n) => n).filter(n => hellos.current[n] && n !== lastHello.current);
         const n = ready.length ? ready[Math.floor(Math.random() * ready.length)]! : 0;
@@ -1107,7 +1109,7 @@ function HeluxWorkspace({ preferences, update }: {
   const SCRAP = /^(?:and|so|but|or|um+|uh+|well|i said|the|a|i)[\s.,…!?]*$/i; // the front of a sentence he was cut off on
   const GOODBYE = /^(?:(?:no|okay|ok|alright|all right|thanks|thank you)[,.!\s]+)*(?:that's all|that is all|that's it|that'll be all|goodbye|good bye|bye|good ?night|stop(?: listening)?|go to sleep|never ?mind|i'm done|we're done|thank you|thanks)(?:[,\s]+(?:helix|helux|sir|for now|now|thanks|thank you|bye))*[.!\s]*$/i;
   /** Talking: he starts speaking with his first sentence while the rest is still coming. */
-  const talkWorld = async (input: { audio: string } | { text: string }): Promise<'more' | 'miss' | 'bye' | 'stop'> => {
+  const talkWorld = async (input: { audio: string; open?: boolean } | { text: string }): Promise<'more' | 'miss' | 'bye' | 'stop'> => {
     const turn = talkTurn.current;
     const sent = Date.now();
     const live = () => turn === talkTurn.current && !holdRef.current;
@@ -1151,6 +1153,7 @@ function HeluxWorkspace({ preferences, update }: {
           if (daisyDraft.current && /^(send it|go ahead|yes|do it|approve it?)\b/i.test(question)) { order = question; return false; }
           if (isStop(question) || GOODBYE.test(question)) { ended = 'bye'; return false; }
           if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
+        } else if (line.t === 'ignored') { ended = 'miss'; debugLog('talk.ignored'); setPlaces(p => p ? { ...p, busy: false, live: undefined } : p); return false; // you were talking to someone else
         } else if (line.t === 'order') { showOrder(line.order);
         } else if (line.t === 'contacts') { next = { resume: line.resume, contacts: searchContacts(line.query), groups: (line.queries ?? [line.query]).map(searchContacts) };
         } else if (line.t === 'lists_changed') { void refreshLists();
@@ -1369,7 +1372,7 @@ function HeluxWorkspace({ preferences, update }: {
     () => { voiceOutput.stop(); talkTurn.current++; reading.current++; dialQueue.current = []; setThinking(false); setTalkedOver(true); void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); },
     what => {
       setTalkedOver(false);
-      if (what === 'stop') { dropOrder(); if (handsFreeRef.current) goHandsFree(false); return; } // asleep until he hears his name
+      if (what === 'stop') { stayDown(); dropOrder(); if (handsFreeRef.current) goHandsFree(false); return; } // asleep until he hears his name
       quietSince.current = Date.now(); goHandsFree(true); talkWhere.current = whereIfAllowed();
       if (/\w+\s+\w+/.test(what.ask) || (pendingOrder.current && orderReply(what.ask) !== 'other')) void askAloud({ text: what.ask }); else void listenOn();
     }, words => !!pendingOrder.current && orderReply(words) === 'yes');
@@ -1378,7 +1381,8 @@ function HeluxWorkspace({ preferences, update }: {
   useWakeName(waiting, wakeUp);
   // Updates load by themselves, and only while you're on Home or Settings with nothing going on.
   const freshness = useSelfUpdate(Boolean(profile) && (tab === 'home' || tab === 'settings') && !pane && !callOpen && !handsFree && !thinking && !holdTalk && !talkedOver
-    && !voiceOutput.speaking && !voiceOutput.preparing && !flow && !helping && !places && !list && !watched && !searching && !typing && !recordingMemo && !busy && !pendingOrder.current);
+    && !voiceOutput.speaking && !voiceOutput.preparing && !flow && !helping && !places && !list && !watched && !searching && !typing && !recordingMemo && !busy && !pendingOrder.current,
+    () => Date.now() - quietSince.current > 600000); // a restart would forget what you were just talking about
   // The iPhone stops hearing him once the screen locks, so keep it on while he's waiting or talking with you.
   const stayOn = waiting || handsFree;
   useEffect(() => {
