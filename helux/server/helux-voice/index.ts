@@ -25,6 +25,7 @@ const SYSTEM = [
   "Doug runs DPA Help Center (down payment help for first-time home buyers in Florida and Georgia). Each lead is either on the PREPHUB track (still preparing) or DPA ready (100% ready). Daisy is his AI caller. LeadLeve sends leads to members; Bobby is a member handling credit leads and calls. First-Time Homebuyers (fthomebuyers.com, its app and home search) is his real estate side: buyers, showings, realtors, and the home inspection and home insurance companies buyers pick from. MortgageLeve is his loan team's list and RealtorLeve is where realtors work. Speech is often misheard: 'credit levy' or 'lead levy' means LeadLeve, 'prep hub' means PREPHUB.",
   "For ANYTHING about his business (leads, customers, cities, calls, texts, emails, alerts, bookings, ads, visitors, Bobby, home buyers, showings, realtors, inspectors, insurance companies, documents, loans, his calendar, how it's going) use business_lookup, never memory or a guess. Run several lookups together when it helps. If a lookup fails, fix the query and try again. Say numbers plainly, and say so when the numbers are too small to prove anything.",
   "Lifestyle 6 is his personal command center. For ANYTHING about his own life (today's priorities, to-dos, cash, cards, bills, school, projects, goals, health, Airbnb stays, updates from his email) use lifestyle_lookup, never memory or a guess, and ask only for the areas you need. Say figures as they are and mention their date if they're more than two days old; bank figures beat figures he typed. Leave health and money out unless he asks about them or asks for a Lifestyle 6 brief.",
+  "lifestyleLocked means his Lifestyle 6 needs his 4-digit code. When he asks about Lifestyle 6 or his own life, use lifestyle_lookup right away and say nothing first: the phone opens the code pad by itself. For a plain 'brief me', leave Lifestyle 6 out and don't mention it. Personal contacts are behind the same code: use find_contact as usual and the pad opens if it's needed. lifestyleOpen means it's open, and it closes the moment he changes the subject, so judge every answer: while you two are still on his Lifestyle 6 or someone from his personal contacts, start the answer with the mark [6]. That includes follow-ups, repeats, 'okay', 'thanks' and short questions back to him about it. When he has moved on to the business, a client, the news or anything else, leave [6] out. He never hears the mark.",
   "'Brief me on Lifestyle 6' or 'my day': priorities, money and calendar together, then about five short sentences: what is overdue or due today, what is next, cash and any bill or card due this week, and one recommendation. If he just says 'brief me', do the business brief and add the one or two most urgent things from his Lifestyle 6 priorities.",
   "'Brief me' on the business: cover today's new leads by track, notable customer replies, calls and bookings, alerts that need him, and one recommendation, in about five short sentences. Skip routine alerts from Render Watch, Millie and Dot (Dot is switched off).",
   "'Did we miss any calls?': use missed_calls for the day, one line per person: who, when, and whether anyone called or texted them back. Check messages for a text from them around the same time. Then offer to have Daisy call them back; when he says so, use place_order with what they wrote or called about.",
@@ -280,7 +281,24 @@ Deno.serve(async (req: Request) => {
   }
   const body: any = await incoming;
   const lockOn = async () => { const { data } = await admin.from("helux_settings").select("value").eq("key", "face_id_lock").maybeSingle(); return data?.value !== "off"; };
-  if (body?.warm) return reply({ ok: true, lock: await lockOn() });
+  if (body?.warm) { const { data } = await admin.from("helux_settings").select("value").eq("key", "life_code_lock").maybeSingle(); return reply({ ok: true, lock: await lockOn(), code: data?.value === "on" }); }
+
+  // Lifestyle 6 opens with a 4-digit code. The right one earns a signed pass that lasts ten minutes.
+  const sign = async (until: string) => { const e = new TextEncoder(), k = await crypto.subtle.importKey("raw", e.encode(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]); return base64(new Uint8Array(await crypto.subtle.sign("HMAC", k, e.encode("helux-life:" + until)))); };
+  const freshPass = async () => { const until = String(Date.now() + 10 * 60000); return until + "." + await sign(until); };
+  if (body?.life_code !== undefined) {
+    const { data, error } = await admin.rpc("helux_life_code_check", { p_code: clip(body.life_code, 8) });
+    if (error) return reply({ ok: false }, 500);
+    if (!data?.ok) return reply(data);
+    return reply({ ok: true, pass: await freshPass() });
+  }
+  const lifeShut = async () => {
+    if (body.code_lock !== true) return false;
+    const [until, sig] = clip(body.life_pass, 200).split(".");
+    if (sig && Number(until) > Date.now() && sig === await sign(until)) return false;
+    const { data } = await admin.from("helux_settings").select("value").eq("key", "life_code_lock").maybeSingle();
+    return data?.value === "on";
+  };
 
   const stopper = new AbortController();
   const encoder = new TextEncoder();
@@ -292,8 +310,10 @@ Deno.serve(async (req: Request) => {
       // Plain ASCII lines, so the phone never has to stitch split characters back together.
       const send = (v: unknown) => { if (!stopper.signal.aborted) out.enqueue(encoder.encode(JSON.stringify(v).replace(/[\u0080-\uffff]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")) + "\n")); };
       let speaking = Promise.resolve();
+      let lifeTalk = body.personal === true;
       const say = (text: string) => {
-        const line = text.replace(/[*_#`]+/g, "").replace(/\s+/g, " ").trim();
+        if (text.includes("[6]")) lifeTalk = true; // his own mark that this answer is still about Lifestyle 6; never said out loud
+        const line = text.replace(/\[6\]/g, "").replace(/[*_#`]+/g, "").replace(/\s+/g, " ").trim();
         if (!line) return;
         const audio = voice(line, oa, stopper.signal);
         speaking = speaking.catch(() => undefined).then(async () => { const a = await audio; mark("firstVoice"); send({ t: "say", text: line, audio: a }); });
@@ -323,7 +343,10 @@ Deno.serve(async (req: Request) => {
         if (!resume) send({ t: "heard", text: heard });
         // A phone with the lock says whether Doug was just confirmed by Face ID. If not, nothing private is looked up, and nothing said earlier is repeated.
         const stranger = body.lock === true && body.owner_here !== true && await lockOn();
-        const old = !stranger && Array.isArray(body.state?.history) ? body.state.history.slice(-10) : [];
+        const noLife = await lifeShut(), lifeOpen = body.code_lock === true && !noLife;
+        // Once Lifestyle 6 is closed, what was said from it is forgotten; the rest of the conversation stays.
+        const past: any[] = !stranger && Array.isArray(body.state?.history) ? body.state.history.filter((m: any) => !(noLife && m?.life)).slice(-10) : [];
+        const old = past.map(({ life: _life, ...m }: any) => m);
         if (!question && !resume) {
           say("I didn't catch that, sir."); await speaking;
           send({ t: "done", speech: "I didn't catch that, sir.", cards: [], state: body.state ?? {} }); return;
@@ -332,7 +355,7 @@ Deno.serve(async (req: Request) => {
           ? { near: clip(body.location.near, 160) || undefined, lat: body.location.lat, lon: body.location.lon } : undefined;
         // The conversation is open and he didn't say the name: it may be him talking to someone else in the room.
         const overheard = !resume && body.open === true && !/\bhe[\s-]?l+[iu]x\b/i.test(question);
-        const input = resume ? String(resume.input) : JSON.stringify({ question, mayNotBeForYou: overheard || undefined, yourLastAnswerWasLookedUp: Array.isArray(body.state?.looked) && body.state.looked.length ? clip(body.state.looked.join('; '), 400) : undefined, localTime: clip(body.local_time, 80) || undefined, location: loc,
+        const input = resume ? String(resume.input) : JSON.stringify({ question, mayNotBeForYou: overheard || undefined, yourLastAnswerWasLookedUp: Array.isArray(body.state?.looked) && body.state.looked.length ? clip(body.state.looked.join('; '), 400) : undefined, localTime: clip(body.local_time, 80) || undefined, location: loc, lifestyleLocked: noLife || undefined, lifestyleOpen: lifeOpen || undefined,
           ...(body.lists ? { miamiTime: new Date().toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "full", timeStyle: "short" }), phoneTimeZone: clip(body.time_zone, 50) || undefined } : {}) });
         const messages: any[] = resume ? resume.messages : [...old, { role: "user", content: input }];
         if (resume) messages.push({ role: "user", content: [...(resume.results ?? []), ...(Array.isArray(resume.waiting) ? resume.waiting : [resume.waiting]).slice(0, 25).map((id: string, n: number) => {
@@ -410,6 +433,7 @@ Deno.serve(async (req: Request) => {
           if (stop === "pause_turn") { messages.push({ role: "assistant", content }); continue; }
           if (!uses.length) break;
           if (stranger) { console.info(JSON.stringify({ event: "helux_who_is_this" })); send({ t: "verify" }); return; } // the phone asks for Face ID, then asks again
+          if (noLife && uses.some(u => u.name === "lifestyle_lookup")) { send({ t: "code" }); return; } // the code pad opens, then he asks again
           talk(true);
           if (all && !/\s$/.test(all)) { all += " "; spoken = all.length; }
           // A number must have come from a record, his contacts or his own words; never from the model's head.
@@ -561,14 +585,15 @@ Deno.serve(async (req: Request) => {
         }
         talk(true);
         const mk = all.indexOf("###");
-        const speech = clip((mk >= 0 ? all.slice(0, mk) : all).replace(/\s+/g, " "), 1500);
+        const speech = clip((mk >= 0 ? all.slice(0, mk) : all).replace(/\[6\]/g, "").replace(/\s+/g, " "), 1500);
         const cards = mk >= 0 ? readCards(all.slice(mk)) : [];
         if (!speech) say(cards.length ? "Here's what I found, sir." : "I couldn't find that, sir.");
-        const before = resume && Array.isArray(body.state?.history) ? body.state.history : old;
-        const history = [...before, { role: "user", content: input },
-          { role: "assistant", content: (speech || "Here's what I found, sir.") + (memo ? "\n" + memo : "") + (cards.length ? `\n${MARK}\n` + JSON.stringify(cards.map(c => ({ title: c.title, target: c.place }))) : "") }].slice(-10);
+        if (looked.some(x => x.startsWith("lifestyle_lookup"))) lifeTalk = true;
+        const mark6 = lifeTalk ? { life: true } : {};
+        const history = [...past, { role: "user", content: input, ...mark6 },
+          { role: "assistant", ...mark6, content: (speech || "Here's what I found, sir.") + (memo ? "\n" + memo : "") + (cards.length ? `\n${MARK}\n` + JSON.stringify(cards.map(c => ({ title: c.title, target: c.place }))) : "") }].slice(-10);
         // Cards can show while he is still talking.
-        send({ t: "done", speech, cards, state: { history, looked, script } });
+        send({ t: "done", speech, cards, life: lifeTalk || undefined, life_pass: lifeOpen && lifeTalk ? await freshPass() : undefined, state: { history, looked, script } });
         await speaking;
         mark("end");
         console.info(JSON.stringify({ event: "helux_brain_ok", model, searches, lookups, reigned, listed: memo.startsWith("(List"), trimmed, located: !!loc?.near, cards: cards.length, ms: marks }));

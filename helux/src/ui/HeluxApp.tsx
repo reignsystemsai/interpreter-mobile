@@ -58,10 +58,12 @@ import { InboxScreen } from './workspace/InboxScreen';
 import { importPhoto, loadPhotos } from './workspace/photos';
 import { useCallMedia } from './workspace/callMedia';
 import { useHeluxVoiceOutput } from './workspace/voiceOutput';
-import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, warmUpHelux, fetchHeluxVoice, watchCall, callSummary, currentLists, listSeen, saveList, stopList, type Order, type VoiceInput } from './workspace/helixCore';
+import { approveDaisy, askHelixWorld, askHeluxCrm, orderDaisy, type CrmCustomer, fetchPrephubCustomers, signOutOfHelixCore, suggestReplies, talkToHelux, closeLifestyle, keepLifestyle, lifestyleOpen, lifestyleUnlocked, warmUpHelux, fetchHeluxVoice, watchCall, callSummary, currentLists, listSeen, saveList, stopList, type Order, type VoiceInput } from './workspace/helixCore';
 import * as Location from 'expo-location';
 import { PlacesGlass, type Places } from './voice/PlacesGlass';
 import { CALL_DOCK, CallGlass, CallTab } from './voice/CallGlass';
+import { CodePad } from './voice/CodePad';
+import { closesLifestyle, doneReply } from './voice/lifeAsk';
 import { ListGlass, ListTab } from './voice/ListGlass';
 import { inList, savedLine, type ListView, type Plan, type SentList } from './voice/callList';
 import { afterCall, asksToEnd, asksToHide, asksToRead, conversation, offer, asksToSee, follow, isOver, report as callReport, spoke, withoutTranscript, type Watched } from './voice/callWatch';
@@ -301,7 +303,15 @@ function HeluxWorkspace({ preferences, update }: {
     await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
     return talkRec.uri;
   });
+  // Lifestyle 6 is open only while he's in it. Another subject, a goodbye or leaving Helux closes it at once; a quiet minute and Helix asks.
+  // Every way back in needs the code again.
+  const lifeAt = useRef(0), lifeAsk = useRef(false), lifeKept = useRef(false), lifeBefore = useRef(false);
+  const codeLine = () => lifeBefore.current ? 'We’re going back into Lifestyle 6, sir. Please provide your code.' : 'Please enter your 4-digit code.';
+  const shutLife = (why: string) => { lifeAsk.current = false; if (lifestyleUnlocked()) debugLog('life.closed', { why }); closeLifestyle(); };
+  const lifeStale = () => lifestyleUnlocked() && Date.now() - lifeAt.current > 60000;
   const endConversation = (why: string) => {
+    if (lifeAsk.current) shutLife('no answer'); // he asked and heard nothing back: closed is the safe side
+    else if (why === 'bye' || why === 'left the app') shutLife(why);
     if (!handsFreeRef.current) return;
     debugLog('convo.end', { why });
     talkTurn.current++;
@@ -311,7 +321,7 @@ function HeluxWorkspace({ preferences, update }: {
   const endRef = useRef(endConversation);
   endRef.current = endConversation;
   useEffect(() => {
-    const sub = AppState.addEventListener('change', state => { if (state === 'background') endRef.current('left the app'); });
+    const sub = AppState.addEventListener('change', state => { if (state === 'background') { endRef.current('left the app'); shutLife('left the app'); } });
     return () => sub.remove();
   }, []);
   /** Asks him one thing, lets him answer, then listens for what you say next. */
@@ -327,6 +337,14 @@ function HeluxWorkspace({ preferences, update }: {
     if (next !== 'miss') quietSince.current = Date.now(); // background noise doesn't restart the clock
     if (next === 'bye' || next === 'stop') endConversation(next);
     else void listenOn();
+  };
+  const askDone = async () => {
+    const turn = ++talkTurn.current;
+    lifeAsk.current = true; goHandsFree(true); debugLog('life.ask');
+    await say('Are we done with Lifestyle 6, sir?');
+    if (turn !== talkTurn.current) { lifeAsk.current = false; return; } // he spoke over it or pressed the H; it comes up again later
+    quietSince.current = Date.now(); calledNow.current = true;
+    void listenOn();
   };
   /** Listens without a button: starts when you talk, sends when you stop. */
   const listenOn = async () => {
@@ -465,6 +483,11 @@ function HeluxWorkspace({ preferences, update }: {
       if (turn === talkTurn.current) await listenOn();
     })();
   };
+  // The code pad for Lifestyle 6: opens when he needs the code, and hands back whether it was right.
+  const codeDone = useRef<((ok: boolean) => void) | undefined>(undefined);
+  const [codePad, setCodePad] = useState(false);
+  const endCode = (ok: boolean) => { setCodePad(false); if (ok) { lifeAt.current = Date.now(); lifeKept.current = false; lifeBefore.current = true; } const done = codeDone.current; codeDone.current = undefined; done?.(ok); };
+  const askCode = () => new Promise<boolean>(done => { codeDone.current?.(false); codeDone.current = done; setPane(null); closeFlow(); setTab('home'); setCodePad(true); });
   const micTries = useRef(0);
   const activateVoice = useCallback(async () => {
     // Always try the phone's own prompt first (Android reports "can't ask" before it has ever asked).
@@ -566,9 +589,16 @@ function HeluxWorkspace({ preferences, update }: {
   // ───────── Contacts, organized: Favorites · Business · Personal · Customers ─────────
   const [book, setBook] = useState<Book>(loadBook);
   const [customers, setCustomers] = useState<CrmCustomer[]>([]);
+  /** Personal people are part of Lifestyle 6, so they open with the same code. Business, clients and the CRM don't need it. */
+  const isPersonal = (category: Category) => category === 'personal' || category === 'favorites';
   // No category → the four category boxes. A category (e.g. "business contacts") → straight into it.
   const openContacts = (category: Category | null = null, adding = false) => {
     tourRun.current++;
+    if ((adding || (category && isPersonal(category))) && !lifestyleOpen()) {
+      void say(codeLine());
+      void askCode().then(ok => { voiceOutput.stop(); if (ok) openContacts(category, adding); });
+      return;
+    }
     if (preferences.contactsLocked) {
       void LocalAuthentication.authenticateAsync({ promptMessage: 'Unlock your contacts' }).then(result => {
         if (!result.success) return;
@@ -963,13 +993,19 @@ function HeluxWorkspace({ preferences, update }: {
   /** People saved on this phone that fit "inspector fort lauderdale": name, company, job, city and your own groups all count. */
   const searchContacts = (query: string) => {
     const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1 && !/^(?:the|in|at|my|from|for|of|and|contact|contacts)$/.test(w));
-    if (!words.length) return [];
+    if (!words.length) return { list: [], personal: false };
     const extra = new Map(contacts.contacts.map(c => [c.id, JSON.stringify(c).toLowerCase()]));
-    return CATEGORIES.flatMap(({ key, label }) => key === 'crm' ? [] : contactRows(key).map(row => {
+    // Phone contacts that were never placed in a group count as Personal.
+    const loose = contacts.contacts.filter(c => c.phoneNumbers[0] && !categoryOf(c.id)).map(c => ({ id: c.id, name: c.displayName, phone: c.phoneNumbers[0]!.value }));
+    const all = CATEGORIES.flatMap(({ key, label }) => key === 'crm' ? [] : [...contactRows(key), ...(key === 'personal' ? loose : [])].map(row => {
       const group = book.labels?.[key] || label;
       const about = `${row.name} ${group} ${extra.get(row.id) ?? ''}`.toLowerCase();
-      return { name: row.name, group, phone: row.phone, score: words.filter(w => about.includes(w)).length };
-    })).filter(c => c.score > 0).sort((a, b) => b.score - a.score).slice(0, 12).map(({ name, group, phone }) => ({ name, group, phone }));
+      return { name: row.name, group, phone: row.phone, personal: isPersonal(key), score: words.filter(w => about.includes(w)).length };
+    })).filter(c => c.score > 0).sort((a, b) => b.score - a.score);
+    // While Lifestyle 6 is closed only business people come back, unless a personal contact is the better match.
+    const business = all.filter(c => !c.personal), better = all.some(c => c.personal && c.score > (business[0]?.score ?? 0));
+    const use = lifestyleOpen() ? all : business;
+    return { list: use.slice(0, 12).map(({ name, group, phone }) => ({ name, group, phone })), personal: lifestyleOpen() ? !!all[0]?.personal : better };
   };
   /** Helix remembers what really happened to an order, so he never says a call wasn't placed when it was, or was when it wasn't. */
   const noteOrder = (note: string) => {
@@ -1130,7 +1166,7 @@ function HeluxWorkspace({ preferences, update }: {
     const turn = talkTurn.current;
     const sent = Date.now();
     const live = () => turn === talkTurn.current && !holdRef.current;
-    let question = 'text' in input ? input.text : '', order = '', view: 'show' | 'hide' | 'confirm' | 'end' | undefined, showIt = false, wrap: ReturnType<typeof afterCall>, read: 'message' | 'all' | 'no' | undefined, ended: 'miss' | 'bye' | undefined, approved: Order | undefined, sendNow: Order | undefined, dropped = false, spoke = false, failed: Error | undefined;
+    let question = 'text' in input ? input.text : '', order = '', life: 'yes' | 'no' | undefined, view: 'show' | 'hide' | 'confirm' | 'end' | undefined, showIt = false, wrap: ReturnType<typeof afterCall>, read: 'message' | 'all' | 'no' | undefined, ended: 'miss' | 'bye' | undefined, approved: Order | undefined, sendNow: Order | undefined, dropped = false, spoke = false, failed: Error | undefined;
     let mouth: ReturnType<typeof voiceOutput.talk> | undefined;
     try {
       let here = await Promise.race([talkWhere.current ?? Promise.resolve(undefined), wait(600).then(() => undefined)]);
@@ -1139,14 +1175,21 @@ function HeluxWorkspace({ preferences, update }: {
       let retried = false;
       for (let step = 0; next && step < 8; step++) {
       const asking: VoiceInput = next; next = undefined;
-      let complete = false, prove = false;
+      let complete = false, prove = false, code = false;
       await talkToHelux(asking, worldState.current, here, ownerIsHere(), line => {
         if (!live()) return false;
+        if (line.t === 'code') { code = complete = true; return false; } // Lifestyle 6: the 4-digit code first
         if (line.t === 'verify') { prove = complete = true; return false; } // private: a look at the phone first
         if (line.t === 'heard') {
           question = line.text || question;
           if (!question || isEcho(question) || SCRAP.test(question)) { ended = 'miss'; return false; } // just noise: keep listening, don't nag
           debugLog('talk.heard', { text: question.slice(0, 120), ms: Date.now() - sent, located: !!here });
+          if (lifeAsk.current || (lifestyleUnlocked() && closesLifestyle(question))) {
+            const answer = lifeAsk.current ? doneReply(question) : 'yes';
+            lifeAsk.current = false;
+            if (answer !== 'other') { life = answer; return false; }
+            // He went on to something else: if the answer isn't about Lifestyle 6, it closes below.
+          }
           if (isSleep(question)) { dropOrder(); ended = 'bye'; return false; } // he goes quiet on the spot: no goodbye, nothing sent
           // "Yes" to what he just read back sends it; "no" drops it; anything else is a change, so he works it out again.
           const waitingOrder = takeOrder();
@@ -1174,7 +1217,10 @@ function HeluxWorkspace({ preferences, update }: {
           if (placesRef.current) setPlaces(p => p ? { ...p, busy: true, live: question } : p);
         } else if (line.t === 'ignored') { ended = 'miss'; debugLog('talk.ignored'); setPlaces(p => p ? { ...p, busy: false, live: undefined } : p); return false; // you were talking to someone else
         } else if (line.t === 'order') { if (line.order.go) sendNow = line.order; else showOrder(line.order);
-        } else if (line.t === 'contacts') { next = { resume: line.resume, contacts: searchContacts(line.query), groups: (line.queries ?? [line.query]).map(searchContacts) };
+        } else if (line.t === 'contacts') {
+          const found = (line.queries ?? [line.query]).map(searchContacts), personal = found.some(f => f.personal);
+          if (personal && !lifestyleOpen()) { code = complete = true; return false; } // someone personal: the code first
+          next = { resume: line.resume, contacts: found[0]!.list, groups: found.map(f => f.list), personal };
         } else if (line.t === 'lists_changed') { void refreshLists();
         } else if (line.t === 'say') {
           if (!line.audio) return true;
@@ -1183,6 +1229,8 @@ function HeluxWorkspace({ preferences, update }: {
           mouth!.add(Uint8Array.from(atob(line.audio), c => c.charCodeAt(0)));
         } else if (line.t === 'done') {
           complete = true;
+          if (line.life) { lifeAt.current = Date.now(); lifeKept.current = false; if (line.life_pass) keepLifestyle(line.life_pass); }
+          else shutLife('another subject');
           worldState.current = line.state;
           // He remembers what's on the screen, so "which of these is best?" doesn't need another search.
           const last = (line.state as { history?: { role: string; content: string }[] } | undefined)?.history?.at(-1);
@@ -1195,6 +1243,13 @@ function HeluxWorkspace({ preferences, update }: {
         } else { complete = true; failed = new Error(line.error); }
         return true;
       });
+      if (code) {
+        setThinking(false); await mouth?.end().catch(() => undefined); mouth = undefined;
+        const line6 = codeLine(), right = askCode(); void say(line6);
+        if (await right) { voiceOutput.stop(); if (live()) { spoke = false; setThinking(true); next = { text: question }; } }
+        else { ended = 'bye'; voiceOutput.stop(); }
+        continue;
+      }
       if (prove) {
         setThinking(false); await mouth?.end().catch(() => undefined); mouth = undefined;
         if (await confirmOwner('Helix needs to know it’s you')) { if (live()) { spoke = false; setThinking(true); next = { text: question }; } }
@@ -1202,13 +1257,15 @@ function HeluxWorkspace({ preferences, update }: {
         continue;
       }
       // The line dropped before he said anything: ask once more with the same words, instead of going silent on you.
-      if (!complete && !next && !retried && !spoke && question && live() && !(order || ended || approved || dropped || view || wrap || read)) {
+      if (!complete && !next && !retried && !spoke && question && live() && !(order || life || ended || approved || dropped || view || wrap || read)) {
         retried = true; debugLog('talk.retry'); next = { text: question };
       }
       }
-    } catch (problem) { if (!order && !ended && !approved && !dropped && !view && !wrap && !read) failed = problem instanceof Error ? problem : new Error(String(problem)); }
+    } catch (problem) { if (!order && !life && !ended && !approved && !dropped && !view && !wrap && !read) failed = problem instanceof Error ? problem : new Error(String(problem)); }
     if (!live()) return 'stop';
     if (ended) return ended;
+    if (life === 'yes') { shutLife('he said so'); await say('Lifestyle 6 is closed, sir.'); return 'more'; }
+    if (life === 'no') { lifeAt.current = Date.now(); lifeKept.current = true; await say('Very good, sir.'); return 'more'; } // one more minute; if it stays quiet it closes without asking again
     if (dropped) { await say('Okay, I won’t.'); return 'more'; }
     // While Daisy is on the phone he answers only to his name, so he doesn't mistake the call in the room for you.
     if (approved) { await carryOut(approved); return watchedRef.current && !watchedRef.current.endedAt ? 'bye' : 'more'; }
@@ -1390,10 +1447,10 @@ function HeluxWorkspace({ preferences, update }: {
     : callOpen || voiceOutput.speaking || recordingMemo ? null
     : dictating ? 'dictate' : speechMenu ? 'menu' : null, // always-on listening paused: hold the H to talk
     heard, () => setSpeechMenu(false));
-  const lock = useOwnerLock(Boolean(profile), callOpen || incoming, () => { talkTurn.current++; voiceOutput.stop(); endRef.current('locked'); setPane(null); closeFlow(); });
+  const lock = useOwnerLock(Boolean(profile), callOpen || incoming, () => { talkTurn.current++; voiceOutput.stop(); endRef.current('locked'); shutLife('locked'); lifeBefore.current = false; endCode(false); setPane(null); closeFlow(); });
   // Say his name any time Helux is open and he isn't busy. "Voice commands" in Settings turns this off.
   busyTalking.current = thinking || voiceOutput.speaking; onScreen.current = !callOpen && !incoming;
-  talkFree.current = !lock.locked && !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
+  talkFree.current = !lock.locked && !codePad && !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
   // Talk over him: "Helix, stop", "Helix, that's enough", "Helix, as you were" and he goes silent on the spot.
   // The microphone opens while he is thinking, so his voice is the same loudness from his first word to his last.
   useTalkOver((thinking || voiceOutput.speaking || voiceOutput.preparing || talkedOver) && talkFree.current && preferences.voiceCommands && voiceGate === 'granted' && !holdTalk && Platform.OS === 'ios',
@@ -1407,6 +1464,19 @@ function HeluxWorkspace({ preferences, update }: {
     }, words => !!pendingOrder.current && orderReply(words) === 'yes');
   const waiting = talkFree.current && preferences.voiceCommands && voiceGate === 'granted'
     && !holdTalk && !handsFree && !thinking && !voiceOutput.speaking && !voiceOutput.preparing && !talkedOver;
+  const waitingNow = useRef(false); waitingNow.current = waiting;
+  const lifeTick = useRef(() => undefined as void);
+  lifeTick.current = () => {
+    if (!lifestyleUnlocked() || codePad || lock.locked) return;
+    if (flowRef.current?.kind === 'contacts') { lifeAt.current = Date.now(); return; } // he's in his contacts right now
+    if (!lifeStale() || lifeAsk.current) return;
+    if (lifeKept.current) { if (!thinking && !handsFreeRef.current) shutLife('quiet'); return; }
+    if (waitingNow.current && !pendingOrder.current && !(watchedRef.current && !watchedRef.current.endedAt)) void askDone();
+    else if (Date.now() - lifeAt.current > 120000 && !thinking && !handsFreeRef.current) shutLife('left open'); // on a call or in another screen: closed quietly
+  };
+  const inContacts = flow?.kind === 'contacts', wasInContacts = useRef(false);
+  useEffect(() => { if (wasInContacts.current && !inContacts) shutLife('left contacts'); wasInContacts.current = inContacts; }, [inContacts]);
+  useEffect(() => { const t = setInterval(() => lifeTick.current(), 3000); return () => clearInterval(t); }, []);
   const callLive = !!watched && watched.status !== 'ready' && !watched.endedAt;
   useEffect(() => { callIsLive(callLive); return () => callIsLive(false); }, [callLive]);
   useWakeName(waiting, wakeUp);
@@ -1513,8 +1583,8 @@ function HeluxWorkspace({ preferences, update }: {
       ])} />;
   } else if (tab === 'home') {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
-      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={showCall || showList || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
-      small={heluxWaiting} away={!!helping} holdDocked={showCall || showList} dockAt={showCall || showList ? CALL_DOCK : categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
+      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={codePad || showCall || showList || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
+      small={heluxWaiting} away={!!helping} holdDocked={!codePad && (showCall || showList)} dockAt={showCall || showList || codePad ? CALL_DOCK : categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
       intro={intro} mic={speechMenu || holdTalk || thinking || handsFree} speaking={voiceOutput.speaking} pressed={holdTalk} onHold={holdH}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
@@ -1568,17 +1638,17 @@ function HeluxWorkspace({ preferences, update }: {
   };
   return <View style={{ flex: 1 }} {...swiper.panHandlers}>
     {screen}
-    {places && !callOpen && <PlacesGlass listening={handsFree && !thinking && !voiceOutput.speaking} places={places} onClose={() => setPlaces(null)} />}
-    {showCall && watched && !callOpen && tab === 'home' && !flow && !places && <CallGlass key={watched.startedAt} call={watched} onClose={() => setShowCall(false)} saved={savedCall === watched.id}
+    {places && !codePad && !callOpen && <PlacesGlass listening={handsFree && !thinking && !voiceOutput.speaking} places={places} onClose={() => setPlaces(null)} />}
+    {showCall && watched && !codePad && !callOpen && tab === 'home' && !flow && !places && <CallGlass key={watched.startedAt} call={watched} onClose={() => setShowCall(false)} saved={savedCall === watched.id}
       onSave={() => { if (keepCall()) tap(); }} onNotes={() => { tap(); void finishCall({ notes: true, email: true }).then(line => announce(line)); }}
       onCancel={() => { tap(); voiceOutput.stop(); talkTurn.current++; dropOrder(); noteOrder('NOT sent: Doug tapped Cancel.'); endConversation('cancel'); }}
       onGo={() => { tap(); const o = takeOrder(); voiceOutput.stop(); talkTurn.current++; setThinking(false); endConversation('tapped call'); if (o) void carryOut(o); else dropOrder(); }} />}
-    {watched && !showCall && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && (!watched.endedAt || tabStays === watched.id) && <CallTab call={watched} onOpen={openTranscript} />}
-    {showList && list && !callOpen && tab === 'home' && !flow && !places && !callNotes && <ListGlass view={list} onClose={() => { tap(); hideList(); }}
+    {watched && !showCall && !codePad && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && (!watched.endedAt || tabStays === watched.id) && <CallTab call={watched} onOpen={openTranscript} />}
+    {showList && list && !codePad && !callOpen && tab === 'home' && !flow && !places && !callNotes && <ListGlass view={list} onClose={() => { tap(); hideList(); }}
       onYes={() => { tap(); const plan = list.stage === 'ready' ? list.plan : undefined; pendingOrder.current = null; voiceOutput.stop(); talkTurn.current++; setThinking(false); endConversation('tapped list'); if (plan) void carryOut({ kind: 'list', name: plan.label, phone: '', email: '', message: '', list: plan }); }}
       onCancel={() => { tap(); if (list.stage === 'ready') { voiceOutput.stop(); talkTurn.current++; dropOrder(); noteOrder('NOT scheduled: Doug tapped Cancel.'); endConversation('cancel'); } else void trimList(list.list.id); }}
       onTakeOff={item => { tap(); if (list.stage === 'saved') void trimList(list.list.id, [item.id]); }} onAgain={plan => { tap(); tryAgain(plan); }} />}
-    {list?.stage === 'saved' && !showList && !showCall && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && !(watched && (!watched.endedAt || tabStays === watched.id))
+    {list?.stage === 'saved' && !codePad && !showList && !showCall && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && !(watched && (!watched.endedAt || tabStays === watched.id))
       && inList(list.list).length > 0 && <ListTab view={list} onOpen={() => openList(list)} />}
     {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
       onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={closeHelp} />}
@@ -1614,8 +1684,8 @@ function HeluxWorkspace({ preferences, update }: {
       crmGroup={flow.crmGroup}
       onCrmGroup={g => setFlow(f => f?.kind === 'contacts' ? { ...f, category: 'crm', crmGroup: g, picked: undefined, speed: 2 } : f)}
       rows={flow.demo && contacts.contacts.length < 6 ? DEMO_CONTACTS.map((d, i) => ({ id: `demo-${i}`, ...d })) : flow.category ? contactRows(flow.category) : []}
-      onCategory={category => setFlow(f => f?.kind === 'contacts' ? { ...f, category, crmGroup: category === 'crm' ? f.crmGroup : undefined, picked: undefined, speed: 2 } : f)}
-      onAdd={category => setFlow(f => f?.kind === 'contacts' ? { ...f, adding: true, addTo: category } : f)}
+      onCategory={category => category && isPersonal(category) && !lifestyleOpen() ? openContacts(category) : setFlow(f => f?.kind === 'contacts' ? { ...f, category, crmGroup: category === 'crm' ? f.crmGroup : undefined, picked: undefined, speed: 2 } : f)}
+      onAdd={category => !lifestyleOpen() ? openContacts(category, true) : setFlow(f => f?.kind === 'contacts' ? { ...f, adding: true, addTo: category } : f)}
       onPick={row => setFlow(f => f?.kind === 'contacts' ? { ...f, picked: row } : f)}
       onClose={closeFlow} />}
     {!callOpen && flow?.kind === 'contacts' && flow.adding && <AddContactGlass initial={flow.addTo ?? flow.category ?? 'favorites'}
@@ -1656,7 +1726,7 @@ function HeluxWorkspace({ preferences, update }: {
     {callNotes && !callOpen && <CallNotesGlass notes={callNotes} onClose={() => setCallNotes(null)} />}
     {savedList && !callNotes && !callOpen && <SavedCallsGlass onOpen={setCallNotes} onClose={() => setSavedList(false)} />}
     {/* The plus is the way around the phone: same spot, on top of every screen. */}
-    {!callOpen && <HeluxPlus onPress={openMenu} />}
+    {!callOpen && !codePad && <HeluxPlus onPress={openMenu} />}
     {false && !callOpen && (voiceGate === 'ask' || voiceGate === 'settings') && <VoiceButton settings={voiceGate === 'settings'} onPress={() => { void activateVoice(); }} />}
     {/* The plus menu changes with the screen you're on; Home is always first. */}
     {pane === 'menu' && <Sheet title={menuKind === 'text' ? 'Texts' : menuKind === 'categories' ? 'Categories' : menuKind === 'commands' ? 'Command center' : 'Helux'} onClose={close}>
@@ -1725,7 +1795,7 @@ function HeluxWorkspace({ preferences, update }: {
     {pane === 'inbox' && profile && <Messages deviceId={profile.deviceId} onClose={close} onSwipe={dir => swipeTo.current(dir)}
       nameFor={phone => rowForPhone(phone)?.name} photoFor={phone => rowForPhone(phone)?.photo}
       onOpen={(phone, label) => { close(); setFlow({ kind: 'text', step: 'chat', to: { name: label, phone }, body: '', live: '' }); }}
-      onNew={() => { close(); openContacts('favorites'); }} />}
+      onNew={() => { close(); openContacts(); }} />}
     {pane === 'dial' && <Sheet title="Call options" onClose={close}>
       <Action disabled={!canCall} onPress={() => dial(keypad.number, 'video')}>Video call</Action>
       <Action disabled={!canCall} onPress={() => dial(keypad.number, 'translator')}>Translator call</Action>
@@ -1757,6 +1827,7 @@ function HeluxWorkspace({ preferences, update }: {
         close();
       })}>Clear preferred name</Action> : null}
     </Sheet>}
+    {codePad && !callOpen && !lock.shut && <CodePad onDone={endCode} />}
     {lock.shut && <LockScreen onUnlock={() => { void lock.unlock(); }} />}
   </View>;
 }
