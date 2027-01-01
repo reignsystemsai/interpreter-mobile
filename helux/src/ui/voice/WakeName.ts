@@ -49,6 +49,11 @@ export async function earsClosed() { closeEars?.(); await letGo; }
 let downUntil = 0;
 export const stayDown = () => { downUntil = Date.now() + 1800; };
 
+/** While one of Daisy's calls is on, he may be talking to HER and mention Helix. Then only a real order to Helix wakes him. */
+let onCall = false;
+export const callIsLive = (on: boolean) => { onCall = on; };
+const ORDER = /^(?:please |can you |could you )?(?:hang|end|stop|close|finish|disconnect|save|show|hide|open|read|what|how|is|are|did|tell|call|text|send|pull|brief)\b/i;
+
 function beforeName(said: string) { const last = [...said.matchAll(NAME)].pop(); return last ? said.slice(0, last.index!).trim() : ''; }
 /** What was said after his name, or undefined if his name wasn't said. */
 export function afterName(said: string): string | undefined {
@@ -106,7 +111,7 @@ export function useWakeName(on: boolean, onWake: (rest: string) => void) {
         // Give him a beat to finish the sentence: "Helix, what time is it?"
         clearTimeout(settle);
         const before = beforeName(said);
-        if (sendsOff(before, rest) || aboutHim(before, rest)) return;
+        if (sendsOff(before, rest) || aboutHim(before, rest) || (onCall && before && !ORDER.test(rest))) return;
         if (isFinal) woke(rest); else settle = setTimeout(() => woke(rest), rest ? 900 : before.split(/\s+/).length > 2 ? 1000 : 450);
       }),
       speech.addListener('error', ({ error, message }) => {

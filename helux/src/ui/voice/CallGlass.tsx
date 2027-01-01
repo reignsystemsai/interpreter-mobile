@@ -96,7 +96,7 @@ export function CallGlass({ call, onClose, saved, onSave, onNotes, onGo, onCance
                 transform: [{ scaleY: live && !still ? beat.interpolate({ inputRange: [0, 1], outputRange: i % 2 ? [0.35, 1] : [1, 0.3] }) : 0.25 }] }} />)}
             </View>
             <Text style={[{ color: tone, fontFamily: 'InterSemibold', fontSize: 13 }, glow]}>{word}</Text>
-            {!!call.answeredAt && call.status !== 'no-answer' && <Text style={{ color: soft, fontFamily: 'InterMedium', fontSize: 13, fontVariant: ['tabular-nums'] }}>{clock(call.answeredAt, call.endedAt)}</Text>}
+            {!!call.answeredAt && call.status !== 'no-answer' && <Text style={{ color: soft, fontFamily: 'InterMedium', fontSize: 13, fontVariant: ['tabular-nums'] }}>{clock(call.answeredAt, call.endedAt ?? (call.shaky ? call.heardAt : undefined))}</Text>}
             {call.shaky && !over && <Text style={{ color: soft, fontSize: 12 }}>Reconnecting…</Text>}
           </View>
           <Text numberOfLines={1} style={[{ color: ink, fontFamily: 'SpaceGroteskSemibold', fontSize: 25, letterSpacing: -0.3 }, glow]}>{call.name}</Text>
@@ -145,7 +145,7 @@ export function CallTab({ call, onOpen }: { call: Watched; onOpen: () => void })
     <BlurView intensity={26} tint="dark" style={StyleSheet.absoluteFill} />
     <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: over ? soft : theme.light }} />
     <Text style={{ color: theme.light, fontFamily: 'InterSemibold', fontSize: 14 }}>{stage(call)}</Text>
-    {!!call.answeredAt && <Text style={{ color: soft, fontFamily: 'InterMedium', fontSize: 14, fontVariant: ['tabular-nums'] }}>{clock(call.answeredAt, call.endedAt)}</Text>}
+    {!!call.answeredAt && <Text style={{ color: soft, fontFamily: 'InterMedium', fontSize: 14, fontVariant: ['tabular-nums'] }}>{clock(call.answeredAt, call.endedAt ?? (call.shaky ? call.heardAt : undefined))}</Text>}
     <Text numberOfLines={1} style={{ color: ink, fontFamily: 'InterMedium', fontSize: 15, flexShrink: 1 }}>{call.name}</Text>
     <Ionicons name="chevron-up" size={18} color={soft} />
   </Pressable>;

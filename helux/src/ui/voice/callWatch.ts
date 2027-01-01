@@ -1,7 +1,7 @@
 /** Following one of Daisy's calls from this phone: what Doug asks for, what is happening, and what to tell him after. */
 export type CallLine = { role: string; text: string; at?: string };
 export type LiveCall = { status: string; transcript: CallLine[]; result?: { duration_seconds?: number } };
-export type Watched = { id: string; name: string; startedAt: number; answeredAt?: number; endedAt?: number; status: string; lines: CallLine[]; outcome?: string; shaky?: boolean; message?: string };
+export type Watched = { id: string; name: string; startedAt: number; answeredAt?: number; endedAt?: number; status: string; lines: CallLine[]; outcome?: string; shaky?: boolean; heardAt?: number; message?: string };
 
 const OVER = ['completed', 'no-answer', 'busy', 'failed', 'canceled'];
 export const isOver = (status: string) => OVER.includes(status);
@@ -15,6 +15,8 @@ const seeing = (said: string) => TRANSCRIPT.test(said) && words(said) <= 11 && !
   && !/\b(?:don't|do not|no|without|last|yesterday|earlier|from|with \w+'s)\b/i.test(said)
   && /\b(?:show|see|open|pull|watch|bring|put|want|with|let|give|yes|yeah|follow|read)\b|^(?:the )?(?:live )?transcript[.!]?$/i.test(said);
 export const asksToHide = (said: string) => TRANSCRIPT.test(said) && words(said) <= 8 && /\b(?:hide|close|shrink|dismiss|remove|turn off|put away|get rid of)\b/i.test(said);
+/** "Helix, hang up", "end the call", "we can close this call now". Only about the call on his screen. */
+export const asksToEnd = (said: string) => { const t = said.replace(/[’]/g, "'"); return words(t) <= 18 && !/\b(?:don't|do not|not|never|before|after|when|if)\b/i.test(t) && /\bhang (?:it |that |this )?up\b|\b(?:end|stop|close|finish|disconnect|kill|drop) (?:(?:the|this|that|her|daisy's|live|phone)\s+)*(?:call|live)\b/i.test(t); };
 /** "Yes, and show me the transcript" is a yes with a request attached. Gives back what is left to judge as yes or no. */
 export const withoutTranscript = (said: string) => said
   .replace(/[,.;]?\s*(?:and|but|also|with)?\s*(?:please\s+)?(?:(?:i|i'd|i’d)\s+(?:want|would like|like|wanna)\s+to\s+(?:see|watch|follow)|i\s+want|(?:show|give)\s+me|let\s+me\s+(?:see|watch)|open(?:\s+up)?|pull\s+up|bring\s+up|put\s+up|show|with|see)?\s*(?:the|a|that)?\s*(?:live\s+)?transcripts?(?:\s+(?:too|please|sir|on (?:the |my )?screen))?/i, '').trim();
@@ -26,6 +28,7 @@ export function stage(w: Watched): string {
   if (w.status === 'no-answer') return 'No answer';
   if (w.status === 'busy') return 'Line busy';
   if (w.status === 'failed' || w.status === 'canceled') return "Didn't go through";
+  if (w.shaky) return 'Checking'; // no fresh news from the call: never claim it is still live
   if (w.answeredAt) return 'Live';
   return w.status === 'ringing' ? 'Ringing' : 'Dialing';
 }
@@ -36,7 +39,8 @@ export function follow(w: Watched, live: LiveCall, now = Date.now()): Watched {
   const lines = heard.length >= w.lines.length ? heard : w.lines;
   const status = live.status || w.status;
   const answered = lines.length > 0 || ['in-progress', 'answered', 'connected'].includes(status) || status === 'completed';
-  return { ...w, status, lines, shaky: false, answeredAt: w.answeredAt ?? (answered ? now : undefined), endedAt: isOver(status) ? now : undefined };
+  const answeredAt = w.answeredAt ?? (answered ? now : undefined), ran = live.result?.duration_seconds;
+  return { ...w, status, lines, shaky: false, heardAt: now, answeredAt, endedAt: isOver(status) ? (ran && answeredAt ? Math.min(now, answeredAt + ran * 1000) : now) : undefined };
 }
 export const spoke = (w: Watched) => w.lines.some(l => l.role === 'client');
 /** Said out loud when the call is over, whether or not he watched it. Never claims more than the call shows. */
