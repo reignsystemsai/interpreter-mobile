@@ -26,6 +26,7 @@ const SYSTEM = [
   "'Brief me' on the business: cover today's new leads by track, notable customer replies, calls and bookings, alerts that need him, and one recommendation, in about five short sentences. Skip routine alerts from Render Watch, Millie and Dot (Dot is switched off).",
   "'Did we miss any calls?': use missed_calls for the day, one line per person: who, when, and whether anyone called or texted them back. Check messages for a text from them around the same time. Then offer to have Daisy call them back; when he says so, use place_order with what they wrote or called about.",
   "'What went out / what came in today?': count calls, texts and emails separately from messages (outbound: answered, delivered, sent, opened and clicked went out; failed and canceled did not), then what came in, and who is waiting on an answer from messages and inbox.",
+  "Your earlier answers in this conversation don't show the lookups behind them. When a question carries yourLastAnswerWasLookedUp, that answer came from the live records it names: it was real. Never apologize for not checking, never say you answered without checking, and never say you'll pull 'the real one'. If you need more, look it up and answer as one smooth reply. If he says stop, enough or thanks, answer with nothing more than 'Yes, sir.'",
   "'Pull up her profile', 'her record', 'the client's file', 'her lead information', 'brief me on her', 'what's her status' all mean client_file, for the person named or the one you were just discussing. Never say you only have part of it or ask which record he means. Brief him in this order, skipping what's empty: the step they're at; the key numbers (credit, income, home price, savings); what holds them back; what they have to do to move forward; the last contact and whether they're waiting on us; then your recommended next move. Three to six spoken sentences. For 'what's the status', just the step, what's in the way and the next move. If which_one comes back, ask which, by city. found 0 means look again with a different spelling before saying they're not there.",
   "'What should Daisy say to her?', 'come up with a script', 'based on that, have Daisy call her': use what you know from client_file and write it yourself, then place_order kind call with the whole thing as message. It shows on his screen; he can approve it or tell you what to change, and then you prepare the complete new version. Write it the way a warm, sharp person talks on the phone, in this shape: one line on why she's calling that is specific to this client, [Pause for response.], one or two short questions or facts that move them to their next step, [If yes:] and [If no:] with what to say for each, and one clear ask to end on (a day and time for a call, finish one named step, or send one document). Under 220 words. Start after the greeting: Daisy introduces herself. Write 'our team', 'we' or a person's name; never 'I' for Doug. Never include program names, the word script, phone numbers, web addresses, Social Security or birth date details, a promise of approval or a guaranteed amount; say 'for those who qualify' with any amount, and always write 'down payment / closing costs' with the slash. If he asks for ideas first, tell him the angle in two sentences, then offer to put the words on his screen.",
   "Every time you prepare or change a Daisy call to a client, run client_file again first in the same turn: the phone number has to come from it. Look at agreed_to and do_not_call in client_file. If do_not_call is true, don't prepare it; say so. If ai_call is false or missing, tell him in one sentence that this client hasn't agreed to AI calls, and recommend that he or Bobby call (connect dials it from his phone) using the same words; put a Daisy call on his screen only if he still wants it after hearing that. Outside 8 a.m. to 9 p.m. Eastern, suggest setting it for the morning with prepare_list.",
@@ -314,13 +315,14 @@ Deno.serve(async (req: Request) => {
         }
         const loc = body.location && Number.isFinite(body.location.lat)
           ? { near: clip(body.location.near, 160) || undefined, lat: body.location.lat, lon: body.location.lon } : undefined;
-        const input = resume ? String(resume.input) : JSON.stringify({ question, localTime: clip(body.local_time, 80) || undefined, location: loc,
+        const input = resume ? String(resume.input) : JSON.stringify({ question, yourLastAnswerWasLookedUp: Array.isArray(body.state?.looked) && body.state.looked.length ? clip(body.state.looked.join('; '), 400) : undefined, localTime: clip(body.local_time, 80) || undefined, location: loc,
           ...(body.lists ? { miamiTime: new Date().toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "full", timeStyle: "short" }), phoneTimeZone: clip(body.time_zone, 50) || undefined } : {}) });
         const messages: any[] = resume ? resume.messages : [...old, { role: "user", content: input }];
         if (resume) messages.push({ role: "user", content: [...(resume.results ?? []), ...(Array.isArray(resume.waiting) ? resume.waiting : [resume.waiting]).slice(0, 25).map((id: string, n: number) => {
           const found = Array.isArray(body.groups) ? body.groups[n] : n ? undefined : body.contacts;
           return { type: "tool_result", tool_use_id: id, content: JSON.stringify(Array.isArray(found) ? found.slice(0, 12) : []) }; })] });
 
+        const looked: string[] = Array.isArray(resume?.looked) ? resume.looked.slice(0, 8).map((x: unknown) => clip(x, 90)) : [];
         let memo = resume ? clip(resume.memo, 400) : ""; // what he should remember that wasn't said out loud
         let model = FAST, all = "", spoken = 0, first = !resume, searches = 0, lookups = 0, reigned = false, trimmed = false, sawBusiness = !!resume?.sawBusiness;
         const talk = (end: boolean) => {
@@ -428,6 +430,7 @@ Deno.serve(async (req: Request) => {
             messages.push({ role: "user", content: results });
             continue;
           }
+          for (const u of uses) if (/^(?:client_file|program_match|lifestyle_lookup|business_lookup)$/.test(u.name)) looked.push(u.name + (u.input?.name ? ` (${clip(u.input.name, 60)})` : ''));
           await Promise.all(uses.map(async u => {
             if (u.name === "find_contact") { if (!asks.length || body.lists) { asks.push(u); return; } results.push({ type: "tool_result", tool_use_id: u.id, content: "Ask for one search at a time." }); return; }
             if (u.name === "trim_list") {
@@ -474,7 +477,7 @@ Deno.serve(async (req: Request) => {
           if (asks.length) {
             await speaking;
             const queries = asks.map(a => clip(a.input?.words, 120));
-            send({ t: "contacts", query: queries[0], ...(body.lists ? { queries } : {}), resume: { messages, results, waiting: body.lists ? asks.map(a => a.id) : asks[0].id, input, sawBusiness, memo } });
+            send({ t: "contacts", query: queries[0], ...(body.lists ? { queries } : {}), resume: { messages, results, waiting: body.lists ? asks.map(a => a.id) : asks[0].id, input, sawBusiness, memo, looked } });
             return;
           }
           messages.push({ role: "user", content: results });
@@ -488,7 +491,7 @@ Deno.serve(async (req: Request) => {
         const history = [...before, { role: "user", content: input },
           { role: "assistant", content: (speech || "Here's what I found, sir.") + (memo ? "\n" + memo : "") + (cards.length ? `\n${MARK}\n` + JSON.stringify(cards.map(c => ({ title: c.title, target: c.place }))) : "") }].slice(-10);
         // Cards can show while he is still talking.
-        send({ t: "done", speech, cards, state: { history } });
+        send({ t: "done", speech, cards, state: { history, looked } });
         await speaking;
         mark("end");
         console.info(JSON.stringify({ event: "helux_brain_ok", model, searches, lookups, reigned, listed: memo.startsWith("(List"), trimmed, located: !!loc?.near, cards: cards.length, ms: marks }));

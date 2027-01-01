@@ -31,6 +31,18 @@ export async function freshSound() {
   try { await setIsAudioActiveAsync(true); } catch { /* the next try switches it on */ }
   try { await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, interruptionMode: 'mixWithOthers' }); } catch { /* same */ }
 }
+
+// Listening through his own voice. The microphone opens while he is still thinking, BEFORE his first word, and stays open until his last one.
+// Opening it in the middle of a sentence is what made his voice drop.
+let through: { open: boolean; ready: Promise<boolean>; settle: (open: boolean) => void } | undefined, greeting = false;
+/** A hello is over in a second: nothing to interrupt, and it should come out at once. */
+export const greet = (on: boolean) => { greeting = on; };
+/** True once the phone can hear you over him. Waits a moment for it so his first word and his last are equally loud. */
+export async function hearsThrough() {
+  if (!through) return false;
+  return through.open || Promise.race([through.ready, new Promise<boolean>(resolve => setTimeout(() => resolve(false), 1500))]);
+}
+export const hearingThrough = () => !!through?.open;
 export async function earsClosed() { closeEars?.(); await letGo; }
 
 /** What was said after his name, or undefined if his name wasn't said. */
@@ -132,7 +144,11 @@ export function useTalkOver(on: boolean, saying: () => string, hush: () => void,
   useEffect(() => {
     if (!on || !requireOptionalNativeModule('ExpoSpeechRecognition')) return;
     const speech = (require('expo-speech-recognition') as { ExpoSpeechRecognitionModule: typeof Speech }).ExpoSpeechRecognitionModule;
+    if (greeting) return;
     let closed = false, running = false, hushed = false, tries = 0, onPhone = false;
+    let settleReady: (open: boolean) => void = () => undefined;
+    const mine = { open: false, ready: new Promise<boolean>(resolve => { settleReady = resolve; }), settle: (open: boolean) => { mine.open = open; settleReady(open); } };
+    through = mine;
     let settle: ReturnType<typeof setTimeout> | undefined;
     try { onPhone = speech.supportsOnDeviceRecognition(); } catch { /* use regular recognition */ }
     const finish = (what: 'stop' | { ask: string }) => {
@@ -149,12 +165,13 @@ export function useTalkOver(on: boolean, saying: () => string, hush: () => void,
         running = true;
         speech.start({
           lang: 'en-US', continuous: true, interimResults: true, requiresOnDeviceRecognition: onPhone, iosVoiceProcessingEnabled: true,
-          contextualStrings: ['Helix', 'Helix stop', "Helix that's enough", 'Helix as you were'],
+          contextualStrings: ['Helix', 'Helix stop', 'stop', 'enough', 'I said stop', 'I said enough', "that'll be enough", "that's enough", 'thanks Helix', 'Helix as you were'],
           iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'mixWithOthers'], mode: 'default' },
         });
-      } catch (problem) { running = false; debugLog('talk.over.error', { message: String(problem).slice(0, 120) }); }
+      } catch (problem) { running = false; mine.settle(false); debugLog('talk.over.error', { message: String(problem).slice(0, 120) }); }
     };
     const subscriptions = [
+      speech.addListener('audiostart', () => { if (closed || !running) return; if (!mine.open) debugLog('talk.through', { ms: Date.now() - asked, late: calls.current.saying().length > 0 }); mine.settle(true); }),
       speech.addListener('result', ({ isFinal, results }) => {
         if (closed) return;
         const what = overHim(results[0]?.transcript ?? '', calls.current.saying(), calls.current.isYes);
@@ -167,16 +184,15 @@ export function useTalkOver(on: boolean, saying: () => string, hush: () => void,
       speech.addListener('error', ({ error, message }) => {
         if (closed || error === 'aborted' || error === 'no-speech' || error === 'speech-timeout') return;
         debugLog('talk.over.error', { error, message });
+        mine.settle(false);
       }),
-      speech.addListener('end', () => { running = false; if (hushed) { clearTimeout(settle); settle = setTimeout(() => finish({ ask: '' }), 300); } else if (!closed && tries++ < 6) settle = setTimeout(() => { void start(); }, 300); }),
+      speech.addListener('end', () => { running = false; mine.open = false; if (hushed) { clearTimeout(settle); settle = setTimeout(() => finish({ ask: '' }), 300); } else if (!closed && tries++ < 12) settle = setTimeout(() => { void start(); }, 300); }),
     ];
-    // Turning the microphone on reshapes the iPhone's sound and clips the end of a short line ("Yes, sir?").
-    // So he only listens for interruptions once he has more than a short line to say.
-    let first: ReturnType<typeof setTimeout>;
-    const whenLong = () => { if (closed) return; if (calls.current.saying().trim().length > 60) void start(); else first = setTimeout(whenLong, 400); };
-    first = setTimeout(whenLong, 1300);
+    const asked = Date.now();
+    void start();
     return () => {
-      closed = true; clearTimeout(first); clearTimeout(settle);
+      closed = true; clearTimeout(settle);
+      mine.settle(false); if (through === mine) through = undefined;
       subscriptions.forEach(x => x.remove());
       if (running) release(speech);
     };

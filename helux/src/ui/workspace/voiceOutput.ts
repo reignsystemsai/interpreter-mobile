@@ -2,9 +2,13 @@ import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-aud
 import { randomUUID } from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
 import { useEffect, useRef, useState } from 'react';
-import { earsClosed, freshSound } from '../voice/WakeName';
+import { louder } from './mp3Gain';
+import { earsClosed, freshSound, hearingThrough, hearsThrough } from '../voice/WakeName';
 import { debugLog } from '../voice/debugLog';
 import { fetchHeluxVoice } from './helixCore';
+
+/** 1.5 dB each. */
+const LIFT = 4;
 
 /** A phone call, Siri or another app can hold the iPhone's sound for a moment. Wait for it instead of failing. */
 async function loudspeaker(wanted: () => boolean) {
@@ -18,6 +22,7 @@ async function loudspeaker(wanted: () => boolean) {
 export function useHeluxVoiceOutput() {
   const [level, setLevel] = useState(0);
   const [speaking, setSpeaking] = useState(false);
+  const [preparing, setPreparing] = useState(false); // his next line is on its way
   const current = useRef<{ player: AudioPlayer; file: File }>(undefined);
   const sequence = useRef(0);
   const finished = useRef<() => void>(undefined);
@@ -43,8 +48,10 @@ export function useHeluxVoiceOutput() {
     if (ticket !== sequence.current || !audio.length) return;
     const file = new File(Paths.cache, `helux-voice-${randomUUID()}.mp3`);
     file.create();
-    file.write(audio);
-    const player = createAudioPlayer(file.uri);
+    // With the microphone open the iPhone plays him softer, so that piece is made louder to match.
+    const through = hearingThrough();
+    file.write(through ? louder(audio, LIFT) : audio);
+    const player = createAudioPlayer(file.uri, { keepAudioSessionActive: through }); // closing the sound between pieces would close the microphone too
     current.current = { player, file };
     let lastSample = 0;
     if (player.isAudioSamplingSupported) {
@@ -78,6 +85,7 @@ export function useHeluxVoiceOutput() {
   function talk() {
     const ticket = ++sequence.current;
     dispose();
+    setPreparing(false);
     setSpeaking(false);
     setLevel(0);
     let queue: Promise<void> | undefined, waiting = 0;
@@ -86,9 +94,13 @@ export function useHeluxVoiceOutput() {
         waiting++;
         queue = (queue ?? (async () => {
           if (ticket !== sequence.current) return;
+          // You can talk over him when the microphone opened before his first word. It already uses the loudspeaker: leave the sound alone.
+          setSpeaking(true);
+          await new Promise(resolve => setTimeout(resolve, 30));
+          if (await hearsThrough()) return;
+          if (ticket !== sequence.current) return;
           // Recording mode sends sound to the iPhone's earpiece. Playback mode uses the loudspeaker at full media volume.
           await loudspeaker(() => ticket === sequence.current);
-          if (ticket === sequence.current) setSpeaking(true);
         })()).then(() => { waiting--; return playClip(ticket, audio, () => waiting === 0); });
       },
       async end() {
@@ -101,17 +113,21 @@ export function useHeluxVoiceOutput() {
   async function speak(text: string): Promise<void> {
     const mouth = talk();
     const ticket = sequence.current;
-    const response = await fetchHeluxVoice(text);
-    const audio = new Uint8Array(await response.arrayBuffer());
-    if (ticket !== sequence.current) return;
-    mouth.add(audio);
+    setPreparing(true);
+    try {
+      const response = await fetchHeluxVoice(text);
+      const audio = new Uint8Array(await response.arrayBuffer());
+      if (ticket !== sequence.current) return;
+      mouth.add(audio);
+    } finally { if (ticket === sequence.current) setPreparing(false); }
     await mouth.end();
   }
   function stop() {
     sequence.current++;
     dispose();
+    setPreparing(false);
     setSpeaking(false);
     setLevel(0);
   }
-  return { speak, talk, stop, speaking, level };
+  return { speak, talk, stop, speaking, preparing, level };
 }
