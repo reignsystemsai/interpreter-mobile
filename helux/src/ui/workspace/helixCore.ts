@@ -63,6 +63,17 @@ export function warmUpHelux() {
     .catch(() => { warmedAt = 0; });
 }
 
+/** Is the Face ID lock switched on? undefined when the server can't be reached. */
+export async function lockSwitch(): Promise<boolean | undefined> {
+  const stop = new AbortController(), limit = setTimeout(() => stop.abort(), 7000);
+  try {
+    const token = await ownerAuth();
+    const response = await fetch(url + '/functions/v1/helux-voice', { method: 'POST', signal: stop.signal, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{"warm":true}' });
+    const said = response.ok ? (await response.json() as { lock?: boolean }).lock : undefined;
+    return typeof said === 'boolean' ? said : undefined;
+  } catch { return undefined; } finally { clearTimeout(limit); }
+}
+
 export async function signOutOfHelixCore() {
   if (!auth) return;
   const { error } = await auth.signOut({ scope: 'local' });

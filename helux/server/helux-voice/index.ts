@@ -279,7 +279,8 @@ Deno.serve(async (req: Request) => {
     checked.set(jwt, Date.now() + 4 * 60000);
   }
   const body: any = await incoming;
-  if (body?.warm) return reply({ ok: true });
+  const lockOn = async () => { const { data } = await admin.from("helux_settings").select("value").eq("key", "face_id_lock").maybeSingle(); return data?.value !== "off"; };
+  if (body?.warm) return reply({ ok: true, lock: await lockOn() });
 
   const stopper = new AbortController();
   const encoder = new TextEncoder();
@@ -321,7 +322,7 @@ Deno.serve(async (req: Request) => {
         if (!resume && isSleep(question)) { console.info(JSON.stringify({ event: "helux_sleep" })); send({ t: "heard", text: "go to sleep" }); return; }
         if (!resume) send({ t: "heard", text: heard });
         // A phone with the lock says whether Doug was just confirmed by Face ID. If not, nothing private is looked up, and nothing said earlier is repeated.
-        const stranger = body.lock === true && body.owner_here !== true;
+        const stranger = body.lock === true && body.owner_here !== true && await lockOn();
         const old = !stranger && Array.isArray(body.state?.history) ? body.state.history.slice(-10) : [];
         if (!question && !resume) {
           say("I didn't catch that, sir."); await speaking;
