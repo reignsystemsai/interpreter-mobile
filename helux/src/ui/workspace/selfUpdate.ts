@@ -5,11 +5,9 @@ import { debugLog } from '../voice/debugLog';
 
 export type Freshness = 'checking' | 'newest' | 'ready' | 'unknown';
 
-/** Helux keeps himself on the newest version: looks when opened, when brought back and every couple of minutes, downloads quietly,
- *  and restarts into it only while nothing is happening. No closing and reopening. */
-export function useSelfUpdate(idle: boolean, settled: () => boolean): Freshness {
-  const calm = useRef(settled);
-  calm.current = settled;
+/** Helux keeps himself on the newest version: looks when opened, when brought back and every couple of minutes, and downloads quietly.
+ *  He never restarts himself: the phone starts the new version the next time the app is opened fresh, so he only ever opens once. */
+export function useSelfUpdate(signedIn: boolean): Freshness {
   const [state, setState] = useState<Freshness>('checking');
   const { isUpdatePending } = Updates.useUpdates(); // the iPhone's own download at launch can finish first
   const looking = useRef(false), logged = useRef(false);
@@ -40,24 +38,14 @@ export function useSelfUpdate(idle: boolean, settled: () => boolean): Freshness 
   useEffect(() => { if (isUpdatePending) setState('ready'); }, [isUpdatePending]);
   // Which version this phone is really running, so a test is never read against the wrong one.
   useEffect(() => {
-    if (!idle || logged.current) return;
+    if (!signedIn || logged.current) return;
     logged.current = true;
     debugLog('app.version', { id: Updates.updateId ?? 'built-in', made: Updates.createdAt?.toISOString() });
-  }, [idle]);
-  useEffect(() => {
-    if (state !== 'ready' || !idle) return;
-    const t = setInterval(() => {
-      if (!calm.current()) return;
-      clearInterval(t);
-      void Updates.reloadAsync({ reloadScreenOptions: { backgroundColor: '#000000', fade: true, spinner: { enabled: false } } })
-        .catch(problem => debugLog('app.update', { restart: String(problem).slice(0, 140) }));
-    }, 1500);
-    return () => clearInterval(t);
-  }, [state, idle]);
+  }, [signedIn]);
   return state;
 }
 /** "Newest · Dec 31, 10:20 PM" */
 export function versionLine(state: Freshness) {
   const made = Updates.createdAt?.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  return [state === 'newest' ? 'Newest' : state === 'ready' ? 'Updating' : state === 'checking' ? 'Checking' : undefined, made].filter(Boolean).join(' · ') || 'Installed';
+  return [state === 'newest' ? 'Newest' : state === 'ready' ? 'New version on next open' : state === 'checking' ? 'Checking' : undefined, made].filter(Boolean).join(' · ') || 'Installed';
 }

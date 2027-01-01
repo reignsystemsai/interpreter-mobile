@@ -1401,10 +1401,8 @@ function HeluxWorkspace({ preferences, update }: {
   const callLive = !!watched && watched.status !== 'ready' && !watched.endedAt;
   useEffect(() => { callIsLive(callLive); return () => callIsLive(false); }, [callLive]);
   useWakeName(waiting, wakeUp);
-  // Updates load by themselves, and only while you're on Home or Settings with nothing going on.
-  const freshness = useSelfUpdate(Boolean(profile) && (tab === 'home' || tab === 'settings') && !pane && !callOpen && !handsFree && !thinking && !holdTalk && !talkedOver
-    && !voiceOutput.speaking && !voiceOutput.preparing && !flow && !helping && !places && !list && !watched && !searching && !typing && !recordingMemo && !busy && !pendingOrder.current,
-    () => Date.now() - quietSince.current > 600000); // a restart would forget what you were just talking about
+  // Updates download by themselves and start the next time he's opened. He never restarts while open.
+  const freshness = useSelfUpdate(Boolean(profile));
   // The iPhone stops hearing him once the screen locks, so keep it on while he's waiting or talking with you.
   const stayOn = waiting || handsFree;
   useEffect(() => {
