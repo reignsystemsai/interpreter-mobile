@@ -470,7 +470,7 @@ function HeluxWorkspace({ preferences, update }: {
   const codeDone = useRef<((ok: boolean) => void) | undefined>(undefined);
   const [codePad, setCodePad] = useState(false);
   const endCode = (ok: boolean) => { setCodePad(false); const done = codeDone.current; codeDone.current = undefined; done?.(ok); };
-  const askCode = () => new Promise<boolean>(done => { codeDone.current?.(false); codeDone.current = done; setCodePad(true); });
+  const askCode = () => new Promise<boolean>(done => { codeDone.current?.(false); codeDone.current = done; setPane(null); closeFlow(); navigate('home'); setCodePad(true); });
   const micTries = useRef(0);
   const activateVoice = useCallback(async () => {
     // Always try the phone's own prompt first (Android reports "can't ask" before it has ever asked).
@@ -1527,8 +1527,8 @@ function HeluxWorkspace({ preferences, update }: {
       ])} />;
   } else if (tab === 'home') {
     screen = <HomeScreen key={homeVisit} glance={{ timeZone: preferences.timeZone, hour24: preferences.hour24, hidden: preferences.glanceHidden,
-      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={showCall || showList || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
-      small={heluxWaiting} away={!!helping} holdDocked={showCall || showList || codePad} dockAt={showCall || showList || codePad ? CALL_DOCK : categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
+      onHidden: glanceHidden => { try { update({ glanceHidden }); tap(); } catch (problem) { report(problem); } } }} docked={codePad || showCall || showList || flow?.kind === 'email' || flow?.kind === 'phone' || flow?.kind === 'text' || flow?.kind === 'contacts'}
+      small={heluxWaiting} away={!!helping} holdDocked={!codePad && (showCall || showList)} dockAt={showCall || showList || codePad ? CALL_DOCK : categoriesLanding ? { y: 190, scale: 0.8 } : undefined}
       intro={intro} mic={speechMenu || holdTalk || thinking || handsFree} speaking={voiceOutput.speaking} pressed={holdTalk} onHold={holdH}
       level={voiceOutput.speaking ? voiceOutput.level : voice} onListen={listen} onAgents={() => navigate('agents')} onMenu={openMenu} />;
   } else if (tab === 'agents') {
@@ -1582,17 +1582,17 @@ function HeluxWorkspace({ preferences, update }: {
   };
   return <View style={{ flex: 1 }} {...swiper.panHandlers}>
     {screen}
-    {places && !callOpen && <PlacesGlass listening={handsFree && !thinking && !voiceOutput.speaking} places={places} onClose={() => setPlaces(null)} />}
-    {showCall && watched && !callOpen && tab === 'home' && !flow && !places && <CallGlass key={watched.startedAt} call={watched} onClose={() => setShowCall(false)} saved={savedCall === watched.id}
+    {places && !codePad && !callOpen && <PlacesGlass listening={handsFree && !thinking && !voiceOutput.speaking} places={places} onClose={() => setPlaces(null)} />}
+    {showCall && watched && !codePad && !callOpen && tab === 'home' && !flow && !places && <CallGlass key={watched.startedAt} call={watched} onClose={() => setShowCall(false)} saved={savedCall === watched.id}
       onSave={() => { if (keepCall()) tap(); }} onNotes={() => { tap(); void finishCall({ notes: true, email: true }).then(line => announce(line)); }}
       onCancel={() => { tap(); voiceOutput.stop(); talkTurn.current++; dropOrder(); noteOrder('NOT sent: Doug tapped Cancel.'); endConversation('cancel'); }}
       onGo={() => { tap(); const o = takeOrder(); voiceOutput.stop(); talkTurn.current++; setThinking(false); endConversation('tapped call'); if (o) void carryOut(o); else dropOrder(); }} />}
-    {watched && !showCall && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && (!watched.endedAt || tabStays === watched.id) && <CallTab call={watched} onOpen={openTranscript} />}
-    {showList && list && !callOpen && tab === 'home' && !flow && !places && !callNotes && <ListGlass view={list} onClose={() => { tap(); hideList(); }}
+    {watched && !showCall && !codePad && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && (!watched.endedAt || tabStays === watched.id) && <CallTab call={watched} onOpen={openTranscript} />}
+    {showList && list && !codePad && !callOpen && tab === 'home' && !flow && !places && !callNotes && <ListGlass view={list} onClose={() => { tap(); hideList(); }}
       onYes={() => { tap(); const plan = list.stage === 'ready' ? list.plan : undefined; pendingOrder.current = null; voiceOutput.stop(); talkTurn.current++; setThinking(false); endConversation('tapped list'); if (plan) void carryOut({ kind: 'list', name: plan.label, phone: '', email: '', message: '', list: plan }); }}
       onCancel={() => { tap(); if (list.stage === 'ready') { voiceOutput.stop(); talkTurn.current++; dropOrder(); noteOrder('NOT scheduled: Doug tapped Cancel.'); endConversation('cancel'); } else void trimList(list.list.id); }}
       onTakeOff={item => { tap(); if (list.stage === 'saved') void trimList(list.list.id, [item.id]); }} onAgain={plan => { tap(); tryAgain(plan); }} />}
-    {list?.stage === 'saved' && !showList && !showCall && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && !(watched && (!watched.endedAt || tabStays === watched.id))
+    {list?.stage === 'saved' && !codePad && !showList && !showCall && !callOpen && !incoming && !callNotes && !savedList && tab === 'home' && !flow && !places && pane !== 'menu' && !(watched && (!watched.endedAt || tabStays === watched.id))
       && inList(list.list).length > 0 && <ListTab view={list} onOpen={() => openList(list)} />}
     {helping && !callOpen && <HelpGlass helping={helping} onGuide={g => { void draftWith(g); }} onPick={pickDraft}
       onMore={() => { void draftWith(helpingRef.current?.guide ?? ''); }} onClose={closeHelp} />}
@@ -1670,7 +1670,7 @@ function HeluxWorkspace({ preferences, update }: {
     {callNotes && !callOpen && <CallNotesGlass notes={callNotes} onClose={() => setCallNotes(null)} />}
     {savedList && !callNotes && !callOpen && <SavedCallsGlass onOpen={setCallNotes} onClose={() => setSavedList(false)} />}
     {/* The plus is the way around the phone: same spot, on top of every screen. */}
-    {!callOpen && <HeluxPlus onPress={openMenu} />}
+    {!callOpen && !codePad && <HeluxPlus onPress={openMenu} />}
     {false && !callOpen && (voiceGate === 'ask' || voiceGate === 'settings') && <VoiceButton settings={voiceGate === 'settings'} onPress={() => { void activateVoice(); }} />}
     {/* The plus menu changes with the screen you're on; Home is always first. */}
     {pane === 'menu' && <Sheet title={menuKind === 'text' ? 'Texts' : menuKind === 'categories' ? 'Categories' : menuKind === 'commands' ? 'Command center' : 'Helux'} onClose={close}>
