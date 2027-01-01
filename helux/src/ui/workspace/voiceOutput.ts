@@ -34,6 +34,8 @@ export function useHeluxVoiceOutput() {
     const previous = current.current;
     current.current = undefined;
     if (previous) {
+      // remove() alone lets the sentence already playing run on to its end. Silence it first, this instant.
+      try { previous.player.volume = 0; previous.player.pause(); } catch { /* already finished */ }
       previous.player.remove();
       if (previous.file.exists) previous.file.delete();
     }
@@ -51,7 +53,7 @@ export function useHeluxVoiceOutput() {
     // With the microphone open the iPhone plays him softer, so that piece is made louder to match.
     const through = hearingThrough();
     file.write(through ? louder(audio, LIFT) : audio);
-    const player = createAudioPlayer(file.uri, { keepAudioSessionActive: through }); // closing the sound between pieces would close the microphone too
+    const player = createAudioPlayer(file.uri, { keepAudioSessionActive: true }); // closing the sound after a piece, or after a stop, would close the microphone too
     current.current = { player, file };
     let lastSample = 0;
     if (player.isAudioSamplingSupported) {

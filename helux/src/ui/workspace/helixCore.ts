@@ -183,6 +183,7 @@ export type Order = { kind: 'call' | 'connect' | 'text' | 'email' | 'list'; name
 type Found = { name: string; group: string; phone: string }[];
 export type VoiceInput = { audio: string } | { text: string } | { resume: unknown; contacts: Found; groups: Found[] };
 type VoiceLine = { t: 'heard'; text: string } | { t: 'order'; order: Order } | { t: 'contacts'; query: string; queries?: string[]; resume: unknown } | { t: 'lists_changed' } | { t: 'say'; text: string; audio: string } | { t: 'error'; error: string }
+  | { t: 'ignored' }
   | { t: 'done'; speech: string; cards: PlaceCard[]; state: unknown };
 
 /**

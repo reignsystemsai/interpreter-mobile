@@ -20,6 +20,15 @@ export const isStop = (words: string) => STOP.test(flat(words.replace(NAME, ' ')
 const ENOUGH = /^ (?:(?:please|okay|ok|alright|all right|no|now|sir|hey|yo|just|well|and|so|i said|i say|you can) )*(?:stop|enough|that(?:ll| will) do|that(?:s| is|ll be| will be) (?:(?:quite |good |plenty )?enough|plenty|it|all)|be quiet|quiet|hush|shush|shut up|stop talking|cut it out|knock it off)(?: (?:stop|enough|talking|speaking|now|please|thanks|thank|you|sir|for|right|there|it|i said))* $/;
 const THANKS = /^ (?:(?:okay|ok|alright|all right|great|good|perfect|got it|no|sir) )*(?:thanks|thank you|im good)(?: (?:sir|so much|very much|a lot|thats all|thats enough|for that|now|thanks|thank you))* $/;
 const enough = (words: string) => isStop(words) || ENOUGH.test(flat(words.replace(NAME, ' ')));
+/** "That'll be enough, Helix", "thanks, Helix", "Helix, stop": said to quiet him, so it never wakes him. */
+export function sendsOff(before: string, rest: string) {
+  const said = (rest || before.split(/[.!?]\s*/).filter(s => s.trim()).pop() || '').trim();
+  return !!said && (enough(said) || THANKS.test(flat(said)));
+}
+/** Talking ABOUT him to someone else: "I told Helix and then he kept going", "Helix didn't stop". */
+const ABOUT_HIM = /^ (?:and|but|then|he|hes|him|his|kept|keeps|said|says|was|wasnt|isnt|didnt|doesnt|wont|wouldnt|still|because|when|while) /;
+export const aboutHim = (before: string, rest: string) => flat(before).trim().split(' ').filter(Boolean).length >= 2 && ABOUT_HIM.test(flat(rest));
+
 /** His own voice can leak into what the phone hears. A stop at the end still counts when everything just before it came from his mouth. */
 function stopAtEnd(said: string, own: string) {
   const words = flat(said.replace(NAME, ' ')).trim().split(' ');
