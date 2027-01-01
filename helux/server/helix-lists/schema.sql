@@ -7,7 +7,7 @@ create table public.helix_lists (
 create table public.helix_list_items (
   id uuid primary key default gen_random_uuid(), list_id uuid not null references public.helix_lists(id) on delete cascade,
   pos int not null, kind text not null check (kind in ('call','text')), name text not null, phone text not null check (phone ~ '^\+[1-9]\d{7,14}$'),
-  message text not null check (char_length(message) between 1 and 900),
+  message text not null check (char_length(message) between 1 and 1800),
   status text not null default 'waiting' check (status in ('waiting','claimed','calling','done','no_answer','failed','unsure','removed')),
   action_id uuid, started_at timestamptz, finished_at timestamptz, result text, unique (list_id, pos));
 create index helix_lists_open on public.helix_lists (run_at) where status in ('scheduled','running');

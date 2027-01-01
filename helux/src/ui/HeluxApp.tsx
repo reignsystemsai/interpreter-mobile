@@ -955,7 +955,7 @@ function HeluxWorkspace({ preferences, update }: {
   const pendingAt = useRef(0);
   const beforeOrder = useRef<Watched | null>(null); // the last call, put back if this one is cancelled
   /** An order waits for one yes, for two minutes at most. After that a stray "yes" can't send it. */
-  const takeOrder = () => { const o = pendingOrder.current; pendingOrder.current = null; return o && Date.now() - pendingAt.current < 120000 ? o : null; };
+  const takeOrder = () => { const o = pendingOrder.current; pendingOrder.current = null; return o && Date.now() - pendingAt.current < (o.message.length > 420 ? 900000 : 120000) ? o : null; };
   const showOrder = (o: Order) => {
     pendingOrder.current = o; pendingAt.current = Date.now();
     if (o.kind === 'list' && o.list) { o.list = { ...o.list, id: o.list.id ?? randomUUID() }; openList({ stage: 'ready', plan: o.list }); return; }
@@ -1369,7 +1369,9 @@ function HeluxWorkspace({ preferences, update }: {
   busyTalking.current = thinking || voiceOutput.speaking; onScreen.current = !callOpen && !incoming;
   talkFree.current = !callOpen && !incoming && !dictating && !speechMenu && !recordingMemo && !flow && !helping && Boolean(profile);
   // Talk over him: "Helix, stop", "Helix, that's enough", "Helix, as you were" and he goes silent on the spot.
-  useTalkOver((voiceOutput.speaking || talkedOver) && talkFree.current && preferences.voiceCommands && voiceGate === 'granted' && !holdTalk && Platform.OS === 'ios',
+  // Opening the microphone while he talks makes the iPhone turn his voice down mid-sentence. His volume comes first: tap or hold the H to cut in.
+  const LISTEN_WHILE_TALKING = false;
+  useTalkOver(LISTEN_WHILE_TALKING && (voiceOutput.speaking || talkedOver) && talkFree.current && preferences.voiceCommands && voiceGate === 'granted' && !holdTalk && Platform.OS === 'ios',
     () => saying.current,
     () => { voiceOutput.stop(); talkTurn.current++; reading.current++; dialQueue.current = []; setThinking(false); setTalkedOver(true); void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); },
     what => {
