@@ -13,4 +13,4 @@ create or replace view helux_read.leads as
     helux_read.lead_is_real(l.id) AS is_real,
     nullif(l.tax_return_history, '') AS tax_returns, l.assessment ->> 'tax_years_filed' AS tax_years_filed,
     nullif(l.employment_history, '') AS work_history, l.assessment ->> 'pay_type' AS pay_type, l.assessment ->> 'savings_range' AS savings_range
-   FROM prephub_leads l LEFT JOIN lead_operations o ON o.lead_id = l.id;
+   FROM public.prephub_leads l LEFT JOIN public.lead_operations o ON o.lead_id = l.id;

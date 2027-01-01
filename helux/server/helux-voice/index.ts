@@ -278,7 +278,7 @@ Deno.serve(async (req: Request) => {
             // Say what is really wrong: an empty OpenAI account used to look like a bad microphone.
             const why = t ? (await t.text().catch(() => "")).slice(0, 400) : "no reply";
             console.warn(JSON.stringify({ event: "helux_hearing_refused", status: t?.status, why: why.slice(0, 200) }));
-throw new Error("Check connection"); // the real reason is in the log, never on his screen
+            throw new Error("Check connection"); // the real reason is in the log, never on his screen
           }
           heard = clip((await t.json()).text, 4000); // a whole list of calls can be one long breath
           mark("heard");
