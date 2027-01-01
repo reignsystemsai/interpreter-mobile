@@ -1096,6 +1096,8 @@ function HeluxWorkspace({ preferences, update }: {
         return;
       }
       placingOver();
+      // She answered without dialing. Say so plainly, instead of passing on a line that sounds like an answer.
+      if (o.kind === 'call' && !reply.draftId) { debugLog('order.notplaced', { said: reply.answer.slice(0, 160) }); await say(`Daisy didn't place that call, sir. She said: ${reply.answer.slice(0, 240)}`); return; }
       await say(reply.answer.slice(0, 400));
       if (reply.draftId) await say('When it looks right, say send it.');
     } catch (problem) {
