@@ -24,7 +24,7 @@ begin
   v := v_ids[1];
   select row_data into trk from private.program_lanes(v, false) limit 1;
   select jsonb_strip_nulls(jsonb_build_object(
-    'found', 1,
+    'found', 1, 'lead_id', v,
     'person', (select to_jsonb(x) - 'id' - 'is_real' from helux_read.leads x where x.id = v),
     'where_they_stand', jsonb_build_object(
       'step', (select case when o.preapproval_received then 'Lender approved' when o.application_submitted_at is not null or a.submitted_at is not null then 'Loan application submitted, with the lender'
@@ -47,6 +47,7 @@ begin
     'daisy_calls', (select jsonb_agg(jsonb_build_object('at_et', q.at_et, 'result', coalesce(q.call_status, q.status), 'summary', left(q.summary, 500))) from (select * from helux_read.daisy_calls where lead_id = v order by at_et desc limit 4) q),
     'recent_touches', (select jsonb_agg(jsonb_build_object('at_et', q.at_et, 'how', q.channel, 'direction', q.direction, 'what', left(coalesce(nullif(q.summary, ''), q.subject), 260), 'status', q.status)) from (select * from helux_read.messages where lead_id = v order by at_et desc limit 14) q),
     'documents', (select jsonb_agg(distinct q.document) from helux_read.documents q where q.lead_id = v),
+    'file_checklist', (select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('item', i ->> 'label', 'done', i -> 'done', 'note', nullif(i ->> 'note', '')))) from jsonb_array_elements(private.prephub_file(v) -> 'items') i),
     'home_buying', (select to_jsonb(h) - 'id' - 'lead_id' from helux_read.home_buyers h where h.lead_id = v limit 1)
   )) into out;
   return out;
